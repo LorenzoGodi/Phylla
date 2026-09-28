@@ -1,0 +1,1036 @@
+# Albero filogenetico/tassonomico delle piante.
+#
+# Sorgente di verità per topologia e dati personali di partenza. I nomi comuni,
+# le note documentate e le relative fonti curate sono mantenuti separatamente
+# in src/data/curated-enrichment.json e applicati dalla migrazione.
+# Topologia secondo APG IV: backbone risolto in bifurcazioni annidate
+# (scala ANA, cladi annidati). I nodi 'clade' senza 'name' sono punti
+# di diramazione anonimi. Le politomie realmente irrisolte (mesangio-
+# sperme, Pentapetalae/Dilleniales, lamiidi basali, generi/specie
+# multipli) sono lasciate tali = fedeli alla scienza.
+#
+# Campi nodo: name, rank (obbl.), common, note, italic, image, children.
+# (name è facoltativo solo per i cladi anonimi.)
+
+tree:
+  name: Eukaryota
+  rank: dominio
+  children:
+  - name: Viridiplantae
+    rank: clade
+    note: Piante verdi
+    children:
+    - name: Streptophyta
+      rank: clade
+      note: Piante terrestri (e alcune alghe verdi)
+      children:
+      - name: Embryophyta
+        rank: clade
+        note: Piante terrestri. Formano un embrione (a partire da uno zigote) che si sviluppa all'interno di una struttura materna protettiva.
+        children:
+        - name: Tracheophyta
+          rank: clade
+          note: Piante vascolari. Veri tessuti ed organi; tessuti specializzati per il trasporto di acqua, minerali e nutrienti.
+          children:
+          - name: Euphyllophyta
+            rank: clade
+            note: Possiedono megafilli (foglie vere).
+            children:
+            - name: Spermatophyta
+              rank: clade
+              note: Piante che producono semi
+              children:
+              - name: Gimnosperme
+                rank: clade
+                children:
+                - name: Cycadopsida
+                  rank: classe
+                  children:
+                  - name: Cycadales
+                    rank: ordine
+                - name: Ginkgoopsida
+                  rank: classe
+                  children:
+                  - name: Ginkgoales
+                    rank: ordine
+                    children:
+                    - name: Ginkgoaceae
+                      rank: famiglia
+                      children:
+                      - name: Ginkgo
+                        rank: genere
+                        children:
+                        - name: Ginkgo biloba
+                          rank: specie
+                - name: Pinopsida
+                  rank: classe
+                  children:
+                  - name: Pinales
+                    rank: ordine
+                    children:
+                    - name: Pinaceae
+                      rank: famiglia
+                      children:
+                      - name: Larix
+                        rank: genere
+                        children:
+                        - name: Larix decidua
+                          rank: specie
+                          common: Larice comune
+                  - name: Araucariales
+                    rank: ordine
+                    children:
+                    - name: Araucariaceae
+                      rank: famiglia
+                    - name: Podocarpaceae
+                      rank: famiglia
+                  - name: Cupressales
+                    rank: ordine
+                    children:
+                    - name: Cupressaceae
+                      rank: famiglia
+                      children:
+                      - name: Cupressus
+                        rank: genere
+                        children:
+                        - name: Cupressus sempervirens
+                          rank: specie
+                          common: Cipresso comune
+                      - name: Juniperus
+                        rank: genere
+                        children:
+                        - name: Juniperus communis
+                          rank: specie
+                          common: Ginepro comune
+                    - name: Taxaceae
+                      rank: famiglia
+                    - name: Sciadopityaceae
+                      rank: famiglia
+                - name: Gnetopsida
+                  rank: classe
+                  children:
+                  - name: Gnetales
+                    rank: ordine
+              - name: Angiosperme
+                rank: clade
+                note: Piante con fiori
+                children:
+                - name: Amborellales
+                  rank: ordine
+                  note: Linea basale ("arcaica"); grado ANA
+                - rank: clade
+                  children:
+                  - name: Nymphaeales
+                    rank: ordine
+                  - rank: clade
+                    children:
+                    - name: Austrobaileyales
+                      rank: ordine
+                    - name: mesangiosperme
+                      rank: clade
+                      children:
+                      - name: Chloranthales
+                        rank: ordine
+                      - name: magnoliidi
+                        rank: clade
+                        children:
+                        - rank: clade
+                          children:
+                          - name: Canellales
+                            rank: ordine
+                          - name: Piperales
+                            rank: ordine
+                        - rank: clade
+                          children:
+                          - name: Laurales
+                            rank: ordine
+                            children:
+                            - name: Lauraceae
+                              rank: famiglia
+                              children:
+                              - name: Cinnamomum
+                                rank: genere
+                                children:
+                                - name: Cinnamomum verum
+                                  rank: specie
+                                  common: Cannella (o Cinnamomo)
+                          - name: Magnoliales
+                            rank: ordine
+                      - name: monocotiledoni
+                        rank: clade
+                        children:
+                        - name: Acorales
+                          rank: ordine
+                        - rank: clade
+                          children:
+                          - name: Alismatales
+                            rank: ordine
+                            children:
+                            - name: Araceae
+                              rank: famiglia
+                              children:
+                              - name: Monsteroideae
+                                rank: sottofamiglia
+                                children:
+                                - name: Spathiphylleae
+                                  rank: tribù
+                                  children:
+                                  - name: Spathiphyllum
+                                    rank: genere
+                                    children:
+                                    - name: Spathiphyllum ???
+                                      rank: specie
+                                      note: Specie da identificare
+                                - name: Monstereae
+                                  rank: tribù
+                                  children:
+                                  - name: Monstera
+                                    rank: genere
+                                    children:
+                                    - name: Monstera deliciosa
+                                      rank: specie
+                                  - name: Epipremnum
+                                    rank: genere
+                                    children:
+                                    - name: Epipremnum aureum
+                                      rank: specie
+                                      common: Pothos
+                              - name: Aroideae
+                                rank: sottofamiglia
+                                children:
+                                - name: Philodendreae
+                                  rank: tribù
+                                  children:
+                                  - name: Philodendron
+                                    rank: genere
+                                    children:
+                                    - name: Philodendron ???
+                                      rank: specie
+                                      note: Specie da identificare
+                              - name: Zamioculcadoideae
+                                rank: sottofamiglia
+                                children:
+                                - name: Zamioculcas
+                                  rank: genere
+                                  children:
+                                  - name: Zamioculcas zamiifolia
+                                    rank: specie
+                                    common: ZZ Plant
+                          - rank: clade
+                            children:
+                            - name: Petrosaviales
+                              rank: ordine
+                            - rank: clade
+                              children:
+                              - rank: clade
+                                children:
+                                - name: Dioscoreales
+                                  rank: ordine
+                                - name: Pandanales
+                                  rank: ordine
+                              - rank: clade
+                                children:
+                                - name: Liliales
+                                  rank: ordine
+                                - rank: clade
+                                  children:
+                                  - name: Asparagales
+                                    rank: ordine
+                                    note: L'ordine più grande dei monocotiledoni
+                                    children:
+                                    - name: Orchidaceae
+                                      rank: famiglia
+                                      children:
+                                      - name: Epidendroideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Vandeae
+                                          rank: tribù
+                                          children:
+                                          - name: Aeridinae
+                                            rank: sottotribù
+                                            children:
+                                            - name: Phalaenopsis
+                                              rank: genere
+                                    - name: Amaryllidaceae
+                                      rank: famiglia
+                                      children:
+                                      - name: Allioideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Allieae
+                                          rank: tribù
+                                          children:
+                                          - name: Allium
+                                            rank: genere
+                                            children:
+                                            - name: Allium sativum
+                                              rank: specie
+                                              common: Aglio
+                                            - name: Allium cepa
+                                              rank: specie
+                                              common: Cipolla
+                                    - name: Asparagaceae
+                                      rank: famiglia
+                                      children:
+                                      - name: Asparagoideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Asparagus
+                                          rank: genere
+                                          children:
+                                          - name: Asparagus officinalis
+                                            rank: specie
+                                            common: Asparago
+                                      - name: Agavoideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Agave
+                                          rank: genere
+                                        - name: Chlorophytum
+                                          rank: genere
+                                          children:
+                                          - name: Chlorophytum comosum
+                                            rank: specie
+                                            common: Spider plant
+                                      - name: Nolinoideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Dracaena
+                                          rank: genere
+                                          children:
+                                          - name: Dracaena reflexa var. angustifolia "marginata"
+                                            rank: specie
+                                    - name: Iridaceae
+                                      rank: famiglia
+                                      children:
+                                      - name: Crocoideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Croceae
+                                          rank: tribù
+                                          children:
+                                          - name: Crocus
+                                            rank: genere
+                                    - name: Asphodelaceae
+                                      rank: famiglia
+                                      children:
+                                      - name: Asphodeloideae
+                                        rank: sottofamiglia
+                                        children:
+                                        - name: Aloe
+                                          rank: genere
+                                          children:
+                                          - name: Aloe maculata
+                                            rank: specie
+                                  - name: commelinidi
+                                    rank: clade
+                                    children:
+                                    - name: Arecales
+                                      rank: ordine
+                                      children:
+                                      - name: Arecaceae
+                                        rank: famiglia
+                                        common: Palme
+                                        children:
+                                        - name: Coryphoideae
+                                          rank: sottofamiglia
+                                          children:
+                                          - name: Phoeniceae
+                                            rank: tribù
+                                            children:
+                                            - name: Phoenix
+                                              rank: genere
+                                              children:
+                                              - name: Phoenix dactylifera
+                                                rank: specie
+                                                common: Palma da datteri
+                                    - rank: clade
+                                      children:
+                                      - name: Poales
+                                        rank: ordine
+                                        children:
+                                        - name: Poaceae
+                                          rank: famiglia
+                                          common: Graminacee
+                                          children:
+                                          - name: Oryzoideae
+                                            rank: sottofamiglia
+                                            children:
+                                            - name: Oryzeae
+                                              rank: tribù
+                                              children:
+                                              - name: Oryzinae
+                                                rank: sottotribù
+                                                children:
+                                                - name: Oryza
+                                                  rank: genere
+                                                  children:
+                                                  - name: Oryza sativa
+                                                    rank: specie
+                                                    common: Riso (asiatico)
+                                                    children:
+                                                    - name: Oryza sativa subsp. japonica
+                                                      rank: sottospecie
+                                                      children:
+                                                      - name: cv. Vialone Nano
+                                                        rank: cultivar
+                                        - name: Bromeliaceae
+                                          rank: famiglia
+                                      - rank: clade
+                                        children:
+                                        - name: Commelinales
+                                          rank: ordine
+                                          children:
+                                          - name: Commelinaceae
+                                            rank: famiglia
+                                            children:
+                                            - name: Tradescantia
+                                              rank: genere
+                                              children:
+                                              - name: Tradescantia zebrina
+                                                rank: specie
+                                        - name: Zingiberales
+                                          rank: ordine
+                                          children:
+                                          - name: Musaceae
+                                            rank: famiglia
+                                            children:
+                                            - name: Musa
+                                              rank: genere
+                                              note: Specie che producono banane
+                                          - name: Strelitziaceae
+                                            rank: famiglia
+                                            children:
+                                            - name: Strelitzia
+                                              rank: genere
+                                              children:
+                                              - name: Strelitzia nicolai
+                                                rank: specie
+                      - name: Ceratophyllales
+                        rank: ordine
+                      - name: eudicotiledoni
+                        rank: clade
+                        children:
+                        - name: Ranunculales
+                          rank: ordine
+                          children:
+                          - name: Papaveraceae
+                            rank: famiglia
+                            children:
+                            - name: Papaveroideae
+                              rank: sottofamiglia
+                              children:
+                              - name: Papaver
+                                rank: genere
+                                children:
+                                - name: Papaver rhoeas
+                                  rank: specie
+                                  common: Papavero comune
+                        - rank: clade
+                          children:
+                          - name: Proteales
+                            rank: ordine
+                          - rank: clade
+                            children:
+                            - name: Trochodendrales
+                              rank: ordine
+                            - rank: clade
+                              children:
+                              - name: Buxales
+                                rank: ordine
+                              - name: eudicotiledoni centrali
+                                rank: clade
+                                children:
+                                - name: Gunnerales
+                                  rank: ordine
+                                - name: Pentapetalae
+                                  rank: clade
+                                  note: 'Dilleniales: posizione incerta (APG IV)'
+                                  children:
+                                  - name: Dilleniales
+                                    rank: ordine
+                                  - name: superrosidi
+                                    rank: clade
+                                    children:
+                                    - name: Saxifragales
+                                      rank: ordine
+                                      children:
+                                      - name: Crassulaceae
+                                        rank: famiglia
+                                        children:
+                                        - name: Kalanchoe
+                                          rank: genere
+                                          children:
+                                          - name: Kalanchoe delagoensis
+                                            rank: specie
+                                            common: Mother of millions / Chandelier plant
+                                          - name: Kalanchoe synsepala
+                                            rank: specie
+                                        - name: Crassula
+                                          rank: genere
+                                          children:
+                                          - name: Crassula ovata
+                                            rank: specie
+                                            common: Albero di giada
+                                          - name: Crassula arborescens
+                                            rank: specie
+                                          - name: Crassula undulatifolia
+                                            rank: specie
+                                    - name: rosidi
+                                      rank: clade
+                                      children:
+                                      - name: Vitales
+                                        rank: ordine
+                                        children:
+                                        - name: Vitaceae
+                                          rank: famiglia
+                                          note: Incertae sedis (entro i rosidi)
+                                          children:
+                                          - name: Viteae
+                                            rank: tribù
+                                            children:
+                                            - name: Vitis
+                                              rank: genere
+                                              children:
+                                              - name: Vitis vinifera
+                                                rank: specie
+                                                common: Vite comune
+                                      - rank: clade
+                                        children:
+                                        - name: eurosidi I (fabidi)
+                                          rank: clade
+                                          children:
+                                          - name: Zygophyllales
+                                            rank: ordine
+                                          - rank: clade
+                                            children:
+                                            - name: clade COM
+                                              rank: clade
+                                              children:
+                                              - name: Celastrales
+                                                rank: ordine
+                                              - rank: clade
+                                                children:
+                                                - name: Oxalidales
+                                                  rank: ordine
+                                                  children:
+                                                  - name: Oxalidaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Oxalis
+                                                      rank: genere
+                                                      children:
+                                                      - name: Oxalis triangularis
+                                                        rank: specie
+                                                - name: Malpighiales
+                                                  rank: ordine
+                                                  children:
+                                                  - name: Euphorbiaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Euphorbieae
+                                                      rank: tribù
+                                                      children:
+                                                      - name: Euphorbia
+                                                        rank: genere
+                                                        children:
+                                                        - name: Euphorbia pulcherrima
+                                                          rank: specie
+                                                          common: Poinsettia (Stella di Natale)
+                                            - name: clade azotofissatore
+                                              rank: clade
+                                              children:
+                                              - name: Fabales
+                                                rank: ordine
+                                                children:
+                                                - name: Fabaceae
+                                                  rank: famiglia
+                                                  children:
+                                                  - name: Faboideae
+                                                    rank: sottofamiglia
+                                                    note: = Papilionoideae
+                                                    children:
+                                                    - name: Fabeae
+                                                      rank: tribù
+                                                      children:
+                                                      - name: Lathyrus
+                                                        rank: genere
+                                                        children:
+                                                        - name: Lathyrus oleraceus
+                                                          rank: specie
+                                                          common: Pisello
+                                                    - name: Laburnum
+                                                      rank: genere
+                                                      children:
+                                                      - name: Laburnum anagyroides
+                                                        rank: specie
+                                                        common: Maggiociondolo
+                                                    - name: Dalbergieae
+                                                      rank: tribù
+                                                      children:
+                                                      - name: Arachis
+                                                        rank: genere
+                                                        children:
+                                                        - name: Arachis hypogaea
+                                                          rank: specie
+                                                          common: Arachide
+                                              - rank: clade
+                                                children:
+                                                - name: Rosales
+                                                  rank: ordine
+                                                  children:
+                                                  - name: Rosaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Rosoideae
+                                                      rank: sottofamiglia
+                                                      children:
+                                                      - name: Rosa
+                                                        rank: genere
+                                                        note: Incertae sedis (entro Rosoideae)
+                                                        children:
+                                                        - name: Rosa canina
+                                                          rank: specie
+                                                          common: Rosa canina
+                                                      - name: Potentilleae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Fragariinae
+                                                          rank: sottotribù
+                                                          children:
+                                                          - name: Fragaria
+                                                            rank: genere
+                                                            children:
+                                                            - name: Fragaria x ananassa
+                                                              rank: specie
+                                                              common: Fragola
+                                                      - name: Rubus
+                                                        rank: genere
+                                                        note: Incertae sedis (entro Rosoideae)
+                                                        children:
+                                                        - name: Rubus idaeus
+                                                          rank: specie
+                                                          common: Lampone
+                                                        - name: Rubus fruticosus
+                                                          rank: specie
+                                                          common: 'Rovo comune (frutto: mora)'
+                                                        - name: Rubus ulmifolius
+                                                          rank: specie
+                                                          note: 'Frutto: mora'
+                                                    - name: Maleae
+                                                      rank: tribù
+                                                      children:
+                                                      - name: Malus
+                                                        rank: genere
+                                                        children:
+                                                        - name: Malus domestica
+                                                          rank: specie
+                                                          common: Mela
+                                                      - name: Pyrus
+                                                        rank: genere
+                                                        children:
+                                                        - name: Pyrus communis
+                                                          rank: specie
+                                                          common: Pera
+                                                  - name: Moraceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Ficeae
+                                                      rank: tribù
+                                                      children:
+                                                      - name: Ficus
+                                                        rank: genere
+                                                        children:
+                                                        - name: Ficus carica
+                                                          rank: specie
+                                                          common: Fico comune
+                                                  - name: Urticaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Pilea
+                                                      rank: genere
+                                                      children:
+                                                      - name: Pilea peperomioides
+                                                        rank: specie
+                                                    - name: Urtica
+                                                      rank: genere
+                                                      children:
+                                                      - name: Urtica dioica
+                                                        rank: specie
+                                                        common: Ortica comune
+                                                - rank: clade
+                                                  children:
+                                                  - name: Cucurbitales
+                                                    rank: ordine
+                                                    children:
+                                                    - name: Cucurbitaceae
+                                                      rank: famiglia
+                                                      children:
+                                                      - name: Cucumis
+                                                        rank: genere
+                                                        children:
+                                                        - name: Cucumis sativus
+                                                          rank: specie
+                                                          common: Cetriolo
+                                                      - name: Cucurbiteae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Cucurbita
+                                                          rank: genere
+                                                          children:
+                                                          - name: Cucurbita maxima
+                                                            rank: specie
+                                                            common: Zucca
+                                                            children:
+                                                            - name: Cucurbita maxima subsp. maxima
+                                                              rank: sottospecie
+                                                  - name: Fagales
+                                                    rank: ordine
+                                                    children:
+                                                    - name: Juglandaceae
+                                                      rank: famiglia
+                                                      children:
+                                                      - name: Juglans
+                                                        rank: genere
+                                                        children:
+                                                        - name: Juglans regia
+                                                          rank: specie
+                                                          common: Noce (o noce bianco)
+                                                    - name: Betulaceae
+                                                      rank: famiglia
+                                                      children:
+                                                      - name: Corylus
+                                                        rank: genere
+                                                        children:
+                                                        - name: Corylus avellana
+                                                          rank: specie
+                                                          common: Nocciolo
+                                        - name: eurosidi II (malvidi)
+                                          rank: clade
+                                          children:
+                                          - name: Geraniales
+                                            rank: ordine
+                                            children:
+                                            - name: Geraniaceae
+                                              rank: famiglia
+                                              children:
+                                              - name: Pelargonium
+                                                rank: genere
+                                                children:
+                                                - name: Pelargonium zonale
+                                                  rank: specie
+                                                  common: Geranio comune
+                                          - rank: clade
+                                            children:
+                                            - name: Myrtales
+                                              rank: ordine
+                                            - rank: clade
+                                              children:
+                                              - name: Crossosomatales
+                                                rank: ordine
+                                              - rank: clade
+                                                children:
+                                                - name: Picramniales
+                                                  rank: ordine
+                                                - rank: clade
+                                                  children:
+                                                  - name: Sapindales
+                                                    rank: ordine
+                                                    children:
+                                                    - name: Rutaceae
+                                                      rank: famiglia
+                                                      children:
+                                                      - name: Citrus
+                                                        rank: genere
+                                                  - rank: clade
+                                                    children:
+                                                    - name: Huerteales
+                                                      rank: ordine
+                                                    - rank: clade
+                                                      children:
+                                                      - name: Brassicales
+                                                        rank: ordine
+                                                        children:
+                                                        - name: Brassicaceae
+                                                          rank: famiglia
+                                                          children:
+                                                          - name: Brassica
+                                                            rank: genere
+                                                            children:
+                                                            - name: Brassica oleracea
+                                                              rank: specie
+                                                            - name: Brassica rapa
+                                                              rank: specie
+                                                        - name: Caricaceae
+                                                          rank: famiglia
+                                                          children:
+                                                          - name: Carica
+                                                            rank: genere
+                                                            children:
+                                                            - name: Carica papaya
+                                                              rank: specie
+                                                      - name: Malvales
+                                                        rank: ordine
+                                                        children:
+                                                        - name: Malvaceae
+                                                          rank: famiglia
+                                                          children:
+                                                          - name: Byttnerioideae
+                                                            rank: sottofamiglia
+                                                            children:
+                                                            - name: Theobroma
+                                                              rank: genere
+                                                              children:
+                                                              - name: Theobroma cacao
+                                                                rank: specie
+                                                                common: Albero del cacao
+                                                          - name: Malvoideae
+                                                            rank: sottofamiglia
+                                                            children:
+                                                            - name: Gossypium
+                                                              rank: genere
+                                                              children:
+                                                              - name: Gossypium hirsutum
+                                                                rank: specie
+                                                                common: Cotone
+                                                            - name: Hibiscus
+                                                              rank: genere
+                                                          - name: Bombacoideae
+                                                            rank: sottofamiglia
+                                                            children:
+                                                            - name: Adansonia
+                                                              rank: genere
+                                                              note: Baobab
+                                  - name: superasteridi
+                                    rank: clade
+                                    children:
+                                    - name: Berberidopsidales
+                                      rank: ordine
+                                    - rank: clade
+                                      children:
+                                      - name: Santalales
+                                        rank: ordine
+                                      - rank: clade
+                                        children:
+                                        - name: Caryophyllales
+                                          rank: ordine
+                                          children:
+                                          - name: Cactaceae
+                                            rank: famiglia
+                                            children:
+                                            - name: Cactoideae
+                                              rank: sottofamiglia
+                                              children:
+                                              - name: Cereeae
+                                                rank: tribù
+                                                children:
+                                                - name: Cereinae
+                                                  rank: sottotribù
+                                                  children:
+                                                  - name: Cereus
+                                                    rank: genere
+                                                    children:
+                                                    - name: Cereus forbesii
+                                                      rank: specie
+                                                      children:
+                                                      - name: cv. spiralis
+                                                        rank: cultivar
+                                        - name: asteridi
+                                          rank: clade
+                                          children:
+                                          - name: Cornales
+                                            rank: ordine
+                                          - rank: clade
+                                            children:
+                                            - name: Ericales
+                                              rank: ordine
+                                              children:
+                                              - name: Primulaceae
+                                                rank: famiglia
+                                                children:
+                                                - name: Cyclamen
+                                                  rank: genere
+                                                  children:
+                                                  - name: Cyclamen persicum
+                                                    rank: specie
+                                              - name: Ebenaceae
+                                                rank: famiglia
+                                                children:
+                                                - name: Diospyros
+                                                  rank: genere
+                                                  children:
+                                                  - name: Diospyros mespiliformis
+                                                    rank: specie
+                                                    common: Ebano africano
+                                                  - name: Diospyros kaki
+                                                    rank: specie
+                                                    common: Cachi (o diòspero)
+                                              - name: Theaceae
+                                                rank: famiglia
+                                                children:
+                                                - name: Camellia
+                                                  rank: genere
+                                                  children:
+                                                  - name: Camellia sinensis
+                                                    rank: specie
+                                                    common: Pianta del tè
+                                              - name: Actinidiaceae
+                                                rank: famiglia
+                                                children:
+                                                - name: Actinidia
+                                                  rank: genere
+                                                  children:
+                                                  - name: Actinidia chinensis
+                                                    rank: specie
+                                                    common: Kiwi
+                                            - rank: clade
+                                              children:
+                                              - name: euasteridi I (lamiidi)
+                                                rank: clade
+                                                children:
+                                                - name: Icacinales
+                                                  rank: ordine
+                                                - name: Metteniusales
+                                                  rank: ordine
+                                                - name: Garryales
+                                                  rank: ordine
+                                                - name: Boraginales
+                                                  rank: ordine
+                                                - name: Gentianales
+                                                  rank: ordine
+                                                  children:
+                                                  - name: Apocynaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Asclepiadoideae
+                                                      rank: sottofamiglia
+                                                      children:
+                                                      - name: Marsdenieae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Hoya
+                                                          rank: genere
+                                                          children:
+                                                          - name: Hoya kerrii
+                                                            rank: specie
+                                                - name: Vahliales
+                                                  rank: ordine
+                                                - name: Lamiales
+                                                  rank: ordine
+                                                  children:
+                                                  - name: Lamiaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Nepetoideae
+                                                      rank: sottofamiglia
+                                                      children:
+                                                      - name: Mentheae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Salviinae
+                                                          rank: sottotribù
+                                                          children:
+                                                          - name: Salvia
+                                                            rank: genere
+                                                            children:
+                                                            - name: Salvia rosmarinus
+                                                              rank: specie
+                                                              common: Rosmarino
+                                                              note: Salvia subgen. Rosmarinus
+                                                  - name: Oleaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Oleeae
+                                                      rank: tribù
+                                                      children:
+                                                      - name: Olea
+                                                        rank: genere
+                                                        children:
+                                                        - name: Olea europaea
+                                                          rank: specie
+                                                          common: Olivo / Ulivo
+                                                - name: Solanales
+                                                  rank: ordine
+                                                  children:
+                                                  - name: Solanaceae
+                                                    rank: famiglia
+                                                    children:
+                                                    - name: Solanoideae
+                                                      rank: sottofamiglia
+                                                      children:
+                                                      - name: Solaneae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Solanum
+                                                          rank: genere
+                                                          children:
+                                                          - name: Solanum lycopersicum
+                                                            rank: specie
+                                                            common: Pomodoro
+                                                          - name: Solanum tuberosum
+                                                            rank: specie
+                                                            common: Patata
+                                                          - name: Solanum melongena
+                                                            rank: specie
+                                                            common: Melanzana
+                                                    - name: Nicotianoideae
+                                                      rank: sottofamiglia
+                                                      children:
+                                                      - name: Nicotianeae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Nicotiana
+                                                          rank: genere
+                                                          children:
+                                                          - name: Nicotiana tabacum
+                                                            rank: specie
+                                                            common: Tabacco
+                                                            note: Specie più coltivata
+                                              - name: euasteridi II (campanulidi)
+                                                rank: clade
+                                                children:
+                                                - name: Aquifoliales
+                                                  rank: ordine
+                                                - rank: clade
+                                                  children:
+                                                  - name: Asterales
+                                                    rank: ordine
+                                                    children:
+                                                    - name: Asteraceae
+                                                      rank: famiglia
+                                                      children:
+                                                      - name: Cichorieae
+                                                        rank: tribù
+                                                        children:
+                                                        - name: Cichorium
+                                                          rank: genere
+                                                          children:
+                                                          - name: Cichorium intybus
+                                                            rank: specie
+                                                            common: Cicoria
+                                                  - rank: clade
+                                                    children:
+                                                    - name: Escalloniales
+                                                      rank: ordine
+                                                    - name: Bruniales
+                                                      rank: ordine
+                                                    - name: Apiales
+                                                      rank: ordine
+                                                      children:
+                                                      - name: Apiaceae
+                                                        rank: famiglia
+                                                        children:
+                                                        - name: Scandiceae
+                                                          rank: tribù
+                                                          children:
+                                                          - name: Daucus
+                                                            rank: genere
+                                                            children:
+                                                            - name: Daucus carota
+                                                              rank: specie
+                                                              common: Carota
+                                                    - name: Paracryphiales
+                                                      rank: ordine
+                                                    - name: Dipsacales
+                                                      rank: ordine

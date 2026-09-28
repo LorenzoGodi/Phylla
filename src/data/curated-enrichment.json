@@ -1,0 +1,290 @@
+{
+  "version": "curated-enrichment-2026-07-19-v1",
+  "accessedAt": "2026-07-19T19:57:08.000Z",
+  "sources": [
+    {
+      "id": "treccani-ginco",
+      "provider": "treccani",
+      "externalId": null,
+      "datasetVersion": null,
+      "citation": "Treccani, Vocabolario online — Ginco",
+      "url": "https://www.treccani.it/vocabolario/ginco/",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-monstera-deliciosa",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:87478-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Monstera deliciosa",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A87478-1/general-information",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "uzh-vetpharm-dracaena-marginata",
+      "provider": "uzh-vetpharm",
+      "externalId": "0192",
+      "datasetVersion": "2024",
+      "citation": "Università di Zurigo, CliniPharm — Dracaena marginata",
+      "url": "https://www.vetpharm.uzh.ch/giftdb/pflanzen/0192_bot.htm",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-aloe-maculata",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:77122815-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Aloe maculata",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A77122815-1/general-information",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-tradescantia-zebrina",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:77369906-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Tradescantia zebrina",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A77369906-1",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "flora-italia-strelitzia-nicolai",
+      "provider": "flora-italia",
+      "externalId": "12875",
+      "datasetVersion": null,
+      "citation": "Portale della Flora d’Italia — Strelitzia nicolai",
+      "url": "https://dryades.units.it/floritaly/index.php?id=12875&procedure=taxon_page&tipo=all",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-strelitzia-nicolai",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:798185-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Strelitzia nicolai",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A798185-1",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-kalanchoe-synsepala",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:274493-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Kalanchoe synsepala",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A274493-1",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "rhs-oxalis-triangularis",
+      "provider": "rhs",
+      "externalId": "50979",
+      "datasetVersion": null,
+      "citation": "Royal Horticultural Society — Oxalis triangularis",
+      "url": "https://www.rhs.org.uk/plants/50979/oxalis-triangularis/details",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "flora-italia-rubus-ulmifolius",
+      "provider": "flora-italia",
+      "externalId": "1907",
+      "datasetVersion": null,
+      "citation": "Portale della Flora d’Italia — Rubus ulmifolius",
+      "url": "https://dryades.units.it/floritaly/index.php?id=1907&procedure=taxon_page&tipo=all",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "uzh-vetpharm-pilea-peperomioides",
+      "provider": "uzh-vetpharm",
+      "externalId": "0530",
+      "datasetVersion": "2024",
+      "citation": "Università di Zurigo, CliniPharm — Pilea peperomioides",
+      "url": "https://www.vetpharm.uzh.ch/giftdb/pflanzen/0530_bot.htm",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "flora-italia-brassica-oleracea",
+      "provider": "flora-italia",
+      "externalId": "1637",
+      "datasetVersion": null,
+      "citation": "Portale della Flora d’Italia — Brassica oleracea",
+      "url": "https://dryades.units.it/floritaly/index.php?id=1637&procedure=taxon_page&tipo=all",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-brassica-oleracea",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:279435-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Brassica oleracea",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A279435-1/general-information",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "flora-fvg-brassica-rapa",
+      "provider": "flora-italia",
+      "externalId": "1652",
+      "datasetVersion": null,
+      "citation": "Guida alla Flora del Friuli Venezia Giulia — Brassica rapa",
+      "url": "https://dryades.units.it/FVG/index.php?id=1652&num=823&procedure=taxon_page",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "treccani-papaia",
+      "provider": "treccani",
+      "externalId": null,
+      "datasetVersion": null,
+      "citation": "Treccani, Vocabolario online — Papàia",
+      "url": "https://www.treccani.it/vocabolario/papaia/",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "flora-italia-cyclamen-persicum",
+      "provider": "flora-italia",
+      "externalId": "10633",
+      "datasetVersion": null,
+      "citation": "Portale della Flora d’Italia — Cyclamen persicum",
+      "url": "https://dryades.units.it/floritaly/index.php?id=10633&procedure=taxon_page&tipo=all",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "rhs-cyclamen-persicum",
+      "provider": "rhs",
+      "externalId": "101163",
+      "datasetVersion": null,
+      "citation": "Royal Horticultural Society — Cyclamen persicum",
+      "url": "https://www.rhs.org.uk/plants/101163/cyclamen-persicum/details",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    },
+    {
+      "id": "kew-powo-hoya-kerrii",
+      "provider": "kew-powo",
+      "externalId": "urn:lsid:ipni.org:names:98512-1",
+      "datasetVersion": "WCVP 2026 / POWO",
+      "citation": "Royal Botanic Gardens, Kew — Hoya kerrii",
+      "url": "https://powo.science.kew.org/taxon/urn%3Alsid%3Aipni.org%3Anames%3A98512-1",
+      "accessedAt": "2026-07-19T19:57:08.000Z"
+    }
+  ],
+  "entries": [
+    {
+      "nodeId": "legacy-0014",
+      "canonicalName": "Ginkgo biloba",
+      "previousNote": null,
+      "commonNames": ["Ginco"],
+      "note": "Unica specie vivente del suo gruppo, è un albero deciduo con caratteristiche foglie a ventaglio.",
+      "sourceIds": ["treccani-ginco"]
+    },
+    {
+      "nodeId": "legacy-0062",
+      "canonicalName": "Monstera deliciosa",
+      "previousNote": null,
+      "commonNames": [],
+      "note": "Liana tropicale umida, spesso emiepifita e rampicante, originaria del Messico meridionale e del Guatemala.",
+      "sourceIds": ["kew-powo-monstera-deliciosa"]
+    },
+    {
+      "nodeId": "legacy-0103",
+      "canonicalName": "Dracaena reflexa var. angustifolia \"marginata\"",
+      "previousNote": null,
+      "commonNames": ["Dracena marginata"],
+      "note": "Pianta sempreverde originaria del Madagascar; è tossica per gli animali se ingerita.",
+      "sourceIds": ["uzh-vetpharm-dracaena-marginata"]
+    },
+    {
+      "nodeId": "legacy-0111",
+      "canonicalName": "Aloe maculata",
+      "previousNote": null,
+      "commonNames": [],
+      "note": "Succulenta arbustiva originaria dell’Africa australe, adattata soprattutto al bioma subtropicale.",
+      "sourceIds": ["kew-powo-aloe-maculata"]
+    },
+    {
+      "nodeId": "legacy-0134",
+      "canonicalName": "Tradescantia zebrina",
+      "previousNote": null,
+      "commonNames": [],
+      "note": "Subarbusto tropicale originario dal Messico alla Colombia, oggi introdotto in numerose regioni del mondo.",
+      "sourceIds": ["kew-powo-tradescantia-zebrina"]
+    },
+    {
+      "nodeId": "legacy-0140",
+      "canonicalName": "Strelitzia nicolai",
+      "previousNote": null,
+      "commonNames": ["Strelitzia gigante bianca"],
+      "note": "Specie arborea subtropicale originaria dell’Africa sud-orientale; in Italia è segnalata come alloctona casuale in Sicilia.",
+      "sourceIds": ["flora-italia-strelitzia-nicolai", "kew-powo-strelitzia-nicolai"]
+    },
+    {
+      "nodeId": "legacy-0163",
+      "canonicalName": "Kalanchoe synsepala",
+      "previousNote": null,
+      "commonNames": [],
+      "note": "Specie originaria del Madagascar, adattata al bioma tropicale stagionalmente secco.",
+      "sourceIds": ["kew-powo-kalanchoe-synsepala"]
+    },
+    {
+      "nodeId": "legacy-0184",
+      "canonicalName": "Oxalis triangularis",
+      "previousNote": null,
+      "commonNames": [],
+      "note": "Perenne bulbosa da mezz’ombra, con tre foglioline triangolari; preferisce terreno umido ma ben drenato.",
+      "sourceIds": ["rhs-oxalis-triangularis"]
+    },
+    {
+      "nodeId": "legacy-0215",
+      "canonicalName": "Rubus ulmifolius",
+      "previousNote": "Frutto: mora",
+      "commonNames": ["Rovo comune"],
+      "note": "Arbusto spinoso comune in siepi e margini boschivi; le more mature sono commestibili.",
+      "sourceIds": ["flora-italia-rubus-ulmifolius"]
+    },
+    {
+      "nodeId": "legacy-0227",
+      "canonicalName": "Pilea peperomioides",
+      "previousNote": null,
+      "commonNames": ["Pianta delle monete cinesi"],
+      "note": "Perenne erbacea originaria della Cina, alta in genere 15–40 cm, con foglie tonde e lucide.",
+      "sourceIds": ["uzh-vetpharm-pilea-peperomioides"]
+    },
+    {
+      "nodeId": "legacy-0267",
+      "canonicalName": "Brassica oleracea",
+      "previousNote": null,
+      "commonNames": ["Cavolo comune"],
+      "note": "Comprende cultivar molto diverse, tra cui cavoli, cavolfiori, broccoli, cavolini di Bruxelles e cavolo rapa.",
+      "sourceIds": ["flora-italia-brassica-oleracea", "kew-powo-brassica-oleracea"]
+    },
+    {
+      "nodeId": "legacy-0268",
+      "canonicalName": "Brassica rapa",
+      "previousNote": null,
+      "commonNames": ["Rapa"],
+      "note": "Pianta biennale coltivata in diverse cultivar: alcune per le radici commestibili, altre per le giovani foglie.",
+      "sourceIds": ["flora-fvg-brassica-rapa"]
+    },
+    {
+      "nodeId": "legacy-0271",
+      "canonicalName": "Carica papaya",
+      "previousNote": null,
+      "commonNames": ["Papàia"],
+      "note": "Pianta tropicale coltivata per il frutto commestibile; contiene un lattice ricco di papaina.",
+      "sourceIds": ["treccani-papaia"]
+    },
+    {
+      "nodeId": "legacy-0302",
+      "canonicalName": "Cyclamen persicum",
+      "previousNote": null,
+      "commonNames": ["Ciclamino persiano"],
+      "note": "Geofita tuberosa a fioritura invernale o primaverile; in vaso preferisce luce filtrata e aria fresca.",
+      "sourceIds": ["flora-italia-cyclamen-persicum", "rhs-cyclamen-persicum"]
+    },
+    {
+      "nodeId": "legacy-0324",
+      "canonicalName": "Hoya kerrii",
+      "previousNote": null,
+      "commonNames": [],
+      "note": "Rampicante epifita o litofita delle foreste tropicali umide, originaria dell’Indocina e della Malesia occidentale.",
+      "sourceIds": ["kew-powo-hoya-kerrii"]
+    }
+  ]
+}

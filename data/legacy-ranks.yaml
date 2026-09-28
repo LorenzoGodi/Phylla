@@ -1,0 +1,79 @@
+# Ranghi tassonomici: ordine delle colonne (sinistra -> destra), colore della
+# banda di sfondo (tinta chiara, print-safe) e colore "chip" (intestazione
+# colonna / legenda). Palette desaturata, armonica, sicura in stampa CMYK.
+#
+# - key    : valore ammesso nel campo `rank` dei nodi in taxonomy.yaml
+# - label  : etichetta della colonna (vuota = nessuna)
+# - color  : tinta banda di sfondo (hex, solida)
+# - chip   : colore intestazione/legenda (hex, più saturo)
+# - italic : corsivo predefinito per i nomi di questo rango
+
+ranks:
+  - key: dominio
+    label: ""
+    color: "#ECE6DB"
+    chip:  "#8A7A5C"
+    italic: false
+  - key: clade
+    label: ""
+    color: "#ECE6DB"
+    chip:  "#8A7A5C"
+    italic: false
+  - key: classe
+    label: "CLASSE"
+    color: "#E6E2EE"
+    chip:  "#7E769A"
+    italic: false
+  - key: ordine
+    label: "ORDINE"
+    color: "#DDE5ED"
+    chip:  "#6E8198"
+    italic: false
+  - key: famiglia
+    label: "FAMIGLIA"
+    color: "#E1EAE1"
+    chip:  "#6E8B6E"
+    italic: false
+  - key: sottofamiglia
+    label: "SOTTOFAMIGLIA"
+    color: "#E8EBDC"
+    chip:  "#84895C"
+    italic: false
+  - key: tribù
+    label: "TRIBÙ"
+    color: "#F0E8D9"
+    chip:  "#9C8A63"
+    italic: false
+  - key: sottotribù
+    label: "SOTTOTRIBÙ"
+    color: "#ECE2D9"
+    chip:  "#9A7E68"
+    italic: false
+  - key: genere
+    label: "GENERE"
+    color: "#EEE2E5"
+    chip:  "#9B7480"
+    italic: true
+  - key: sottogenere
+    label: "SOTTOGENERE"
+    color: "#EBDFE3"
+    chip:  "#94707D"
+    italic: true
+  - key: specie
+    label: "SPECIE"
+    color: "#FFFFFF"
+    chip:  "#5F5F5F"
+    italic: true
+  - key: sottospecie
+    label: "SOTTOSPECIE"
+    color: "#FFFFFF"
+    chip:  "#5F5F5F"
+    italic: true
+  - key: cultivar
+    label: "CULTIVAR"
+    color: "#FFFFFF"
+    chip:  "#5F5F5F"
+    italic: true
+
+# Opacità delle bande (1.0 = solido: più robusto in stampa della trasparenza).
+band_opacity: 1.0

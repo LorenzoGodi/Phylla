@@ -1,0 +1,402 @@
+import { useLiveQuery } from 'dexie-react-hooks';
+import {
+  BookOpen,
+  CalendarDays,
+  Camera,
+  CircleAlert,
+  ExternalLink,
+  GitBranch,
+  ImagePlus,
+  Leaf,
+  MapPin,
+  PencilLine,
+  Plus,
+  Tags,
+  Trash2,
+  X
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { applyPlacementProposal, db, validatePlacementChange } from '../db';
+import { normalizeSearch } from '../domain';
+import { optimizePhoto } from '../photo';
+import { useUiStore } from '../store';
+import { buildAssignedTaxonTags } from '../tags';
+import type { PhotoAsset, ScientificNode, Specimen } from '../types';
+import { ConfirmDialog } from './ConfirmDialog';
+import { Modal } from './Modal';
+import { TaxonTagEditorDialog, TaxonTagsSection } from './TaxonTags';
+
+function statusLabel(status: ScientificNode['verificationStatus']) {
+  return {
+    verified_source: 'Verificato con fonte',
+    legacy_review: 'Migrazione da revisionare',
+    legacy_incomplete: 'Informazioni incomplete',
+    local_override: 'Override locale con fonte'
+  }[status];
+}
+
+function PhotoThumb({ photo, alt }: { photo: PhotoAsset; alt: string }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(photo.thumbnail);
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [photo.thumbnail]);
+  return url ? <img src={url} alt={alt} /> : <span />;
+}
+
+function SpecimenDialog({ taxonId, specimen: existing, onClose }: { taxonId: string; specimen?: Specimen; onClose: () => void }) {
+  const [name, setName] = useState(existing?.displayName ?? '');
+  const [eventType, setEventType] = useState<Specimen['eventType']>(existing?.eventType ?? 'acquisition');
+  const [eventDate, setEventDate] = useState(existing?.eventDate ?? '');
+  const [location, setLocation] = useState(existing?.location ?? '');
+  const [notes, setNotes] = useState(existing?.notes ?? '');
+  const [tags, setTags] = useState(existing?.tags.join(', ') ?? '');
+  const [file, setFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    setError(null);
+    const now = new Date().toISOString();
+    const specimen: Specimen = {
+      id: existing?.id ?? crypto.randomUUID(),
+      taxonId,
+      displayName: name.trim(),
+      eventType,
+      eventDate: eventDate || null,
+      location: location.trim(),
+      notes: notes.trim(),
+      tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now
+    };
+    try {
+      const photo = file ? await optimizePhoto(file, specimen.id) : null;
+      await db.transaction('rw', [db.specimens, db.photos], async () => {
+        await db.specimens.put(specimen);
+        if (photo) {
+          await db.photos.where('specimenId').equals(specimen.id).delete();
+          await db.photos.add(photo);
+        }
+      });
+      onClose();
+    } catch (reason) {
+      const quota = reason instanceof DOMException && reason.name === 'QuotaExceededError';
+      setError(quota ? 'Spazio locale insufficiente: l’esemplare non è stato salvato.' : reason instanceof Error ? reason.message : 'Salvataggio non riuscito');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={existing ? 'Modifica esemplare' : 'Nuovo esemplare'}
+      subtitle="La scheda rimane collegata al taxon selezionato."
+      onClose={onClose}
+      footer={
+        <>
+          <button className="button button--ghost" onClick={onClose} type="button">Annulla</button>
+          <button className="button button--primary" disabled={!name.trim() || saving} onClick={() => void save()} type="button">
+            <Leaf size={16} /> {saving ? 'Salvataggio…' : existing ? 'Salva modifiche' : 'Salva esemplare'}
+          </button>
+        </>
+      }
+    >
+      {error && <div className="notice notice--error"><CircleAlert size={17} /> {error}</div>}
+      <div className="form-grid">
+        <label className="form-field form-field--full"><span>Nome personale *</span><input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Es. Monstera del salotto" /></label>
+        <label className="form-field"><span>Tipo</span><select value={eventType} onChange={(event) => setEventType(event.target.value as Specimen['eventType'])}><option value="acquisition">Acquisizione</option><option value="observation">Osservazione</option></select></label>
+        <label className="form-field"><span>Data</span><input type="date" value={eventDate} onChange={(event) => setEventDate(event.target.value)} /></label>
+        <label className="form-field form-field--full"><span>Luogo</span><input value={location} onChange={(event) => setLocation(event.target.value)} placeholder="Casa, serra, giardino botanico…" /></label>
+        <label className="form-field form-field--full"><span>Etichette esemplare</span><input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="interno, regalo, osservazione — separate da virgole" /></label>
+        <label className="form-field form-field--full"><span>Note</span><textarea rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
+        <label className="photo-picker form-field--full">
+          <ImagePlus size={22} />
+          <span>{file ? file.name : 'Aggiungi una fotografia'}</span>
+          <small>Verrà convertita in WebP e privata dei metadati.</small>
+          <input type="file" accept="image/*" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
+function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: () => void }) {
+  const nodes = useLiveQuery(() => db.nodes.toArray(), []) ?? [];
+  const [query, setQuery] = useState('');
+  const [parentId, setParentId] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [rationale, setRationale] = useState('');
+  const [validation, setValidation] = useState<{ valid: boolean; reason: string | null; impactedDescendants: number } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const candidates = useMemo(() => nodes
+    .filter((candidate) => candidate.id !== node.id && candidate.canonicalName && (!query || normalizeSearch(candidate.canonicalName).includes(normalizeSearch(query))))
+    .slice(0, 80), [node.id, nodes, query]);
+
+  useEffect(() => {
+    if (!parentId) return void setValidation(null);
+    void validatePlacementChange(node.id, parentId).then(setValidation);
+  }, [node.id, parentId]);
+
+  const apply = async () => {
+    setSaving(true);
+    setError(null);
+    try {
+      await applyPlacementProposal({ nodeId: node.id, proposedParentId: parentId, sourceUrl, rationale });
+      onClose();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Proposta non applicata');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const canApply = Boolean(validation?.valid && sourceUrl.trim() && rationale.trim() && !saving);
+  return (
+    <Modal
+      title="Proposta topologica"
+      subtitle={`Nuovo genitore per ${node.canonicalName}`}
+      onClose={onClose}
+      wide
+      footer={
+        <>
+          <button className="button button--ghost" onClick={onClose} type="button">Annulla</button>
+          <button className="button button--primary" disabled={!canApply} onClick={() => void apply()} type="button"><GitBranch size={16} /> Applica override</button>
+        </>
+      }
+    >
+      {error && <div className="notice notice--error"><CircleAlert size={17} /> {error}</div>}
+      <div className="proposal-layout">
+        <div>
+          <label className="form-field"><span>Cerca nuovo genitore</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Nome del clade o taxon" /></label>
+          <div className="parent-list">
+            {candidates.map((candidate) => (
+              <button type="button" key={candidate.id} className={parentId === candidate.id ? 'is-selected' : ''} onClick={() => setParentId(candidate.id)}>
+                <strong>{candidate.canonicalName}</strong><small>{candidate.rank || 'clade'}</small>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="proposal-evidence">
+          <label className="form-field"><span>Fonte URL *</span><input type="url" value={sourceUrl} onChange={(event) => setSourceUrl(event.target.value)} placeholder="https://doi.org/…" /></label>
+          <label className="form-field"><span>Motivazione e citazione *</span><textarea rows={5} value={rationale} onChange={(event) => setRationale(event.target.value)} placeholder="Descrivi l’evidenza che supporta la nuova collocazione." /></label>
+          {validation && (
+            <div className={`notice ${validation.valid ? 'notice--success' : 'notice--error'}`}>
+              {validation.valid ? <GitBranch size={17} /> : <CircleAlert size={17} />}
+              {validation.valid ? `Proposta valida. Coinvolge ${validation.impactedDescendants} discendenti.` : validation.reason}
+            </div>
+          )}
+          <p className="muted">La relazione precedente sarà conservata nella cronologia e l’override rimarrà visivamente distinto dal nucleo importato.</p>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+export function Inspector() {
+  const activeOverlay = useUiStore((state) => state.activeOverlay);
+  const selectedNodeId = useUiStore((state) => state.selectedNodeId);
+  const tab = useUiStore((state) => state.inspectorTab);
+  const setTab = useUiStore((state) => state.setInspectorTab);
+  const selectNode = useUiStore((state) => state.selectNode);
+  const node = useLiveQuery(() => selectedNodeId ? db.nodes.get(selectedNodeId) : undefined, [selectedNodeId]);
+  const placements = useLiveQuery(
+    () => db.placements.where('status').anyOf('active', 'local_override').toArray(),
+    []
+  ) ?? [];
+  const allNodes = useLiveQuery(() => db.nodes.toArray(), []) ?? [];
+  const tagThemes = useLiveQuery(() => db.tagThemes.orderBy('order').toArray(), []) ?? [];
+  const tagDefinitions = useLiveQuery(() => db.tagDefinitions.toArray(), []) ?? [];
+  const tagAssignments = useLiveQuery(
+    () => selectedNodeId ? db.taxonTagAssignments.where('taxonId').equals(selectedNodeId).toArray() : [],
+    [selectedNodeId]
+  ) ?? [];
+  const specimens = useLiveQuery(() => selectedNodeId ? db.specimens.where('taxonId').equals(selectedNodeId).toArray() : [], [selectedNodeId]) ?? [];
+  const photos = useLiveQuery(async () => {
+    if (!specimens.length) return [];
+    return db.photos.where('specimenId').anyOf(specimens.map((item) => item.id)).toArray();
+  }, [specimens.map((item) => item.id).join(',')]) ?? [];
+  const sources = useLiveQuery(async () => {
+    if (!node?.sourceIds.length) return [];
+    return db.sources.where('id').anyOf(node.sourceIds).toArray();
+  }, [node?.sourceIds.join(',')]) ?? [];
+  const [specimenEditor, setSpecimenEditor] = useState<Specimen | 'new' | null>(null);
+  const [correct, setCorrect] = useState(false);
+  const [tagEditor, setTagEditor] = useState(false);
+  const [deleting, setDeleting] = useState<Specimen | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+  const assignedTags = useMemo(() => selectedNodeId
+    ? buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(selectedNodeId) ?? []
+    : [], [selectedNodeId, tagAssignments, tagDefinitions, tagThemes]);
+  const lineage = useMemo(() => {
+    if (!selectedNodeId) return [];
+
+    const nodesById = new Map(allNodes.map((candidate) => [candidate.id, candidate]));
+    const parentByChild = new Map<string, string>();
+    for (const placement of placements) {
+      const current = parentByChild.get(placement.childId);
+      if (!current || placement.status === 'local_override') {
+        parentByChild.set(placement.childId, placement.parentId);
+      }
+    }
+
+    const path: ScientificNode[] = [];
+    const visited = new Set<string>();
+    let currentId: string | undefined = selectedNodeId;
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const currentNode = nodesById.get(currentId);
+      if (!currentNode) break;
+      path.push(currentNode);
+      currentId = parentByChild.get(currentId);
+    }
+
+    return path.reverse();
+  }, [allNodes, placements, selectedNodeId]);
+
+  if (activeOverlay !== 'inspector' || !selectedNodeId) return null;
+
+  if (!node) {
+    return (
+      <aside className="inspector inspector--overlay inspector--loading is-open" aria-label="Dettagli taxon" aria-busy="true">
+        <button className="icon-button inspector__close" type="button" onClick={() => selectNode(null)} aria-label="Chiudi inspector"><X size={18} /></button>
+        <p>Caricamento dei dettagli…</p>
+      </aside>
+    );
+  }
+
+  const activePlacement = placements.find((placement) => placement.childId === node.id && placement.status === 'local_override')
+    ?? placements.find((placement) => placement.childId === node.id && placement.status === 'active');
+  const parent = allNodes.find((candidate) => candidate.id === activePlacement?.parentId);
+  const photoBySpecimen = new Map(photos.map((photo) => [photo.specimenId, photo]));
+
+  return (
+    <aside className="inspector inspector--overlay is-open" aria-labelledby="inspector-title">
+      <header className="inspector__header">
+        <div className="inspector__heading-row">
+          <p className="eyebrow">{node.rank || (node.kind === 'clade' ? 'CLADE' : 'SNODO')}</p>
+          <button className="icon-button inspector__close" type="button" onClick={() => selectNode(null)} aria-label="Chiudi inspector"><X size={18} /></button>
+        </div>
+        <h2 id="inspector-title" className={['genere', 'specie', 'sottospecie'].includes(node.rank ?? '') ? 'is-scientific' : ''}>{node.canonicalName || 'Snodo anonimo'}</h2>
+        {node.authorship && <p className="authorship">{node.authorship}</p>}
+        <span className={`verification verification--${node.verificationStatus}`}><CircleAlert size={13} /> {statusLabel(node.verificationStatus)}</span>
+      </header>
+
+      <nav className="inspector-tabs" aria-label="Dettagli selezione">
+        <button className={tab === 'taxon' ? 'is-active' : ''} onClick={() => setTab('taxon')}><BookOpen size={15} /> Taxon</button>
+        <button className={tab === 'specimens' ? 'is-active' : ''} onClick={() => setTab('specimens')}><Leaf size={15} /> Esemplari <span>{specimens.length}</span></button>
+        <button className={tab === 'sources' ? 'is-active' : ''} onClick={() => setTab('sources')}><GitBranch size={15} /> Fonti</button>
+      </nav>
+
+      <div className="inspector__content">
+        {tab === 'taxon' && (
+          <>
+            <dl className="detail-list">
+              <div><dt>Genitore attivo</dt><dd>{parent?.canonicalName || 'Radice'}</dd></div>
+              <div><dt>Tipo</dt><dd>{node.kind}</dd></div>
+              <div><dt>Identificatori</dt><dd>{Object.entries(node.externalIds).map(([key, value]) => `${key.toUpperCase()} ${value}`).join(', ') || 'Nessuno'}</dd></div>
+            </dl>
+            <section className="inspector-section">
+              <h3>Percorso nell’albero</h3>
+              {lineage.length > 0 ? (
+                <ol className="lineage-list" aria-label="Percorso completo dalla radice al taxon selezionato">
+                  {lineage.map((ancestor) => (
+                    <li key={ancestor.id} className={ancestor.id === node.id ? 'is-target' : undefined}>
+                      <span>{ancestor.rank || (ancestor.kind === 'clade' ? 'clade' : ancestor.kind === 'branch' ? 'snodo' : 'taxon')}</span>
+                      <strong>{ancestor.canonicalName || (ancestor.kind === 'branch' ? 'Snodo anonimo' : ancestor.kind === 'clade' ? 'Clade senza nome' : 'Taxon senza nome')}</strong>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="empty-state">Il percorso di questo taxon non è ancora disponibile.</p>
+              )}
+            </section>
+            {node.commonNames.length > 0 && <section className="inspector-section"><h3>Nomi comuni</h3><p>{node.commonNames.join(', ')}</p></section>}
+            {node.kind === 'taxon' && <TaxonTagsSection tags={assignedTags} onEdit={() => setTagEditor(true)} />}
+            {node.note && <section className="inspector-section"><h3>Nota</h3><p>{node.note}</p></section>}
+            {activePlacement && (
+              <button className="button button--secondary button--full" type="button" onClick={() => setCorrect(true)}><PencilLine size={16} /> Proponi una nuova collocazione</button>
+            )}
+          </>
+        )}
+
+        {tab === 'specimens' && (
+          <>
+            <button className="button button--primary button--full" type="button" onClick={() => setSpecimenEditor('new')}><Plus size={16} /> Nuovo esemplare</button>
+            <div className="specimen-list">
+              {specimens.map((specimen) => {
+                const photo = photoBySpecimen.get(specimen.id);
+                return (
+                  <article className="specimen-card" key={specimen.id}>
+                    {photo ? <PhotoThumb photo={photo} alt={specimen.displayName} /> : <div className="specimen-card__placeholder"><Camera size={22} /></div>}
+                    <div className="specimen-card__body">
+                      <div className="specimen-card__title"><h3>{specimen.displayName}</h3><div className="specimen-card__actions"><button type="button" aria-label="Modifica esemplare" onClick={() => setSpecimenEditor(specimen)}><PencilLine size={14} /></button><button type="button" aria-label="Elimina esemplare" onClick={() => setDeleting(specimen)}><Trash2 size={14} /></button></div></div>
+                      {specimen.eventDate && <p><CalendarDays size={13} /> {specimen.eventType === 'acquisition' ? 'Acquisita' : 'Osservata'} il {specimen.eventDate}</p>}
+                      {specimen.location && <p><MapPin size={13} /> {specimen.location}</p>}
+                      {specimen.tags.length > 0 && <p><Tags size={13} /> {specimen.tags.join(' · ')}</p>}
+                      {specimen.notes && <p className="specimen-notes">{specimen.notes}</p>}
+                    </div>
+                  </article>
+                );
+              })}
+              {!specimens.length && <p className="empty-state">Non hai ancora collegato esemplari a questo taxon.</p>}
+            </div>
+          </>
+        )}
+
+        {tab === 'sources' && (
+          <div className="source-list">
+            {sources.map((source) => (
+              <article key={source.id}>
+                <span>{source.provider}</span>
+                <h3>{source.citation}</h3>
+                <p>{source.datasetVersion || (source.provider === 'user' ? 'Fonte personale' : 'Versione non indicata')} · consultata {new Date(source.accessedAt).toLocaleDateString('it-IT')}</p>
+                {source.url && <a href={source.url} target="_blank" rel="noreferrer">Apri fonte <ExternalLink size={13} /></a>}
+              </article>
+            ))}
+            {!sources.length && <p className="empty-state">Nessuna fonte associata.</p>}
+          </div>
+        )}
+      </div>
+
+      {specimenEditor && <SpecimenDialog taxonId={node.id} specimen={specimenEditor === 'new' ? undefined : specimenEditor} onClose={() => setSpecimenEditor(null)} />}
+      {deleting && (
+        <ConfirmDialog
+          title="Eliminare l’esemplare?"
+          message={`“${deleting.displayName}” e la sua fotografia verranno rimossi definitivamente. L’operazione non è reversibile.`}
+          confirmLabel={deletingBusy ? 'Eliminazione…' : 'Elimina'}
+          tone="danger"
+          busy={deletingBusy}
+          onConfirm={async () => {
+            setDeletingBusy(true);
+            try {
+              await db.transaction('rw', [db.specimens, db.photos], async () => {
+                await db.photos.where('specimenId').equals(deleting.id).delete();
+                await db.specimens.delete(deleting.id);
+              });
+              setDeleting(null);
+            } finally {
+              setDeletingBusy(false);
+            }
+          }}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
+      {correct && <CorrectionDialog node={node} onClose={() => setCorrect(false)} />}
+      {tagEditor && (
+        <TaxonTagEditorDialog
+          taxonId={node.id}
+          taxonName={node.canonicalName || 'Taxon senza nome'}
+          themes={tagThemes}
+          definitions={tagDefinitions}
+          assignedTagIds={tagAssignments.map((assignment) => assignment.tagId)}
+          onClose={() => setTagEditor(false)}
+        />
+      )}
+    </aside>
+  );
+}

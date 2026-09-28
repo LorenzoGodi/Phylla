@@ -1,0 +1,171 @@
+import { ChevronRight, CircleAlert, Leaf } from 'lucide-react';
+import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import { RANK_WATERMARK_OFFSET, RANK_WATERMARK_PITCH } from '../constants';
+import type { AssignedTaxonTag, NodeAppearance, RankDefinition, ScientificNode } from '../types';
+import { TagChip } from './TaxonTags';
+
+export interface PhyllaNodeData extends Record<string, unknown> {
+  node: ScientificNode;
+  rank: RankDefinition | null;
+  appearance: NodeAppearance;
+  cardWidth: number;
+  specimenCount: number;
+  tags: AssignedTaxonTag[];
+  collapsed: boolean;
+  hasChildren: boolean;
+  onToggleCollapse: (id: string) => void;
+}
+
+export type PhyllaFlowNode = Node<PhyllaNodeData, 'phylla'>;
+
+const verificationLabels = {
+  verified_source: 'Verificato',
+  legacy_review: 'Da revisionare',
+  legacy_incomplete: 'Incompleto',
+  local_override: 'Override locale'
+} as const;
+
+export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
+  const { node, rank, appearance } = data;
+  if (node.kind === 'branch') {
+    return (
+      <div className="branch-node" aria-hidden="true">
+        <Handle type="target" position={Position.Left} />
+        <Handle type="source" position={Position.Right} />
+      </div>
+    );
+  }
+
+  const displayName = node.canonicalName?.trim() || 'Taxon senza nome';
+
+  return (
+    <article
+      className={`taxon-node taxon-node--${node.kind} taxon-node--${appearance} ${selected ? 'is-selected' : ''}`}
+      style={{
+        '--rank-color': rank?.color ?? 'var(--rank-fallback-band)',
+        '--rank-chip': rank?.chip ?? 'var(--rank-fallback-chip)',
+        width: data.cardWidth
+      } as React.CSSProperties}
+      data-rank={node.rank ?? 'clade'}
+      data-appearance={appearance}
+      data-card-width={data.cardWidth}
+      aria-label={displayName}
+      title={displayName}
+    >
+      <Handle type="target" position={Position.Left} />
+      <div className="taxon-node__content">
+        {appearance === 'compact' ? (
+          <>
+            <div className="taxon-node__title-row">
+              <h3 className={rank?.italic ? 'is-scientific' : ''}>{displayName}</h3>
+            </div>
+            <div className="taxon-node__meta">
+              {data.hasChildren && (
+                <button
+                  type="button"
+                  className="node-collapse nodrag nopan"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    data.onToggleCollapse(node.id);
+                  }}
+                  aria-label={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                  aria-expanded={!data.collapsed}
+                  title={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                >
+                  <ChevronRight size={13} className={data.collapsed ? '' : 'is-open'} />
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <>
+            <header className="taxon-node__detailed-header">
+              <div className="taxon-node__heading">
+                <h3 className={rank?.italic ? 'is-scientific' : ''}>{displayName}</h3>
+                {node.commonNames[0] && <p className="taxon-node__common">{node.commonNames[0]}</p>}
+              </div>
+              {data.specimenCount > 0 && (
+                <span
+                  className="taxon-node__specimen-count"
+                  role="img"
+                  aria-label={`${data.specimenCount} ${data.specimenCount === 1 ? 'esemplare associato' : 'esemplari associati'}`}
+                  title={`${data.specimenCount} ${data.specimenCount === 1 ? 'esemplare' : 'esemplari'}`}
+                >
+                  <Leaf size={15} aria-hidden="true" />
+                  <strong>{data.specimenCount}</strong>
+                </span>
+              )}
+            </header>
+            {(node.note || node.verificationStatus !== 'verified_source') && (
+              <div className="taxon-node__info">
+                {node.note && <p className="taxon-node__note">{node.note}</p>}
+                {node.verificationStatus !== 'verified_source' && (
+                  <span className={`taxon-node__status taxon-node__status--${node.verificationStatus}`}>
+                    <CircleAlert size={11} aria-hidden="true" />
+                    {verificationLabels[node.verificationStatus]}
+                  </span>
+                )}
+              </div>
+            )}
+            {data.tags.length > 0 && (
+              <div className="taxon-node__tags" aria-label="Tag botanici">
+                {data.tags.slice(0, 2).map((tag) => <TagChip tag={tag} card key={tag.tagId} />)}
+                {data.tags.length > 2 && <span className="tag-chip tag-chip--more">+{data.tags.length - 2}</span>}
+              </div>
+            )}
+            {data.hasChildren && (
+              <footer className="taxon-node__actions">
+                <button
+                  type="button"
+                  className="node-collapse node-collapse--detailed nodrag nopan"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    data.onToggleCollapse(node.id);
+                  }}
+                  aria-label={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                  aria-expanded={!data.collapsed}
+                  title={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                >
+                  <ChevronRight size={13} className={data.collapsed ? '' : 'is-open'} />
+                  <span>{data.collapsed ? 'Espandi' : 'Comprimi'}</span>
+                </button>
+              </footer>
+            )}
+          </>
+        )}
+      </div>
+      <Handle type="source" position={Position.Right} />
+    </article>
+  );
+}
+
+export interface RankBandData extends Record<string, unknown> {
+  label: string;
+  color: string;
+  chip: string;
+  watermarkCount?: number;
+}
+
+export type RankBandFlowNode = Node<RankBandData, 'rankBand'>;
+
+export function RankBand({ data }: NodeProps<RankBandFlowNode>) {
+  const watermarkCount = Math.max(1, data.watermarkCount ?? 1);
+  return (
+    <div
+      className="rank-band"
+      style={{ '--rank-band-color': data.color, '--rank-chip': data.chip } as React.CSSProperties}
+      aria-hidden="true"
+      data-rank-watermark={data.label.toLocaleLowerCase('it')}
+    >
+      {Array.from({ length: watermarkCount }, (_, index) => (
+        <span
+          className="rank-band__watermark"
+          style={{ top: `${index * RANK_WATERMARK_PITCH + RANK_WATERMARK_OFFSET}px` }}
+          key={index}
+        >
+          {data.label.toLocaleUpperCase('it')}
+        </span>
+      ))}
+    </div>
+  );
+}
