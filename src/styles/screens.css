@@ -1,0 +1,88 @@
+/* Splash / fatal / desktop gate */
+.splash,
+.fatal-screen {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: var(--bg-app);
+  text-align: center;
+}
+.splash p,
+.fatal-screen p {
+  color: var(--text-muted);
+  font-size: var(--text-base);
+}
+.splash__logo,
+.fatal-screen svg {
+  color: var(--accent);
+}
+.fatal-screen h1 {
+  margin: 0;
+  font: var(--weight-bold) var(--text-2xl)/1.2 var(--font-ui);
+  color: var(--text-strong);
+}
+.desktop-gate__logo {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 4px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius-lg);
+}
+.desktop-gate h1 {
+  margin: 0;
+  font: var(--weight-bold) var(--text-xl)/1.25 var(--font-ui);
+  color: var(--text-strong);
+}
+.desktop-gate p {
+  max-width: 320px;
+  color: var(--text-secondary);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+}
+
+@media (max-width: 1120px) {
+  .topbar {
+    grid-template-columns: minmax(150px, 1fr) auto minmax(150px, 1fr);
+  }
+  .appearance-switcher button {
+    padding-inline: 9px;
+  }
+}
+
+@media (max-width: 1023px) {
+  body {
+    min-width: 0;
+  }
+  .app-shell {
+    display: block;
+  }
+  .topbar,
+  .workspace {
+    display: none;
+  }
+  .desktop-warning {
+    height: 100%;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 12px;
+    padding: 40px;
+    background: var(--bg-app);
+    text-align: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

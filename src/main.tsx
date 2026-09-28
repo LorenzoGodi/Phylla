@@ -2,8 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import '@xyflow/react/dist/style.css';
-import './theme.css';
-import './styles.css';
+import './styles/index.css';
 import App from './App';
 import { installPageZoomGuard } from './pageZoom';
 
