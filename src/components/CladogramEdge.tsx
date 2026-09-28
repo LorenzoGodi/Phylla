@@ -1,20 +1,18 @@
 import { BaseEdge, type Edge, type EdgeProps } from '@xyflow/react';
+import { cladogramEdgePath } from '../edgePath';
 
 export interface CladogramEdgeData extends Record<string, unknown> {
   fromJunction: boolean;
   branchCompleteness?: 'complete' | 'partial';
   unresolved: boolean;
+  override: boolean;
   sourceLabel?: string;
 }
 
 export type CladogramFlowEdge = Edge<CladogramEdgeData, 'cladogram'>;
 
 export function CladogramEdge({ id, sourceX, sourceY, targetX, targetY, data, style }: EdgeProps<CladogramFlowEdge>) {
-  const path = data?.fromJunction
-    ? `M ${sourceX} ${sourceY} V ${targetY} H ${targetX}`
-    : Math.abs(sourceY - targetY) < 0.5
-      ? `M ${sourceX} ${sourceY} H ${targetX}`
-      : `M ${sourceX} ${sourceY} H ${(sourceX + targetX) / 2} V ${targetY} H ${targetX}`;
+  const path = cladogramEdgePath(sourceX, sourceY, targetX, targetY, Boolean(data?.fromJunction));
 
   const partial = data?.branchCompleteness === 'partial';
   const accessibleLabel = partial

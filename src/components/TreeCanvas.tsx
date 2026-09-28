@@ -19,6 +19,7 @@ import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
 import { activePlacements, buildRelations, visibleNodeIds } from '../domain';
 import { calculateLayout } from '../layout';
+import { edgeClass, nodeLineageClass, traceLineage, type VisualParent } from '../lineage';
 import { prefersReducedMotion } from '../motion';
 import { useUiStore, type ActiveOverlay } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
@@ -51,6 +52,8 @@ const MAX_ZOOM = 2.4;
 const AUTO_FIT_MAX_ZOOM = 0.85;
 const AUTO_FIT_PADDING = 0.12;
 const FOCUS_MAX_ZOOM = 1.35;
+// Below this zoom card text is unreadable, so cards render as rank-coloured tiles.
+const LOD_NEAR_ZOOM = 0.34;
 const FOCUS_PADDING = 0.4;
 const ZOOM_STEP = 1.4;
 // Screen space covered by floating chrome, kept clear when framing content.
@@ -104,6 +107,8 @@ export function TreeCanvas() {
   // Flow's own measurements, which lag behind a fresh layout.
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [motion, setMotion] = useState<CanvasMotion>(null);
+  const [focusOnCanvas, setFocusOnCanvas] = useState(false);
+  const visualParentsRef = useRef(new Map<string, VisualParent>());
   const canvasRef = useRef<HTMLElement>(null);
   const viewportRef = useRef(viewport);
   const geometryRef = useRef<NodeGeometry | null>(null);
@@ -127,10 +132,17 @@ export function TreeCanvas() {
     setViewport(next);
   }, []);
 
+  // While the viewport flies, cards and edges skip their own transitions and the
+  // viewport is promoted to a layer, so each frame only rescales it.
+  const setAnimating = useCallback((animating: boolean) => {
+    canvasRef.current?.toggleAttribute('data-animating', animating);
+  }, []);
+
   const stopAnimation = useCallback(() => {
     cancelAnimationFrame(handles.current.animation);
     handles.current.animation = 0;
-  }, []);
+    setAnimating(false);
+  }, [setAnimating]);
 
   const animateTo = useCallback(
     (target: Viewport, duration: number, mode: 'smooth' | 'linear' = 'smooth') => {
@@ -142,14 +154,20 @@ export function TreeCanvas() {
       }
       const at = viewportPath(viewportRef.current, target, canvas.clientWidth, canvas.clientHeight, mode);
       const start = performance.now();
+      setAnimating(true);
       const step = (now: number) => {
         const t = Math.min(1, (now - start) / duration);
         applyViewport(at(easeInOutCubic(t)));
-        handles.current.animation = t < 1 ? requestAnimationFrame(step) : 0;
+        if (t < 1) {
+          handles.current.animation = requestAnimationFrame(step);
+        } else {
+          handles.current.animation = 0;
+          setAnimating(false);
+        }
       };
       handles.current.animation = requestAnimationFrame(step);
     },
-    [applyViewport, stopAnimation]
+    [applyViewport, setAnimating, stopAnimation]
   );
 
   const flashMotion = useCallback((next: CanvasMotion, ms: number) => {
@@ -284,9 +302,19 @@ export function TreeCanvas() {
       .then(({ positions, nodeWidths, rankBands, junctionCorridors, metrics }) => {
         if (cancelled) return;
         const rankMap = new Map(seed.ranks.map((rank) => [rank.key, rank]));
+        const parents = new Map<string, VisualParent>(
+          visual.placements.map((placement) => [
+            placement.childId,
+            { parentId: placement.parentId, edgeId: placement.id }
+          ])
+        );
+        visualParentsRef.current = parents;
+        const focusedId = useUiStore.getState().selectedNodeId;
+        const lineage = traceLineage(focusedId, parents);
         const contentNodes: Node<PhyllaNodeData>[] = visual.nodes.map((node) => ({
           id: node.id,
           type: 'phylla',
+          className: nodeLineageClass(node.id, focusedId, lineage),
           position: positions[node.id] ?? { x: 0, y: 0 },
           draggable: false,
           selectable: node.kind !== 'branch',
@@ -344,20 +372,21 @@ export function TreeCanvas() {
             source: placement.parentId,
             target: placement.childId,
             type: 'cladogram',
+            // Colour and weight come from CSS classes so selection can restyle them.
+            className: edgeClass(placement.status === 'local_override', lineage.edges.has(placement.id)),
             data: {
               fromJunction: visualNodeById.get(placement.parentId)?.kind === 'branch',
               branchCompleteness: placement.visualBranchCompleteness,
               unresolved: placement.visualResolutionStatus === 'unresolved',
+              override: placement.status === 'local_override',
               sourceLabel: placement.resolutionSource
                 ? `Risoluzione ${placement.resolutionSource.provider} ${placement.resolutionSource.datasetVersion}`
                 : undefined
             },
             style: {
-              stroke: placement.status === 'local_override' ? 'var(--canvas-edge-override)' : 'var(--canvas-edge)',
-              strokeWidth: placement.status === 'local_override' ? 2.2 : 1.55,
               strokeDasharray: placement.visualBranchCompleteness === 'partial' ? '5 4' : undefined,
-              strokeLinecap: 'square',
-              strokeLinejoin: 'miter',
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
               vectorEffect: 'non-scaling-stroke'
             },
             animated: false
@@ -365,6 +394,7 @@ export function TreeCanvas() {
         );
         setLayoutPending(false);
         setJunctionCorridorCount(junctionCorridors.length);
+        setFocusOnCanvas(lineage.edges.size > 0);
         geometryRef.current = {
           positions,
           widths: nodeWidths,
@@ -424,6 +454,27 @@ export function TreeCanvas() {
     structureSignature,
     toggleCollapse
   ]);
+
+  // Highlight the path from the root to the selected taxon, restyling only the
+  // nodes and edges whose state actually changes.
+  useEffect(() => {
+    const lineage = traceLineage(selectedNodeId, visualParentsRef.current);
+    setFocusOnCanvas(lineage.edges.size > 0);
+    setFlowNodes((current) =>
+      current.map((node) => {
+        if (node.type !== 'phylla') return node;
+        const className = nodeLineageClass(node.id, selectedNodeId, lineage);
+        return node.className === className ? node : { ...node, className };
+      })
+    );
+    setFlowEdges((current) =>
+      current.map((edge) => {
+        const override = Boolean((edge.data as Partial<CladogramEdgeData> | undefined)?.override);
+        const className = edgeClass(override, lineage.edges.has(edge.id));
+        return edge.className === className ? edge : { ...edge, className };
+      })
+    );
+  }, [selectedNodeId, setFlowEdges, setFlowNodes]);
 
   useEffect(() => {
     if (!selectedNodeId || !focusNonce) return;
@@ -497,6 +548,8 @@ export function TreeCanvas() {
       aria-label="Albero filogenetico"
       data-junction-corridors={junctionCorridorCount}
       data-motion={motion ?? undefined}
+      data-lod={viewport.zoom < LOD_NEAR_ZOOM ? 'far' : 'near'}
+      data-focus={focusOnCanvas ? 'on' : undefined}
     >
       <ReactFlow
         nodes={flowNodes}

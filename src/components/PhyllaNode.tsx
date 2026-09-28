@@ -117,23 +117,28 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
                 {data.tags.length > 2 && <span className="tag-chip tag-chip--more">+{data.tags.length - 2}</span>}
               </div>
             )}
-            {data.hasChildren && (
-              <footer className="taxon-node__actions">
-                <button
-                  type="button"
-                  className="node-collapse node-collapse--detailed nodrag nopan"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    data.onToggleCollapse(node.id);
-                  }}
-                  aria-label={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
-                  aria-expanded={!data.collapsed}
-                  title={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
-                >
-                  <ChevronRight size={13} className={data.collapsed ? '' : 'is-open'} />
-                  <span>{data.collapsed ? 'Espandi' : 'Comprimi'}</span>
-                </button>
-              </footer>
+            {(node.authorship || data.hasChildren) && (
+              <div className="taxon-node__footer">
+                {node.authorship && <span className="taxon-node__authorship">{node.authorship}</span>}
+                {data.hasChildren && (
+                  <footer className="taxon-node__actions">
+                    <button
+                      type="button"
+                      className="node-collapse node-collapse--detailed nodrag nopan"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        data.onToggleCollapse(node.id);
+                      }}
+                      aria-label={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                      aria-expanded={!data.collapsed}
+                      title={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                    >
+                      <ChevronRight size={13} className={data.collapsed ? '' : 'is-open'} />
+                      <span>{data.collapsed ? 'Espandi' : 'Comprimi'}</span>
+                    </button>
+                  </footer>
+                )}
+              </div>
             )}
           </>
         )}
