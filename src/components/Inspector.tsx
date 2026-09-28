@@ -1,6 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  BookOpen,
   CalendarDays,
   Camera,
   CircleAlert,
@@ -19,12 +18,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { applyPlacementProposal, db, validatePlacementChange } from '../db';
 import { normalizeSearch } from '../domain';
 import { optimizePhoto } from '../photo';
+import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
 import type { PhotoAsset, ScientificNode, Specimen } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
-import { Modal } from './Modal';
+import { Modal, ModalDismiss } from './Modal';
 import { TaxonTagEditorDialog, TaxonTagsSection } from './TaxonTags';
+
+const INSPECTOR_TABS = ['taxon', 'specimens', 'sources'] as const;
 
 function statusLabel(status: ScientificNode['verificationStatus']) {
   return {
@@ -115,9 +117,7 @@ function SpecimenDialog({
       onClose={onClose}
       footer={
         <>
-          <button className="button button--ghost" onClick={onClose} type="button">
-            Annulla
-          </button>
+          <ModalDismiss className="button button--ghost">Annulla</ModalDismiss>
           <button
             className="button button--primary"
             disabled={!name.trim() || saving}
@@ -239,9 +239,7 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
       wide
       footer={
         <>
-          <button className="button button--ghost" onClick={onClose} type="button">
-            Annulla
-          </button>
+          <ModalDismiss className="button button--ghost">Annulla</ModalDismiss>
           <button className="button button--primary" disabled={!canApply} onClick={() => void apply()} type="button">
             <GitBranch size={16} /> Applica override
           </button>
@@ -314,28 +312,21 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
   );
 }
 
-export function Inspector() {
-  const activeOverlay = useUiStore((state) => state.activeOverlay);
-  const selectedNodeId = useUiStore((state) => state.selectedNodeId);
+export function Inspector({ nodeId, presence }: { nodeId: string; presence: PresenceState }) {
   const tab = useUiStore((state) => state.inspectorTab);
   const setTab = useUiStore((state) => state.setInspectorTab);
   const selectNode = useUiStore((state) => state.selectNode);
-  const node = useLiveQuery(() => (selectedNodeId ? db.nodes.get(selectedNodeId) : undefined), [selectedNodeId]);
+  const node = useLiveQuery(() => (nodeId ? db.nodes.get(nodeId) : undefined), [nodeId]);
   const placements =
     useLiveQuery(() => db.placements.where('status').anyOf('active', 'local_override').toArray(), []) ?? [];
   const allNodes = useLiveQuery(() => db.nodes.toArray(), []) ?? [];
   const tagThemes = useLiveQuery(() => db.tagThemes.orderBy('order').toArray(), []) ?? [];
   const tagDefinitions = useLiveQuery(() => db.tagDefinitions.toArray(), []) ?? [];
   const tagAssignments =
-    useLiveQuery(
-      () => (selectedNodeId ? db.taxonTagAssignments.where('taxonId').equals(selectedNodeId).toArray() : []),
-      [selectedNodeId]
-    ) ?? [];
+    useLiveQuery(() => (nodeId ? db.taxonTagAssignments.where('taxonId').equals(nodeId).toArray() : []), [nodeId]) ??
+    [];
   const specimens =
-    useLiveQuery(
-      () => (selectedNodeId ? db.specimens.where('taxonId').equals(selectedNodeId).toArray() : []),
-      [selectedNodeId]
-    ) ?? [];
+    useLiveQuery(() => (nodeId ? db.specimens.where('taxonId').equals(nodeId).toArray() : []), [nodeId]) ?? [];
   const photos =
     useLiveQuery(async () => {
       if (!specimens.length) return [];
@@ -355,14 +346,11 @@ export function Inspector() {
   const [deleting, setDeleting] = useState<Specimen | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const assignedTags = useMemo(
-    () =>
-      selectedNodeId
-        ? (buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(selectedNodeId) ?? [])
-        : [],
-    [selectedNodeId, tagAssignments, tagDefinitions, tagThemes]
+    () => (nodeId ? (buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(nodeId) ?? []) : []),
+    [nodeId, tagAssignments, tagDefinitions, tagThemes]
   );
   const lineage = useMemo(() => {
-    if (!selectedNodeId) return [];
+    if (!nodeId) return [];
 
     const nodesById = new Map(allNodes.map((candidate) => [candidate.id, candidate]));
     const parentByChild = new Map<string, string>();
@@ -375,7 +363,7 @@ export function Inspector() {
 
     const path: ScientificNode[] = [];
     const visited = new Set<string>();
-    let currentId: string | undefined = selectedNodeId;
+    let currentId: string | undefined = nodeId;
     while (currentId && !visited.has(currentId)) {
       visited.add(currentId);
       const currentNode = nodesById.get(currentId);
@@ -385,9 +373,7 @@ export function Inspector() {
     }
 
     return path.reverse();
-  }, [allNodes, placements, selectedNodeId]);
-
-  if (activeOverlay !== 'inspector' || !selectedNodeId) return null;
+  }, [allNodes, placements, nodeId]);
 
   if (!node) {
     return (
@@ -395,6 +381,8 @@ export function Inspector() {
         className="inspector inspector--overlay inspector--loading is-open"
         aria-label="Dettagli taxon"
         aria-busy="true"
+        data-state={presence}
+        inert={presence === 'closing'}
       >
         <button
           className="icon-button inspector__close"
@@ -416,7 +404,12 @@ export function Inspector() {
   const photoBySpecimen = new Map(photos.map((photo) => [photo.specimenId, photo]));
 
   return (
-    <aside className="inspector inspector--overlay is-open" aria-labelledby="inspector-title">
+    <aside
+      className="inspector inspector--overlay is-open"
+      aria-labelledby="inspector-title"
+      data-state={presence}
+      inert={presence === 'closing'}
+    >
       <header className="inspector__header">
         <div className="inspector__heading-row">
           <p className="eyebrow">{node.rank || (node.kind === 'clade' ? 'CLADE' : 'SNODO')}</p>
@@ -441,19 +434,24 @@ export function Inspector() {
         </span>
       </header>
 
-      <nav className="inspector-tabs" aria-label="Dettagli selezione">
-        <button className={tab === 'taxon' ? 'is-active' : ''} onClick={() => setTab('taxon')}>
-          <BookOpen size={15} /> Taxon
+      <nav
+        className="inspector-tabs segmented"
+        aria-label="Dettagli selezione"
+        style={{ '--segment-index': INSPECTOR_TABS.indexOf(tab), '--segment-count': 3 } as React.CSSProperties}
+      >
+        <span className="segmented__indicator" aria-hidden="true" />
+        <button type="button" aria-pressed={tab === 'taxon'} onClick={() => setTab('taxon')}>
+          Taxon
         </button>
-        <button className={tab === 'specimens' ? 'is-active' : ''} onClick={() => setTab('specimens')}>
-          <Leaf size={15} /> Esemplari <span>{specimens.length}</span>
+        <button type="button" aria-pressed={tab === 'specimens'} onClick={() => setTab('specimens')}>
+          Esemplari <span className="count-badge">{specimens.length}</span>
         </button>
-        <button className={tab === 'sources' ? 'is-active' : ''} onClick={() => setTab('sources')}>
-          <GitBranch size={15} /> Fonti
+        <button type="button" aria-pressed={tab === 'sources'} onClick={() => setTab('sources')}>
+          Fonti
         </button>
       </nav>
 
-      <div className="inspector__content">
+      <div className="inspector__content" key={tab}>
         {tab === 'taxon' && (
           <>
             <dl className="detail-list">

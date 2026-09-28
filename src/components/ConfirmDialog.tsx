@@ -1,5 +1,5 @@
 import { CircleAlert } from 'lucide-react';
-import { Modal } from './Modal';
+import { Modal, ModalDismiss } from './Modal';
 
 export function ConfirmDialog({
   title,
@@ -26,9 +26,9 @@ export function ConfirmDialog({
       onClose={onCancel}
       footer={
         <>
-          <button className="button button--ghost" type="button" onClick={onCancel} disabled={busy}>
+          <ModalDismiss className="button button--ghost" disabled={busy}>
             {cancelLabel}
-          </button>
+          </ModalDismiss>
           <button
             className={`button ${tone === 'danger' ? 'button--danger' : 'button--primary'}`}
             type="button"

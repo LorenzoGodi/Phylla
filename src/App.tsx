@@ -1,12 +1,17 @@
 import { ReactFlowProvider } from '@xyflow/react';
-import { Database, Leaf, LoaderCircle, Monitor, Moon, Search, Sun, TriangleAlert } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Database, Leaf, Monitor, Moon, Search, Sun, TriangleAlert } from 'lucide-react';
+import { useEffect, useLayoutEffect, useState, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { ensureSeeded } from './db';
+import { usePresence } from './hooks/usePresence';
+import { useRetainedValue } from './hooks/useRetainedValue';
+import { OVERLAY_EXIT_MS, prefersReducedMotion } from './motion';
 import { useUiStore, type ThemeMode } from './store';
 import { AddTaxonDialog } from './components/AddTaxonDialog';
 import { AuditDialog } from './components/AuditDialog';
 import { BackupDialog } from './components/BackupDialog';
 import { Inspector } from './components/Inspector';
+import { ShortcutsPopover } from './components/ShortcutsPopover';
 import { Sidebar } from './components/Sidebar';
 import { TreeCanvas } from './components/TreeCanvas';
 
@@ -18,25 +23,42 @@ const THEME_LABEL: Record<ThemeMode, string> = {
 };
 const THEME_COLOR = { light: '#eef0ec', dark: '#101310' } as const;
 
+type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => unknown };
+
 function ThemeIcon({ theme }: { theme: ThemeMode }) {
   if (theme === 'light') return <Sun size={16} />;
   if (theme === 'dark') return <Moon size={16} />;
   return <Monitor size={16} />;
 }
 
+function isEditingTarget(target: EventTarget | null) {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    Boolean((target as HTMLElement | null)?.isContentEditable)
+  );
+}
+
 export default function App() {
   const [ready, setReady] = useState(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<'taxon' | 'audit' | 'backup' | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const nodeAppearance = useUiStore((state) => state.nodeAppearance);
   const theme = useUiStore((state) => state.theme);
   const activeOverlay = useUiStore((state) => state.activeOverlay);
+  const selectedNodeId = useUiStore((state) => state.selectedNodeId);
   const hydratePreferences = useUiStore((state) => state.hydratePreferences);
   const setNodeAppearance = useUiStore((state) => state.setNodeAppearance);
   const setTheme = useUiStore((state) => state.setTheme);
   const setActiveOverlay = useUiStore((state) => state.setActiveOverlay);
   const selectNode = useUiStore((state) => state.selectNode);
   const requestFocus = useUiStore((state) => state.requestFocus);
+
+  const searchPresence = usePresence(activeOverlay === 'search', OVERLAY_EXIT_MS);
+  const inspectorPresence = usePresence(activeOverlay === 'inspector' && Boolean(selectedNodeId), OVERLAY_EXIT_MS);
+  const inspectedNodeId = useRetainedValue(selectedNodeId);
 
   useEffect(() => {
     void ensureSeeded()
@@ -45,7 +67,8 @@ export default function App() {
       .catch((error) => setFatalError(error instanceof Error ? error.message : 'Database non disponibile'));
   }, [hydratePreferences]);
 
-  useEffect(() => {
+  // Layout effect so the theme lands in the same frame a view transition snapshots.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
@@ -59,24 +82,37 @@ export default function App() {
     return () => media.removeEventListener('change', apply);
   }, [theme]);
 
+  const cycleTheme = (event: MouseEvent<HTMLButtonElement>) => {
+    const next = NEXT_THEME[theme];
+    const doc = document as ViewTransitionDocument;
+    if (!doc.startViewTransition || prefersReducedMotion()) {
+      setTheme(next);
+      return;
+    }
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--theme-origin-x', `${left + width / 2}px`);
+    rootStyle.setProperty('--theme-origin-y', `${top + height / 2}px`);
+    doc.startViewTransition(() => flushSync(() => setTheme(next)));
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (dialog || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === 'Escape' && activeOverlay) {
         event.preventDefault();
-        activeOverlay === 'inspector' ? selectNode(null) : setActiveOverlay(null);
+        if (activeOverlay === 'inspector') selectNode(null);
+        else setActiveOverlay(null);
         return;
       }
-      const target = event.target as HTMLElement | null;
-      const editing =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        Boolean(target?.isContentEditable);
-      if (event.key === '/' && !editing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (isEditingTarget(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === '/') {
         event.preventDefault();
         setActiveOverlay('search');
         window.requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[data-search-input]')?.focus());
+      } else if (event.key === '?') {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -94,11 +130,12 @@ export default function App() {
   }
   if (!ready) {
     return (
-      <main className="splash">
+      <main className="splash" aria-busy="true">
         <span className="splash__logo">
-          <LoaderCircle size={28} className="spin" />
+          <Leaf size={26} />
         </span>
         <p>Preparazione dell’albero filogenetico…</p>
+        <span className="splash__progress" aria-hidden="true" />
       </main>
     );
   }
@@ -108,13 +145,20 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand__logo">
-            <Leaf size={20} />
+            <Leaf size={17} />
           </span>
           <h1>Phylla</h1>
         </div>
-        <div className="appearance-switcher" role="group" aria-label="Aspetto dei blocchi">
+        <div
+          className="segmented appearance-switcher"
+          role="group"
+          aria-label="Aspetto dei blocchi"
+          style={
+            { '--segment-index': nodeAppearance === 'compact' ? 0 : 1, '--segment-count': 2 } as React.CSSProperties
+          }
+        >
+          <span className="segmented__indicator" aria-hidden="true" />
           <button
-            className={nodeAppearance === 'compact' ? 'is-active' : ''}
             type="button"
             aria-pressed={nodeAppearance === 'compact'}
             onClick={() => setNodeAppearance('compact')}
@@ -122,7 +166,6 @@ export default function App() {
             Compatti
           </button>
           <button
-            className={nodeAppearance === 'detailed' ? 'is-active' : ''}
             type="button"
             aria-pressed={nodeAppearance === 'detailed'}
             onClick={() => setNodeAppearance('detailed')}
@@ -132,25 +175,41 @@ export default function App() {
         </div>
         <div className="topbar__actions">
           <button
+            className="search-trigger"
+            type="button"
+            onClick={() => setActiveOverlay('search')}
+            aria-label="Cerca"
+            aria-expanded={activeOverlay === 'search'}
+            aria-controls="search-drawer"
+          >
+            <Search size={15} aria-hidden="true" />
+            <span className="search-trigger__text">Cerca taxon, tag, esemplari…</span>
+            <kbd>/</kbd>
+          </button>
+          <span className="topbar__divider" aria-hidden="true" />
+          <ShortcutsPopover
+            open={shortcutsOpen}
+            onToggle={() => setShortcutsOpen((open) => !open)}
+            onClose={() => setShortcutsOpen(false)}
+          />
+          <button
             className="icon-button"
             type="button"
-            onClick={() => setTheme(NEXT_THEME[theme])}
+            onClick={cycleTheme}
             aria-label={THEME_LABEL[theme]}
-            title={THEME_LABEL[theme]}
+            data-tooltip={THEME_LABEL[theme]}
           >
             <ThemeIcon theme={theme} />
           </button>
           <button
-            className="button button--secondary"
+            className="icon-button"
             type="button"
-            onClick={() => setActiveOverlay('search')}
-            aria-expanded={activeOverlay === 'search'}
-            aria-controls="search-drawer"
+            onClick={() => setDialog('backup')}
+            aria-label="Backup"
+            data-tooltip="Backup locale"
+            data-tooltip-align="end"
           >
-            <Search size={16} /> Cerca
-          </button>
-          <button className="button button--secondary" type="button" onClick={() => setDialog('backup')}>
-            <Database size={16} /> Backup
+            <Database size={16} />
           </button>
         </div>
       </header>
@@ -172,14 +231,15 @@ export default function App() {
         <ReactFlowProvider>
           <TreeCanvas />
         </ReactFlowProvider>
-        {activeOverlay === 'search' && (
+        {searchPresence && (
           <Sidebar
+            presence={searchPresence}
             onAddTaxon={() => setDialog('taxon')}
             onAudit={() => setDialog('audit')}
             onClose={() => setActiveOverlay(null)}
           />
         )}
-        {activeOverlay === 'inspector' && <Inspector />}
+        {inspectorPresence && inspectedNodeId && <Inspector nodeId={inspectedNodeId} presence={inspectorPresence} />}
       </main>
 
       {dialog === 'taxon' && <AddTaxonDialog onClose={() => setDialog(null)} onAdded={(id) => requestFocus(id)} />}

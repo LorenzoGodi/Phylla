@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { saveTaxonTagSelection } from '../db';
 import { normalizeSearch } from '../domain';
 import type { AssignedTaxonTag, TagDefinition, TagTheme } from '../types';
-import { Modal } from './Modal';
+import { Modal, ModalDismiss } from './Modal';
 
 export function TagChip({ tag, card = false }: { tag: AssignedTaxonTag; card?: boolean }) {
   return (
@@ -134,9 +134,7 @@ export function TaxonTagEditorDialog({
       onClose={onClose}
       footer={
         <>
-          <button className="button button--ghost" onClick={onClose} type="button">
-            Annulla
-          </button>
+          <ModalDismiss className="button button--ghost">Annulla</ModalDismiss>
           <button className="button button--primary" disabled={saving} onClick={() => void save()} type="button">
             <Tags size={16} /> {saving ? 'Salvataggio…' : 'Salva tag'}
           </button>

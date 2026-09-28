@@ -2,7 +2,7 @@ import { Check, CircleAlert, LoaderCircle, Search, Sprout } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { addResolvedTaxon, autocompleteTaxa, resolveTaxon } from '../science';
 import type { ResolvedTaxon, TaxonCandidate } from '../types';
-import { Modal } from './Modal';
+import { Modal, ModalDismiss } from './Modal';
 
 export function AddTaxonDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (nodeId: string) => void }) {
   const [query, setQuery] = useState('');
@@ -69,9 +69,7 @@ export function AddTaxonDialog({ onClose, onAdded }: { onClose: () => void; onAd
       wide
       footer={
         <>
-          <button className="button button--ghost" type="button" onClick={onClose}>
-            Annulla
-          </button>
+          <ModalDismiss className="button button--ghost">Annulla</ModalDismiss>
           <button
             className="button button--primary"
             type="button"

@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import { db } from '../db';
 import { runScientificAudit } from '../science';
 import type { AuditCategory, AuditResult } from '../types';
-import { Modal } from './Modal';
+import { Modal, ModalDismiss } from './Modal';
 
 const labels: Record<AuditCategory, string> = {
   unchanged: 'Invariati',
@@ -85,9 +85,7 @@ export function AuditDialog({ onClose }: { onClose: () => void }) {
       wide
       footer={
         <>
-          <button className="button button--ghost" type="button" onClick={onClose}>
-            Chiudi
-          </button>
+          <ModalDismiss className="button button--ghost">Chiudi</ModalDismiss>
           {state === 'running' ? (
             <button className="button button--secondary" type="button" onClick={pause}>
               <Pause size={16} /> Sospendi

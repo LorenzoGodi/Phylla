@@ -5,18 +5,62 @@
   display: grid;
   place-content: center;
   justify-items: center;
-  gap: 14px;
+  gap: 16px;
   background: var(--bg-app);
   text-align: center;
 }
 .splash p,
 .fatal-screen p {
+  margin: 0;
   color: var(--text-muted);
   font-size: var(--text-base);
 }
-.splash__logo,
+.splash__logo {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  color: var(--text-on-accent);
+  background: linear-gradient(150deg, var(--accent-hover), var(--accent));
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  animation: breathe 1.8s var(--ease-in-out) infinite;
+}
+@keyframes breathe {
+  50% {
+    transform: scale(1.05);
+    box-shadow:
+      0 0 0 10px color-mix(in srgb, var(--accent) 12%, transparent),
+      var(--shadow-md);
+  }
+}
+.splash__progress {
+  position: relative;
+  width: 148px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--border);
+}
+.splash__progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  border-radius: inherit;
+  background: var(--accent);
+  animation: indeterminate 1.1s var(--ease-in-out) infinite;
+}
+@keyframes indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
 .fatal-screen svg {
-  color: var(--accent);
+  color: var(--danger);
 }
 .fatal-screen h1 {
   margin: 0;
@@ -45,12 +89,36 @@
   line-height: var(--leading-normal);
 }
 
+/* Theme switch: the new theme is revealed as a circle growing from the toggle. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-new(root) {
+  animation: theme-reveal 0.55s var(--ease-in-out);
+}
+@keyframes theme-reveal {
+  from {
+    clip-path: circle(0 at var(--theme-origin-x, 50%) var(--theme-origin-y, 0));
+  }
+  to {
+    clip-path: circle(150vmax at var(--theme-origin-x, 50%) var(--theme-origin-y, 0));
+  }
+}
+
 @media (max-width: 1120px) {
   .topbar {
     grid-template-columns: minmax(150px, 1fr) auto minmax(150px, 1fr);
   }
-  .appearance-switcher button {
-    padding-inline: 9px;
+  .appearance-switcher {
+    min-width: 204px;
+  }
+  .segmented > button {
+    padding-inline: 10px;
+  }
+  .search-trigger {
+    width: 196px;
   }
 }
 
@@ -83,6 +151,7 @@
   *::after {
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

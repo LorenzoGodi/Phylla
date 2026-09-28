@@ -1,13 +1,28 @@
 import { X } from 'lucide-react';
-import type { PropsWithChildren, ReactNode } from 'react';
-import { useEffect, useId, useRef } from 'react';
+import type { ButtonHTMLAttributes, PropsWithChildren, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { exitDuration, MODAL_EXIT_MS } from '../motion';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const ModalCloseContext = createContext<() => void>(() => undefined);
+
+/** A button that closes the surrounding Modal, letting it play its exit animation. */
+export function ModalDismiss({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  const close = useContext(ModalCloseContext);
+  return (
+    <button type="button" {...props} onClick={close}>
+      {children}
+    </button>
+  );
+}
+
 export function Modal({
   title,
   subtitle,
+  eyebrow,
   onClose,
   children,
   footer,
@@ -15,17 +30,35 @@ export function Modal({
 }: PropsWithChildren<{
   title: string;
   subtitle?: string;
+  eyebrow?: string;
   onClose: () => void;
   footer?: ReactNode;
   wide?: boolean;
 }>) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const restoreFocusTo = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const closeTimer = useRef({ id: 0 });
+  const [closing, setClosing] = useState(false);
   const titleId = useId();
 
   useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  const requestClose = useCallback(() => {
+    if (closeTimer.current.id) return;
+    setClosing(true);
+    closeTimer.current.id = window.setTimeout(() => onCloseRef.current(), exitDuration(MODAL_EXIT_MS));
+  }, []);
+
+  useEffect(() => {
+    const timer = closeTimer.current;
+    return () => window.clearTimeout(timer.id);
+  }, []);
+
+  useEffect(() => {
     const dialog = dialogRef.current;
-    restoreFocusTo.current = document.activeElement as HTMLElement | null;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
     const focusables = () =>
       dialog
         ? Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null)
@@ -41,7 +74,7 @@ export function Modal({
       if (dialog && !dialog.contains(document.activeElement) && document.activeElement !== document.body) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        requestClose();
         return;
       }
       if (event.key !== 'Tab' || !dialog) return;
@@ -66,37 +99,43 @@ export function Modal({
     window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      restoreFocusTo.current?.focus?.();
+      previouslyFocused?.focus?.();
     };
-  }, [onClose]);
+  }, [requestClose]);
 
-  return (
-    <div
-      className="modal-backdrop"
-      role="presentation"
-      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
-    >
+  // Portalled to <body>: a modal opened from an animated panel must not be
+  // positioned relative to that panel's transform.
+  return createPortal(
+    <ModalCloseContext.Provider value={requestClose}>
       <div
-        className={`modal ${wide ? 'modal--wide' : ''}`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        ref={dialogRef}
+        className="modal-backdrop"
+        role="presentation"
+        data-state={closing ? 'closing' : 'open'}
+        onMouseDown={(event) => event.target === event.currentTarget && requestClose()}
       >
-        <header className="modal__header">
-          <div>
-            <p className="eyebrow">PHYLLA</p>
-            <h2 id={titleId}>{title}</h2>
-            {subtitle && <p>{subtitle}</p>}
-          </div>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Chiudi">
-            <X size={18} />
-          </button>
-        </header>
-        <div className="modal__body">{children}</div>
-        {footer && <footer className="modal__footer">{footer}</footer>}
+        <div
+          className={`modal ${wide ? 'modal--wide' : ''}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          tabIndex={-1}
+          ref={dialogRef}
+        >
+          <header className="modal__header">
+            <div>
+              {eyebrow && <p className="eyebrow">{eyebrow}</p>}
+              <h2 id={titleId}>{title}</h2>
+              {subtitle && <p>{subtitle}</p>}
+            </div>
+            <button className="icon-button icon-button--ghost" type="button" onClick={requestClose} aria-label="Chiudi">
+              <X size={18} />
+            </button>
+          </header>
+          <div className="modal__body">{children}</div>
+          {footer && <footer className="modal__footer">{footer}</footer>}
+        </div>
       </div>
-    </div>
+    </ModalCloseContext.Provider>,
+    document.body
   );
 }

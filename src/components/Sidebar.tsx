@@ -3,14 +3,17 @@ import { ChevronRight, FlaskConical, Leaf, Plus, Search, X } from 'lucide-react'
 import { useMemo } from 'react';
 import { db, seed } from '../db';
 import { matchesNode, normalizeSearch } from '../domain';
+import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
 
 export function Sidebar({
+  presence,
   onAddTaxon,
   onAudit,
   onClose
 }: {
+  presence: PresenceState;
   onAddTaxon: () => void;
   onAudit: () => void;
   onClose: () => void;
@@ -77,6 +80,8 @@ export function Sidebar({
       id="search-drawer"
       className="sidebar sidebar--overlay sidebar--search-drawer is-open"
       aria-labelledby="search-drawer-title"
+      data-state={presence}
+      inert={presence === 'closing'}
     >
       <header className="sidebar__header">
         <div>

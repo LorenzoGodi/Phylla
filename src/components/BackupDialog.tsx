@@ -2,7 +2,7 @@ import { CircleAlert, Database, Download, FileCheck2, Upload } from 'lucide-reac
 import { useState } from 'react';
 import { downloadBackup, inspectBackup, restoreBackup, type BackupSummary } from '../backup';
 import { ConfirmDialog } from './ConfirmDialog';
-import { Modal } from './Modal';
+import { Modal, ModalDismiss } from './Modal';
 
 export function BackupDialog({ onClose }: { onClose: () => void }) {
   const [file, setFile] = useState<File | null>(null);
@@ -43,11 +43,7 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
       title="Backup locale"
       subtitle="Esporta o ripristina l’intero spazio Phylla, comprese fotografie e posizioni."
       onClose={onClose}
-      footer={
-        <button className="button button--ghost" type="button" onClick={onClose}>
-          Chiudi
-        </button>
-      }
+      footer={<ModalDismiss className="button button--ghost">Chiudi</ModalDismiss>}
     >
       {error && (
         <div className="notice notice--error">

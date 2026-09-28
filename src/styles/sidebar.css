@@ -14,15 +14,12 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
 }
-.sidebar--overlay,
-.inspector--overlay {
-  animation: overlay-in 0.18s var(--ease);
+.sidebar[data-state='open'] {
+  animation: panel-in-left var(--dur-slow) var(--ease-out) backwards;
 }
-@keyframes overlay-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.99);
-  }
+.sidebar[data-state='closing'] {
+  animation: panel-out-left var(--dur-fast) var(--ease-in) both;
+  pointer-events: none;
 }
 .sidebar__header,
 .inspector__overlay-header {

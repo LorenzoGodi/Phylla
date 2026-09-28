@@ -1,6 +1,8 @@
 /* Base */
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent;
 }
 html,
 body,
@@ -23,13 +25,12 @@ textarea {
 button {
   color: inherit;
 }
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible,
-a:focus-visible {
-  outline: 3px solid var(--border-focus);
+:where(button, input, select, textarea, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 h1,
 h2,
@@ -59,5 +60,128 @@ p {
 @keyframes spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--kbd-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--kbd-bg);
+  color: var(--text-secondary);
+  font: var(--weight-semibold) 11px/1 var(--font-ui);
+}
+
+.count-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tooltips: data-tooltip on any control, shown below unless a side is given. */
+[data-tooltip] {
+  position: relative;
+}
+[data-tooltip]::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 8px);
+  left: 50%;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  box-shadow: var(--shadow-md);
+  font: var(--weight-medium) var(--text-xs) / 1.2 var(--font-ui);
+  white-space: pre;
+  opacity: 0;
+  transform: translate(-50%, -3px);
+  pointer-events: none;
+  transition:
+    opacity var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+[data-tooltip]:hover::after,
+[data-tooltip]:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition-delay: 0.35s;
+}
+[data-tooltip][aria-expanded='true']::after {
+  display: none;
+}
+[data-tooltip-align='end']::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+[data-tooltip-align='end']:hover::after,
+[data-tooltip-align='end']:focus-visible::after {
+  transform: none;
+}
+[data-tooltip-side='left']::after {
+  top: 50%;
+  left: auto;
+  right: calc(100% + 10px);
+  transform: translate(3px, -50%);
+}
+[data-tooltip-side='left']:hover::after,
+[data-tooltip-side='left']:focus-visible::after {
+  transform: translate(0, -50%);
+}
+
+/* Shared motion vocabulary */
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes panel-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) scale(0.985);
+  }
+}
+@keyframes panel-out-left {
+  to {
+    opacity: 0;
+    transform: translateX(-14px) scale(0.985);
+  }
+}
+@keyframes panel-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.985);
+  }
+}
+@keyframes panel-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(14px) scale(0.985);
   }
 }
