@@ -1,9 +1,5 @@
 import type { NodeAppearance, Placement, RankDefinition, ScientificNode } from './types';
-import {
-  SOURCE_BACKED_RESOLUTIONS,
-  type ResolutionTree,
-  type SourceBackedResolution
-} from './scientific-resolutions';
+import { SOURCE_BACKED_RESOLUTIONS, type ResolutionTree, type SourceBackedResolution } from './scientific-resolutions';
 
 export type VisualResolutionStatus = 'source_backed' | 'unresolved';
 export type VisualBranchCompleteness = 'complete' | 'partial';
@@ -169,7 +165,11 @@ const syntheticPlacement = (
   resolutionSource
 });
 
-function sameCanonicalNames(placements: Placement[], nodeById: Map<string, ScientificNode>, expected: readonly string[]) {
+function sameCanonicalNames(
+  placements: Placement[],
+  nodeById: Map<string, ScientificNode>,
+  expected: readonly string[]
+) {
   const actual = placements.map((placement) => nodeById.get(placement.childId)?.canonicalName ?? '').sort();
   const wanted = [...expected].sort();
   return actual.length === wanted.length && actual.every((name, index) => name === wanted[index]);
@@ -271,33 +271,34 @@ export function buildBinaryCladogram(
         return;
       }
       const next = createJunction('unresolved', branchCompleteness);
-      placements.push(syntheticPlacement(
-        `visual-continuation:${parent.id}:${level}`,
-        junctionId,
-        next.id,
-        1,
-        parent.createdAt,
-        'unresolved',
-        undefined,
-        branchCompleteness
-      ));
+      placements.push(
+        syntheticPlacement(
+          `visual-continuation:${parent.id}:${level}`,
+          junctionId,
+          next.id,
+          1,
+          parent.createdAt,
+          'unresolved',
+          undefined,
+          branchCompleteness
+        )
+      );
       connectLadder(next.id, remaining.slice(1), level + 1, branchCompleteness);
     };
 
     const visibleChildIds = new Set(childPlacements.map((placement) => placement.childId));
     const fullChildIds = allChildren.get(parent.id) ?? visibleChildIds;
-    const hasAllActiveChildren = visibleChildIds.size === fullChildIds.size
-      && [...visibleChildIds].every((childId) => fullChildIds.has(childId));
+    const hasAllActiveChildren =
+      visibleChildIds.size === fullChildIds.size && [...visibleChildIds].every((childId) => fullChildIds.has(childId));
     const sourceBacked = hasAllActiveChildren
-      ? SOURCE_BACKED_RESOLUTIONS.find((candidate) =>
-        candidate.parentCanonicalName === parent.canonicalName
-        && sameCanonicalNames(childPlacements, nodeById, candidate.childCanonicalNames))
+      ? SOURCE_BACKED_RESOLUTIONS.find(
+          (candidate) =>
+            candidate.parentCanonicalName === parent.canonicalName &&
+            sameCanonicalNames(childPlacements, nodeById, candidate.childCanonicalNames)
+        )
       : undefined;
-    const branchCompleteness: VisualBranchCompleteness = hasAllActiveChildren
-      && parent.kind === 'branch'
-      && fullChildIds.size === 2
-      ? 'complete'
-      : 'partial';
+    const branchCompleteness: VisualBranchCompleteness =
+      hasAllActiveChildren && parent.kind === 'branch' && fullChildIds.size === 2 ? 'complete' : 'partial';
 
     const connectResolvedTree = (
       junctionId: string,
@@ -326,16 +327,18 @@ export function buildBinaryCladogram(
           return;
         }
         const next = createJunction('source_backed', branchCompleteness);
-        placements.push(syntheticPlacement(
-          `visual-resolved:${parent.id}:${branchPath}`,
-          junctionId,
-          next.id,
-          index,
-          parent.createdAt,
-          'source_backed',
-          sourceRecord.source,
-          branchCompleteness
-        ));
+        placements.push(
+          syntheticPlacement(
+            `visual-resolved:${parent.id}:${branchPath}`,
+            junctionId,
+            next.id,
+            index,
+            parent.createdAt,
+            'source_backed',
+            sourceRecord.source,
+            branchCompleteness
+          )
+        );
         connectResolvedTree(next.id, branch, sourceRecord, branchPath);
       });
     };
@@ -348,13 +351,9 @@ export function buildBinaryCladogram(
         visualParent.visualBranchCompleteness = branchCompleteness;
       }
       if (parent.kind !== 'branch') {
-        placements.push(syntheticPlacement(
-          `visual-trunk:${parent.id}`,
-          parent.id,
-          rootJunction.id,
-          0,
-          parent.createdAt
-        ));
+        placements.push(
+          syntheticPlacement(`visual-trunk:${parent.id}`, parent.id, rootJunction.id, 0, parent.createdAt)
+        );
       }
       connectResolvedTree(rootJunction.id, sourceBacked.tree, sourceBacked, 'root');
       continue;
@@ -378,13 +377,7 @@ export function buildBinaryCladogram(
       }
     } else {
       const rootJunction = createJunction(isPolytomy ? 'unresolved' : undefined, branchCompleteness);
-      placements.push(syntheticPlacement(
-        `visual-trunk:${parent.id}`,
-        parent.id,
-        rootJunction.id,
-        0,
-        parent.createdAt
-      ));
+      placements.push(syntheticPlacement(`visual-trunk:${parent.id}`, parent.id, rootJunction.id, 0, parent.createdAt));
       if (isPolytomy) {
         connectLadder(rootJunction.id, childPlacements, 0, branchCompleteness);
       } else {
@@ -408,9 +401,7 @@ export function cladogramNodeWidth(
   metrics = METRICS.detailed,
   nodeWidths?: Readonly<Record<string, number>>
 ): number {
-  return node.kind === 'branch'
-    ? CLADOGRAM_JUNCTION_SIZE
-    : nodeWidths?.[node.id] ?? metrics.cardWidth;
+  return node.kind === 'branch' ? CLADOGRAM_JUNCTION_SIZE : (nodeWidths?.[node.id] ?? metrics.cardWidth);
 }
 
 export function cladogramNodeHeight(node: ScientificNode, metrics = METRICS.detailed): number {
@@ -494,10 +485,13 @@ export function calculateCladogramGeometry(input: {
     }
     const parentId = parent.get(id);
     const parentNode = parentId ? nodeById.get(parentId) : undefined;
-    const depth = parentId && parentNode && alignedIndex(parentNode) == null
-      && resolveTargetRank(parentId) === resolveTargetRank(id)
-      ? depthOf(parentId) + 1
-      : 0;
+    const depth =
+      parentId &&
+      parentNode &&
+      alignedIndex(parentNode) == null &&
+      resolveTargetRank(parentId) === resolveTargetRank(id)
+        ? depthOf(parentId) + 1
+        : 0;
     flexibleDepth.set(id, depth);
     return depth;
   };
@@ -543,7 +537,8 @@ export function calculateCladogramGeometry(input: {
     const cardWidth = Math.max(
       metrics.cardWidth,
       ...inputColumn.nodeIds.map((nodeId) =>
-        estimateCanonicalNameCardWidth(nodeById.get(nodeId)?.canonicalName ?? null, input.appearance))
+        estimateCanonicalNameCardWidth(nodeById.get(nodeId)?.canonicalName ?? null, input.appearance)
+      )
     );
     const width = cardWidth + metrics.bandPadding * 2;
     const column: OccupiedColumnGeometry = {
@@ -578,15 +573,10 @@ export function calculateCladogramGeometry(input: {
     occupiedRight = column.right;
   };
 
-  const placeJunctionGroup = (
-    slots: CorridorSlot[],
-    beforeRankKey: string,
-    left: number
-  ): number => {
+  const placeJunctionGroup = (slots: CorridorSlot[], beforeRankKey: string, left: number): number => {
     if (!slots.length) return left + metrics.minimumGutter;
     const laneXs = slots.map((_, index) => left + metrics.corridorMargin + index * metrics.corridorLanePitch);
-    const right = left + metrics.corridorMargin * 2
-      + Math.max(0, slots.length - 1) * metrics.corridorLanePitch;
+    const right = left + metrics.corridorMargin * 2 + Math.max(0, slots.length - 1) * metrics.corridorLanePitch;
     const junctionIds = slots.flatMap((slot) => slot.nodeIds);
     slots.forEach((slot, index) => {
       for (const nodeId of slot.nodeIds) positionsX.set(nodeId, laneXs[index] - CLADOGRAM_JUNCTION_SIZE);
@@ -604,11 +594,10 @@ export function calculateCladogramGeometry(input: {
   };
 
   for (const rank of alignedRanks) {
-    const rankNodeIds = input.nodes
-      .filter((node) => alignedIndex(node) === rank.index)
-      .map((node) => node.id);
-    const slots = [...(corridorSlots.get(rank.index)?.values() ?? [])]
-      .sort((a, b) => a.depth - b.depth || (a.kind === b.kind ? 0 : a.kind === 'card' ? -1 : 1));
+    const rankNodeIds = input.nodes.filter((node) => alignedIndex(node) === rank.index).map((node) => node.id);
+    const slots = [...(corridorSlots.get(rank.index)?.values() ?? [])].sort(
+      (a, b) => a.depth - b.depth || (a.kind === b.kind ? 0 : a.kind === 'card' ? -1 : 1)
+    );
     let pendingJunctions: CorridorSlot[] = [];
     for (const slot of slots) {
       if (slot.kind === 'junction') {

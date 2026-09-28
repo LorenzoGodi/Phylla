@@ -44,7 +44,10 @@ export const SOURCE_BACKED_RESOLUTIONS: readonly SourceBackedResolution[] = [
   {
     parentCanonicalName: 'Ericales',
     childCanonicalNames: ['Primulaceae', 'Ebenaceae', 'Theaceae', 'Actinidiaceae'],
-    tree: [['Primulaceae', 'Ebenaceae'], ['Theaceae', 'Actinidiaceae']],
+    tree: [
+      ['Primulaceae', 'Ebenaceae'],
+      ['Theaceae', 'Actinidiaceae']
+    ],
     source: source(6)
   },
   {

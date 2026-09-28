@@ -16,20 +16,12 @@ const scientificReview = JSON.parse(await readFile(reviewPath, 'utf8'));
 const curatedEnrichment = JSON.parse(await readFile(enrichmentPath, 'utf8'));
 const nodes = [];
 const placements = [];
-const incomplete = new Set([
-  'Spathiphyllum ???',
-  'Philodendron ???',
-  'Vitaceae',
-  'Rosa',
-  'Rubus'
-]);
+const incomplete = new Set(['Spathiphyllum ???', 'Philodendron ???', 'Vitaceae', 'Rosa', 'Rubus']);
 
 function visit(raw, parentId = null, order = 0, depth = 0) {
   const id = `legacy-${String(nodes.length).padStart(4, '0')}`;
   const canonicalName = String(raw.name || '').trim();
-  const kind = !canonicalName && raw.rank === 'clade'
-    ? 'branch'
-    : raw.rank === 'clade' ? 'clade' : 'taxon';
+  const kind = !canonicalName && raw.rank === 'clade' ? 'branch' : raw.rank === 'clade' ? 'clade' : 'taxon';
 
   nodes.push({
     id,
@@ -73,11 +65,13 @@ if (nodes.length !== 367 || anonymousBranches !== 32) {
 
 const namedNodeIds = new Set(nodes.filter((node) => node.canonicalName).map((node) => node.id));
 const reviewedNodeIds = new Set(scientificReview.results.map((result) => result.nodeId));
-if (scientificReview.input.nodes !== nodes.length
-  || scientificReview.input.placements !== placements.length
-  || scientificReview.results.length !== namedNodeIds.size
-  || reviewedNodeIds.size !== scientificReview.results.length
-  || [...reviewedNodeIds].some((id) => !namedNodeIds.has(id))) {
+if (
+  scientificReview.input.nodes !== nodes.length ||
+  scientificReview.input.placements !== placements.length ||
+  scientificReview.results.length !== namedNodeIds.size ||
+  reviewedNodeIds.size !== scientificReview.results.length ||
+  [...reviewedNodeIds].some((id) => !namedNodeIds.has(id))
+) {
   throw new Error('L’artifact di revisione scientifica non corrisponde al dataset migrato');
 }
 
@@ -155,8 +149,9 @@ for (const entry of curatedEnrichment.entries) {
 }
 
 const verifiedCount = nodes.filter((node) => node.verificationStatus === 'verified_source').length;
-const reviewRequiredCount = nodes.filter((node) =>
-  node.canonicalName && node.verificationStatus === 'legacy_review').length;
+const reviewRequiredCount = nodes.filter(
+  (node) => node.canonicalName && node.verificationStatus === 'legacy_review'
+).length;
 
 const scientificSources = [
   {
@@ -202,19 +197,25 @@ const output = {
     italic: Boolean(rank.italic),
     index
   })),
-  sources: [{
-    id: 'legacy-yaml',
-    provider: 'legacy',
-    externalId: null,
-    datasetVersion: 'legacy-2026-05-18',
-    citation: 'Dataset personale albero-filogenetico-piante, topologia dichiarata APG IV',
-    url: null,
-    accessedAt: '2026-07-19T00:00:00.000Z'
-  }, ...scientificSources, ...curatedEnrichment.sources],
+  sources: [
+    {
+      id: 'legacy-yaml',
+      provider: 'legacy',
+      externalId: null,
+      datasetVersion: 'legacy-2026-05-18',
+      citation: 'Dataset personale albero-filogenetico-piante, topologia dichiarata APG IV',
+      url: null,
+      accessedAt: '2026-07-19T00:00:00.000Z'
+    },
+    ...scientificSources,
+    ...curatedEnrichment.sources
+  ],
   nodes,
   placements
 };
 
 await mkdir(dirname(outputPath), { recursive: true });
 await writeFile(outputPath, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
-console.log(`Generato ${outputPath}: ${nodes.length} nodi, ${placements.length} relazioni, ${verifiedCount} verificati, ${curatedEnrichment.entries.length} arricchiti`);
+console.log(
+  `Generato ${outputPath}: ${nodes.length} nodi, ${placements.length} relazioni, ${verifiedCount} verificati, ${curatedEnrichment.entries.length} arricchiti`
+);

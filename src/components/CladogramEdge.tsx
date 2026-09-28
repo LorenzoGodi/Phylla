@@ -9,15 +9,7 @@ export interface CladogramEdgeData extends Record<string, unknown> {
 
 export type CladogramFlowEdge = Edge<CladogramEdgeData, 'cladogram'>;
 
-export function CladogramEdge({
-  id,
-  sourceX,
-  sourceY,
-  targetX,
-  targetY,
-  data,
-  style
-}: EdgeProps<CladogramFlowEdge>) {
+export function CladogramEdge({ id, sourceX, sourceY, targetX, targetY, data, style }: EdgeProps<CladogramFlowEdge>) {
   const path = data?.fromJunction
     ? `M ${sourceX} ${sourceY} V ${targetY} H ${targetX}`
     : Math.abs(sourceY - targetY) < 0.5
@@ -37,10 +29,7 @@ export function CladogramEdge({
       : data?.sourceLabel;
 
   return (
-    <g
-      aria-label={accessibleLabel}
-      data-branch-completeness={data?.branchCompleteness}
-    >
+    <g aria-label={accessibleLabel} data-branch-completeness={data?.branchCompleteness}>
       {title && <title>{title}</title>}
       <BaseEdge id={id} path={path} style={style} interactionWidth={12} />
     </g>

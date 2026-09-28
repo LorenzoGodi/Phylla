@@ -2,7 +2,8 @@ import { X } from 'lucide-react';
 import type { PropsWithChildren, ReactNode } from 'react';
 import { useEffect, useId, useRef } from 'react';
 
-const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function Modal({
   title,
@@ -26,7 +27,9 @@ export function Modal({
     const dialog = dialogRef.current;
     restoreFocusTo.current = document.activeElement as HTMLElement | null;
     const focusables = () =>
-      dialog ? Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null) : [];
+      dialog
+        ? Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null)
+        : [];
 
     // Respect an autoFocus'd control; otherwise focus the first interactive element.
     if (dialog && !dialog.contains(document.activeElement)) {
@@ -68,8 +71,19 @@ export function Modal({
   }, [onClose]);
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className={`modal ${wide ? 'modal--wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} ref={dialogRef}>
+    <div
+      className="modal-backdrop"
+      role="presentation"
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div
+        className={`modal ${wide ? 'modal--wide' : ''}`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        ref={dialogRef}
+      >
         <header className="modal__header">
           <div>
             <p className="eyebrow">PHYLLA</p>

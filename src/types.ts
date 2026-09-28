@@ -1,20 +1,10 @@
 export type ViewMode = 'overview' | 'poster' | 'focus';
 export type NodeAppearance = 'compact' | 'detailed';
 export type NodeKind = 'taxon' | 'clade' | 'branch';
-export type VerificationStatus =
-  | 'verified_source'
-  | 'legacy_review'
-  | 'legacy_incomplete'
-  | 'local_override';
+export type VerificationStatus = 'verified_source' | 'legacy_review' | 'legacy_incomplete' | 'local_override';
 export type PlacementStatus = 'active' | 'local_override' | 'replaced';
 export type ProposalStatus = 'draft' | 'applied' | 'rejected';
-export type AuditCategory =
-  | 'unchanged'
-  | 'synonym'
-  | 'rank_changed'
-  | 'placement_changed'
-  | 'ambiguous'
-  | 'error';
+export type AuditCategory = 'unchanged' | 'synonym' | 'rank_changed' | 'placement_changed' | 'ambiguous' | 'error';
 
 export interface ScientificNode {
   id: string;

@@ -37,11 +37,7 @@ describe('backup Phylla', () => {
       customTag: { themeLabel: 'Collezione', tagLabel: 'Preferita' }
     });
     const blob = await createBackup();
-    await db.transaction(
-      'rw',
-      db.tables,
-      async () => Promise.all(db.tables.map((table) => table.clear()))
-    );
+    await db.transaction('rw', db.tables, async () => Promise.all(db.tables.map((table) => table.clear())));
     expect(await db.nodes.count()).toBe(0);
 
     await importInto(db, blob, {

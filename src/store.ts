@@ -6,12 +6,10 @@ export type ActiveOverlay = 'search' | 'inspector' | null;
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 const DEFAULT_NODE_APPEARANCE: NodeAppearance = 'compact';
-const isNodeAppearance = (value: unknown): value is NodeAppearance =>
-  value === 'compact' || value === 'detailed';
+const isNodeAppearance = (value: unknown): value is NodeAppearance => value === 'compact' || value === 'detailed';
 
 const DEFAULT_THEME: ThemeMode = 'system';
-const isThemeMode = (value: unknown): value is ThemeMode =>
-  value === 'system' || value === 'light' || value === 'dark';
+const isThemeMode = (value: unknown): value is ThemeMode => value === 'system' || value === 'light' || value === 'dark';
 
 interface UiState {
   nodeAppearance: NodeAppearance;
@@ -51,10 +49,7 @@ export const useUiStore = create<UiState>((set) => ({
   focusNonce: 0,
   hydratePreferences: async () => {
     try {
-      const [appearance, theme] = await Promise.all([
-        db.appMeta.get('nodeAppearance'),
-        db.appMeta.get('theme')
-      ]);
+      const [appearance, theme] = await Promise.all([db.appMeta.get('nodeAppearance'), db.appMeta.get('theme')]);
       set({
         nodeAppearance: isNodeAppearance(appearance?.value) ? appearance.value : DEFAULT_NODE_APPEARANCE,
         theme: isThemeMode(theme?.value) ? theme.value : DEFAULT_THEME
@@ -74,17 +69,19 @@ export const useUiStore = create<UiState>((set) => ({
   setActiveOverlay: (activeOverlay) => set({ activeOverlay }),
   setMinimapOpen: (minimapOpen) => set({ minimapOpen }),
   toggleMinimap: () => set((state) => ({ minimapOpen: !state.minimapOpen })),
-  selectNode: (selectedNodeId) => set({
-    selectedNodeId,
-    activeOverlay: selectedNodeId ? 'inspector' : null
-  }),
+  selectNode: (selectedNodeId) =>
+    set({
+      selectedNodeId,
+      activeOverlay: selectedNodeId ? 'inspector' : null
+    }),
   setZoom: (zoom) => set({ zoom }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setRankFilter: (rankFilter) => set({ rankFilter }),
-  requestFocus: (selectedNodeId) => set((state) => ({
-    selectedNodeId,
-    activeOverlay: 'inspector',
-    focusNonce: state.focusNonce + 1
-  }))
+  requestFocus: (selectedNodeId) =>
+    set((state) => ({
+      selectedNodeId,
+      activeOverlay: 'inspector',
+      focusNonce: state.focusNonce + 1
+    }))
 }));

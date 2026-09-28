@@ -12,5 +12,7 @@ const removePageZoomGuard = installPageZoomGuard();
 import.meta.hot?.dispose(removePageZoomGuard);
 
 createRoot(document.getElementById('root')!).render(
-  <StrictMode><App /></StrictMode>
+  <StrictMode>
+    <App />
+  </StrictMode>
 );

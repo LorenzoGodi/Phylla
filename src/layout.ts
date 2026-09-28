@@ -1,7 +1,10 @@
 import type { LayoutRequest, LayoutResponse } from './layout.worker';
 
 let worker: Worker | null = null;
-const pending = new Map<string, { resolve: (value: Omit<LayoutResponse, 'requestId' | 'error'>) => void; reject: (error: Error) => void }>();
+const pending = new Map<
+  string,
+  { resolve: (value: Omit<LayoutResponse, 'requestId' | 'error'>) => void; reject: (error: Error) => void }
+>();
 
 function getWorker(): Worker {
   if (!worker) {
@@ -33,7 +36,9 @@ function getWorker(): Worker {
   return worker;
 }
 
-export function calculateLayout(input: Omit<LayoutRequest, 'requestId'>): Promise<Omit<LayoutResponse, 'requestId' | 'error'>> {
+export function calculateLayout(
+  input: Omit<LayoutRequest, 'requestId'>
+): Promise<Omit<LayoutResponse, 'requestId' | 'error'>> {
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     pending.set(requestId, { resolve, reject });

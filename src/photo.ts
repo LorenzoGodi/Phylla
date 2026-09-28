@@ -2,11 +2,19 @@ import type { PhotoAsset } from './types';
 
 function canvasBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Impossibile elaborare la fotografia')), 'image/webp', quality);
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('Impossibile elaborare la fotografia'))),
+      'image/webp',
+      quality
+    );
   });
 }
 
-async function renderScaled(bitmap: ImageBitmap, maxSide: number, quality: number): Promise<{ blob: Blob; width: number; height: number }> {
+async function renderScaled(
+  bitmap: ImageBitmap,
+  maxSide: number,
+  quality: number
+): Promise<{ blob: Blob; width: number; height: number }> {
   const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
@@ -23,10 +31,7 @@ export async function optimizePhoto(file: File, specimenId: string): Promise<Pho
   if (!file.type.startsWith('image/')) throw new Error('Seleziona un file immagine');
   const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
   try {
-    const [image, thumbnail] = await Promise.all([
-      renderScaled(bitmap, 2400, 0.85),
-      renderScaled(bitmap, 480, 0.78)
-    ]);
+    const [image, thumbnail] = await Promise.all([renderScaled(bitmap, 2400, 0.85), renderScaled(bitmap, 480, 0.78)]);
     return {
       id: crypto.randomUUID(),
       specimenId,

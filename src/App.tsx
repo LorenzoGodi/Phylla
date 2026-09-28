@@ -68,10 +68,11 @@ export default function App() {
         return;
       }
       const target = event.target as HTMLElement | null;
-      const editing = target instanceof HTMLInputElement
-        || target instanceof HTMLTextAreaElement
-        || target instanceof HTMLSelectElement
-        || Boolean(target?.isContentEditable);
+      const editing =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
       if (event.key === '/' && !editing && !event.metaKey && !event.ctrlKey && !event.altKey) {
         event.preventDefault();
         setActiveOverlay('search');
@@ -94,7 +95,9 @@ export default function App() {
   if (!ready) {
     return (
       <main className="splash">
-        <span className="splash__logo"><LoaderCircle size={28} className="spin" /></span>
+        <span className="splash__logo">
+          <LoaderCircle size={28} className="spin" />
+        </span>
         <p>Preparazione dell’albero filogenetico…</p>
       </main>
     );
@@ -104,7 +107,9 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className="brand__logo"><Leaf size={20} /></span>
+          <span className="brand__logo">
+            <Leaf size={20} />
+          </span>
           <h1>Phylla</h1>
         </div>
         <div className="appearance-switcher" role="group" aria-label="Aspetto dei blocchi">
@@ -135,25 +140,44 @@ export default function App() {
           >
             <ThemeIcon theme={theme} />
           </button>
-          <button className="button button--secondary" type="button" onClick={() => setActiveOverlay('search')} aria-expanded={activeOverlay === 'search'} aria-controls="search-drawer">
+          <button
+            className="button button--secondary"
+            type="button"
+            onClick={() => setActiveOverlay('search')}
+            aria-expanded={activeOverlay === 'search'}
+            aria-controls="search-drawer"
+          >
             <Search size={16} /> Cerca
           </button>
-          <button className="button button--secondary" type="button" onClick={() => setDialog('backup')}><Database size={16} /> Backup</button>
+          <button className="button button--secondary" type="button" onClick={() => setDialog('backup')}>
+            <Database size={16} /> Backup
+          </button>
         </div>
       </header>
 
       <div className="desktop-warning">
         <div className="desktop-gate">
-          <div className="desktop-gate__logo"><Leaf size={28} /></div>
+          <div className="desktop-gate__logo">
+            <Leaf size={28} />
+          </div>
           <h1>Phylla è pensata per il desktop</h1>
-          <p>L’albero filogenetico ha bisogno di uno schermo largo almeno 1024&nbsp;px. Riapri Phylla da un monitor o allarga la finestra per continuare.</p>
+          <p>
+            L’albero filogenetico ha bisogno di uno schermo largo almeno 1024&nbsp;px. Riapri Phylla da un monitor o
+            allarga la finestra per continuare.
+          </p>
         </div>
       </div>
 
       <main className="workspace workspace--poster" data-overlay={activeOverlay ?? 'none'}>
-        <ReactFlowProvider><TreeCanvas /></ReactFlowProvider>
+        <ReactFlowProvider>
+          <TreeCanvas />
+        </ReactFlowProvider>
         {activeOverlay === 'search' && (
-          <Sidebar onAddTaxon={() => setDialog('taxon')} onAudit={() => setDialog('audit')} onClose={() => setActiveOverlay(null)} />
+          <Sidebar
+            onAddTaxon={() => setDialog('taxon')}
+            onAudit={() => setDialog('audit')}
+            onClose={() => setActiveOverlay(null)}
+          />
         )}
         {activeOverlay === 'inspector' && <Inspector />}
       </main>

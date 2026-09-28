@@ -1,13 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import curatedEnrichmentJson from './data/curated-enrichment.json';
 import seedJson from './data/seed.json';
-import {
-  BUNDLED_TAG_DEFINITIONS,
-  BUNDLED_TAG_THEMES,
-  cleanTagLabel,
-  TAG_CATALOG_VERSION,
-  tagSlug
-} from './tags';
+import { BUNDLED_TAG_DEFINITIONS, BUNDLED_TAG_THEMES, cleanTagLabel, TAG_CATALOG_VERSION, tagSlug } from './tags';
 import type {
   AppMeta,
   AuditResult,
@@ -87,15 +81,11 @@ export const DEFAULT_NODE_APPEARANCE: NodeAppearance = 'compact';
  * assignments: botanical traits remain an explicit user choice.
  */
 export async function ensureBundledTagCatalog(database = db): Promise<void> {
-  await database.transaction(
-    'rw',
-    [database.tagThemes, database.tagDefinitions, database.appMeta],
-    async () => {
-      await database.tagThemes.bulkPut(BUNDLED_TAG_THEMES);
-      await database.tagDefinitions.bulkPut(BUNDLED_TAG_DEFINITIONS);
-      await database.appMeta.put({ key: 'tagCatalogVersion', value: TAG_CATALOG_VERSION });
-    }
-  );
+  await database.transaction('rw', [database.tagThemes, database.tagDefinitions, database.appMeta], async () => {
+    await database.tagThemes.bulkPut(BUNDLED_TAG_THEMES);
+    await database.tagDefinitions.bulkPut(BUNDLED_TAG_DEFINITIONS);
+    await database.appMeta.put({ key: 'tagCatalogVersion', value: TAG_CATALOG_VERSION });
+  });
 }
 
 export interface CustomTagDraft {
@@ -105,11 +95,14 @@ export interface CustomTagDraft {
 }
 
 /** Atomically replaces the structured botanical tags of one taxon. */
-export async function saveTaxonTagSelection(input: {
-  taxonId: string;
-  selectedTagIds: Iterable<string>;
-  customTag?: CustomTagDraft;
-}, database = db): Promise<string[]> {
+export async function saveTaxonTagSelection(
+  input: {
+    taxonId: string;
+    selectedTagIds: Iterable<string>;
+    customTag?: CustomTagDraft;
+  },
+  database = db
+): Promise<string[]> {
   const selectedTagIds = new Set(input.selectedTagIds);
   const now = new Date().toISOString();
 
@@ -125,9 +118,7 @@ export async function saveTaxonTagSelection(input: {
         const tagKey = tagSlug(tagLabel);
         if (!tagLabel || !tagKey) throw new Error('Inserisci un nome valido per il nuovo tag');
 
-        let theme = input.customTag.themeId
-          ? await database.tagThemes.get(input.customTag.themeId)
-          : undefined;
+        let theme = input.customTag.themeId ? await database.tagThemes.get(input.customTag.themeId) : undefined;
         if (!theme) {
           const themeLabel = cleanTagLabel(input.customTag.themeLabel ?? '');
           const themeKey = tagSlug(themeLabel);
@@ -149,10 +140,7 @@ export async function saveTaxonTagSelection(input: {
           }
         }
 
-        let definition = await database.tagDefinitions
-          .where('[themeId+slug]')
-          .equals([theme.id, tagKey])
-          .first();
+        let definition = await database.tagDefinitions.where('[themeId+slug]').equals([theme.id, tagKey]).first();
         if (!definition) {
           const themeTags = await database.tagDefinitions.where('themeId').equals(theme.id).toArray();
           definition = {
@@ -180,29 +168,30 @@ export async function saveTaxonTagSelection(input: {
       const previousByTag = new Map(previous.map((assignment) => [assignment.tagId, assignment]));
       await database.taxonTagAssignments.where('taxonId').equals(input.taxonId).delete();
       if (uniqueTagIds.length) {
-        await database.taxonTagAssignments.bulkPut(uniqueTagIds.map((tagId): TaxonTagAssignment => ({
-          id: `assignment:${input.taxonId}:${tagId}`,
-          taxonId: input.taxonId,
-          tagId,
-          createdAt: previousByTag.get(tagId)?.createdAt ?? now,
-          updatedAt: now
-        })));
+        await database.taxonTagAssignments.bulkPut(
+          uniqueTagIds.map((tagId): TaxonTagAssignment => ({
+            id: `assignment:${input.taxonId}:${tagId}`,
+            taxonId: input.taxonId,
+            tagId,
+            createdAt: previousByTag.get(tagId)?.createdAt ?? now,
+            updatedAt: now
+          }))
+        );
       }
       return uniqueTagIds;
     }
   );
 }
 
-function mergeCommonNames(currentNames: string[], bundledNames: string[]): {
+function mergeCommonNames(
+  currentNames: string[],
+  bundledNames: string[]
+): {
   names: string[];
   changed: boolean;
 } {
   const names = [...currentNames];
-  const normalize = (name: string) => name
-    .normalize('NFKC')
-    .trim()
-    .replace(/\s+/g, ' ')
-    .toLocaleLowerCase('it');
+  const normalize = (name: string) => name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('it');
   const normalized = new Set(currentNames.map(normalize));
   let changed = false;
   for (const bundledName of bundledNames) {
@@ -235,9 +224,11 @@ export async function syncBundledScientificReview(database = db): Promise<string
       ]);
       const currentNodeById = new Map(currentNodes.map((node) => [node.id, node]));
       const currentPlacementByChildId = new Map(currentPlacements.map((placement) => [placement.childId, placement]));
-      const seedPlacementByChildId = new Map(seed.placements
-        .filter((placement) => placement.status === 'active')
-        .map((placement) => [placement.childId, placement]));
+      const seedPlacementByChildId = new Map(
+        seed.placements
+          .filter((placement) => placement.status === 'active')
+          .map((placement) => [placement.childId, placement])
+      );
       const seedNodeById = new Map(seed.nodes.map((node) => [node.id, node]));
 
       await database.sources.bulkPut(seed.sources);
@@ -245,15 +236,14 @@ export async function syncBundledScientificReview(database = db): Promise<string
         const current = currentNodeById.get(reviewed.id);
         const expectedPlacement = seedPlacementByChildId.get(reviewed.id);
         const currentPlacement = currentPlacementByChildId.get(reviewed.id);
-        const baselineMatches = current
-          && current.verificationStatus !== 'local_override'
-          && current.kind === reviewed.kind
-          && current.rank === reviewed.rank
-          && current.canonicalName === reviewed.canonicalName
-          && (!expectedPlacement || (
-            currentPlacement?.status === 'active'
-            && currentPlacement.parentId === expectedPlacement.parentId
-          ));
+        const baselineMatches =
+          current &&
+          current.verificationStatus !== 'local_override' &&
+          current.kind === reviewed.kind &&
+          current.rank === reviewed.rank &&
+          current.canonicalName === reviewed.canonicalName &&
+          (!expectedPlacement ||
+            (currentPlacement?.status === 'active' && currentPlacement.parentId === expectedPlacement.parentId));
         if (!baselineMatches) {
           skippedIds.push(reviewed.id);
           continue;
@@ -280,20 +270,20 @@ export async function syncBundledScientificReview(database = db): Promise<string
       for (const entry of curatedEnrichment.entries) {
         const current = refreshedNodeById.get(entry.nodeId);
         const bundled = seedNodeById.get(entry.nodeId);
-        const identityMatches = current
-          && bundled
-          && current.kind === bundled.kind
-          && current.rank === bundled.rank
-          && current.canonicalName === entry.canonicalName
-          && bundled.canonicalName === entry.canonicalName;
+        const identityMatches =
+          current &&
+          bundled &&
+          current.kind === bundled.kind &&
+          current.rank === bundled.rank &&
+          current.canonicalName === entry.canonicalName &&
+          bundled.canonicalName === entry.canonicalName;
         if (!identityMatches) {
           enrichmentSkippedIds.push(entry.nodeId);
           continue;
         }
 
         const commonNames = mergeCommonNames(current.commonNames, entry.commonNames);
-        const noteCanUpdate = current.note === entry.previousNote
-          || current.note === entry.note;
+        const noteCanUpdate = current.note === entry.previousNote || current.note === entry.note;
         const noteChanged = noteCanUpdate && current.note !== entry.note;
         if (!noteCanUpdate) enrichmentNoteConflictIds.push(entry.nodeId);
 
@@ -401,10 +391,7 @@ export async function validatePlacementChange(
   if (descendants.has(proposedParentId)) {
     return { valid: false, reason: 'La relazione proposta creerebbe un ciclo.', impactedDescendants: descendants.size };
   }
-  const [node, parent] = await Promise.all([
-    database.nodes.get(nodeId),
-    database.nodes.get(proposedParentId)
-  ]);
+  const [node, parent] = await Promise.all([database.nodes.get(nodeId), database.nodes.get(proposedParentId)]);
   if (!node || !parent) {
     return { valid: false, reason: 'Taxon o genitore non trovato.', impactedDescendants: descendants.size };
   }
@@ -421,12 +408,15 @@ export async function validatePlacementChange(
   return { valid: true, reason: null, impactedDescendants: descendants.size };
 }
 
-export async function applyPlacementProposal(input: {
-  nodeId: string;
-  proposedParentId: string;
-  sourceUrl: string;
-  rationale: string;
-}, database = db): Promise<ChangeProposal> {
+export async function applyPlacementProposal(
+  input: {
+    nodeId: string;
+    proposedParentId: string;
+    sourceUrl: string;
+    rationale: string;
+  },
+  database = db
+): Promise<ChangeProposal> {
   const validation = await validatePlacementChange(input.nodeId, input.proposedParentId, database);
   if (!validation.valid) throw new Error(validation.reason ?? 'Proposta non valida');
 

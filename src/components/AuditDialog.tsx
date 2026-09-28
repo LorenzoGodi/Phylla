@@ -27,11 +27,15 @@ export function AuditDialog({ onClose }: { onClose: () => void }) {
   const controller = useRef<AbortController | null>(null);
 
   const displayed = results.length ? results : stored.slice(0, 250);
-  const groups = useMemo(() => Object.entries(labels).map(([category, label]) => ({
-    category: category as AuditCategory,
-    label,
-    items: displayed.filter((result) => result.category === category)
-  })), [displayed]);
+  const groups = useMemo(
+    () =>
+      Object.entries(labels).map(([category, label]) => ({
+        category: category as AuditCategory,
+        label,
+        items: displayed.filter((result) => result.category === category)
+      })),
+    [displayed]
+  );
 
   const start = async (resume = false) => {
     const activeRunId = resume && runId ? runId : crypto.randomUUID();
@@ -74,40 +78,82 @@ export function AuditDialog({ onClose }: { onClose: () => void }) {
     <Modal
       title="Controllo scientifico globale"
       subtitle="Confronta i taxa nominati con Catalogue of Life e Open Tree senza modificare l’albero."
-      onClose={() => { controller.current?.abort(); onClose(); }}
+      onClose={() => {
+        controller.current?.abort();
+        onClose();
+      }}
       wide
       footer={
         <>
-          <button className="button button--ghost" type="button" onClick={onClose}>Chiudi</button>
+          <button className="button button--ghost" type="button" onClick={onClose}>
+            Chiudi
+          </button>
           {state === 'running' ? (
-            <button className="button button--secondary" type="button" onClick={pause}><Pause size={16} /> Sospendi</button>
+            <button className="button button--secondary" type="button" onClick={pause}>
+              <Pause size={16} /> Sospendi
+            </button>
           ) : state === 'paused' ? (
-            <button className="button button--primary" type="button" onClick={() => void start(true)}><Play size={16} /> Riprendi</button>
+            <button className="button button--primary" type="button" onClick={() => void start(true)}>
+              <Play size={16} /> Riprendi
+            </button>
           ) : (
-            <button className="button button--primary" type="button" onClick={() => void start(false)} disabled={!nodes.length}>
-              {state === 'done' ? <RotateCcw size={16} /> : <FlaskConical size={16} />} {state === 'done' ? 'Nuovo controllo' : 'Avvia controllo'}
+            <button
+              className="button button--primary"
+              type="button"
+              onClick={() => void start(false)}
+              disabled={!nodes.length}
+            >
+              {state === 'done' ? <RotateCcw size={16} /> : <FlaskConical size={16} />}{' '}
+              {state === 'done' ? 'Nuovo controllo' : 'Avvia controllo'}
             </button>
           )}
         </>
       }
     >
-      {error && <div className="notice notice--error"><CircleAlert size={17} /> {error}</div>}
+      {error && (
+        <div className="notice notice--error">
+          <CircleAlert size={17} /> {error}
+        </div>
+      )}
       <div className="audit-summary">
-        <div className="audit-progress-ring"><strong>{progress.total ? Math.round(progress.done / progress.total * 100) : 0}%</strong><span>{progress.done}/{progress.total}</span></div>
+        <div className="audit-progress-ring">
+          <strong>{progress.total ? Math.round((progress.done / progress.total) * 100) : 0}%</strong>
+          <span>
+            {progress.done}/{progress.total}
+          </span>
+        </div>
         <div>
-          <p className="eyebrow">{state === 'running' ? 'CONTROLLO IN CORSO' : state === 'paused' ? 'CONTROLLO SOSPESO' : state === 'done' ? 'CONTROLLO COMPLETATO' : 'PRONTO'}</p>
+          <p className="eyebrow">
+            {state === 'running'
+              ? 'CONTROLLO IN CORSO'
+              : state === 'paused'
+                ? 'CONTROLLO SOSPESO'
+                : state === 'done'
+                  ? 'CONTROLLO COMPLETATO'
+                  : 'PRONTO'}
+          </p>
           <h3>{changed.length} elementi richiedono attenzione</h3>
-          <p>Le risposte vengono memorizzate per 30 giorni. Nessun nome o collegamento viene aggiornato automaticamente.</p>
+          <p>
+            Le risposte vengono memorizzate per 30 giorni. Nessun nome o collegamento viene aggiornato automaticamente.
+          </p>
         </div>
         {state === 'running' && <LoaderCircle className="spin" />}
       </div>
       <div className="audit-groups">
         {groups.map((group) => (
           <section key={group.category} className={`audit-group audit-group--${group.category}`}>
-            <header><h3>{group.label}</h3><span>{group.items.length}</span></header>
+            <header>
+              <h3>{group.label}</h3>
+              <span>{group.items.length}</span>
+            </header>
             {group.items.slice(0, 30).map((result) => {
               const node = nodes.find((candidate) => candidate.id === result.nodeId);
-              return <article key={result.id}><strong>{node?.canonicalName || 'Taxon'}</strong><p>{result.summary}</p></article>;
+              return (
+                <article key={result.id}>
+                  <strong>{node?.canonicalName || 'Taxon'}</strong>
+                  <p>{result.summary}</p>
+                </article>
+              );
             })}
           </section>
         ))}

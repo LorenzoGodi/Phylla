@@ -27,16 +27,18 @@ const rankMap = new Map([
   ['cultivar', 'cultivar']
 ]);
 
-const normalize = (value) => String(value ?? '')
-  .normalize('NFD')
-  .replace(/\p{Diacritic}/gu, '')
-  .toLowerCase()
-  .replace(/[^a-z0-9]+/g, ' ')
-  .trim();
+const normalize = (value) =>
+  String(value ?? '')
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 
-const hash = (value) => createHash('sha256').update(
-  typeof value === 'string' ? value : JSON.stringify(value)
-).digest('hex');
+const hash = (value) =>
+  createHash('sha256')
+    .update(typeof value === 'string' ? value : JSON.stringify(value))
+    .digest('hex');
 
 const sleep = (milliseconds) => new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds));
 
@@ -47,9 +49,7 @@ async function requestJson(url, init = {}, attempt = 0) {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if ((response.status === 429 || response.status >= 500) && attempt < 5) {
       const retryAfter = Number(response.headers.get('retry-after'));
-      await sleep(Number.isFinite(retryAfter) && retryAfter > 0
-        ? retryAfter * 1000
-        : 750 * 2 ** attempt);
+      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 750 * 2 ** attempt);
       return requestJson(url, init, attempt + 1);
     }
     if (!response.ok) throw new Error(`${url} ha risposto ${response.status}`);
@@ -105,11 +105,12 @@ function expectedRank(node) {
 }
 
 const seed = JSON.parse(await readFile(seedPath, 'utf8'));
-const sourceDatasetVersion = seed.sources.find((source) => source.provider === 'legacy')?.datasetVersion
-  ?? seed.datasetVersion;
+const sourceDatasetVersion =
+  seed.sources.find((source) => source.provider === 'legacy')?.datasetVersion ?? seed.datasetVersion;
 const namedNodes = seed.nodes.filter((node) => node.canonicalName && node.kind !== 'branch');
-const activePlacements = seed.placements.filter((placement) =>
-  placement.status === 'active' || placement.status === 'local_override');
+const activePlacements = seed.placements.filter(
+  (placement) => placement.status === 'active' || placement.status === 'local_override'
+);
 const parentByChild = new Map(activePlacements.map((placement) => [placement.childId, placement.parentId]));
 const nodeById = new Map(seed.nodes.map((node) => [node.id, node]));
 const names = namedNodes.map((node) => node.canonicalName);
@@ -144,10 +145,9 @@ const gbifPayloads = await mapConcurrent(namedNodes, 2, async (node, index) => {
   return payload;
 });
 
-const openTreeMatches = namedNodes.map((node) => exactOpenTreeMatch(
-  tnrsByName.get(node.canonicalName),
-  node.canonicalName
-));
+const openTreeMatches = namedNodes.map((node) =>
+  exactOpenTreeMatch(tnrsByName.get(node.canonicalName), node.canonicalName)
+);
 const openTreeInfos = await mapConcurrent(namedNodes, 2, async (node, index) => {
   const match = openTreeMatches[index];
   if (!match) return null;
@@ -161,8 +161,10 @@ const openTreeInfos = await mapConcurrent(namedNodes, 2, async (node, index) => 
 });
 
 const metadataAfter = await requestJson(GBIF_METADATA);
-if (metadataBefore.mainIndex?.datasetAlias !== metadataAfter.mainIndex?.datasetAlias
-  || metadataBefore.created !== metadataAfter.created) {
+if (
+  metadataBefore.mainIndex?.datasetAlias !== metadataAfter.mainIndex?.datasetAlias ||
+  metadataBefore.created !== metadataAfter.created
+) {
   throw new Error('La release Catalogue of Life è cambiata durante la revisione');
 }
 
@@ -174,24 +176,23 @@ const preliminary = namedNodes.map((node, index) => {
   const colCanonicalExact = normalize(colUsage?.canonicalName) === normalize(inputName);
   const colRank = colUsage?.rank?.toLowerCase() ?? null;
   const colRankMatches = !expected || expected === 'no rank' || colRank === expected;
-  const colAccepted = gbif?.diagnostics?.matchType === 'EXACT'
-    && Number(gbif?.diagnostics?.confidence ?? 0) >= 90
-    && colCanonicalExact
-    && colUsage?.status === 'ACCEPTED'
-    && gbif?.synonym !== true
-    && colRankMatches;
+  const colAccepted =
+    gbif?.diagnostics?.matchType === 'EXACT' &&
+    Number(gbif?.diagnostics?.confidence ?? 0) >= 90 &&
+    colCanonicalExact &&
+    colUsage?.status === 'ACCEPTED' &&
+    gbif?.synonym !== true &&
+    colRankMatches;
 
   const otMatch = openTreeMatches[index];
   const otInfo = openTreeInfos[index];
   const otCanonicalExact = normalize(otMatch?.taxon?.name) === normalize(inputName);
   const otRank = otMatch?.taxon?.rank?.toLowerCase() ?? null;
-  const otRankMatches = node.kind === 'clade'
-    ? otRank === 'no rank'
-    : !expected || otRank === expected || (expected === 'domain' && otRank === 'no rank');
-  const otAccepted = Boolean(otMatch)
-    && otMatch.is_synonym !== true
-    && otCanonicalExact
-    && otRankMatches;
+  const otRankMatches =
+    node.kind === 'clade'
+      ? otRank === 'no rank'
+      : !expected || otRank === expected || (expected === 'domain' && otRank === 'no rank');
+  const otAccepted = Boolean(otMatch) && otMatch.is_synonym !== true && otCanonicalExact && otRankMatches;
 
   return {
     node,
@@ -255,39 +256,48 @@ const results = preliminary.map((item) => {
   const colClassificationNames = new Set(col.classification.map((ancestor) => normalize(ancestor.name)));
   const otLineageIds = new Set(openTree.lineage.map((ancestor) => ancestor.ottId));
 
-  const colPlacement = !col.accepted ? 'not_testable'
-    : isRoot ? 'root'
-      : !colAncestor ? 'not_testable'
-        : colClassificationKeys.has(colAncestor.col.key)
-          || colClassificationNames.has(normalize(colAncestor.inputName))
+  const colPlacement = !col.accepted
+    ? 'not_testable'
+    : isRoot
+      ? 'root'
+      : !colAncestor
+        ? 'not_testable'
+        : colClassificationKeys.has(colAncestor.col.key) || colClassificationNames.has(normalize(colAncestor.inputName))
           ? 'consistent'
           : 'conflicting';
-  const otPlacement = !openTree.accepted ? 'not_testable'
-    : isRoot ? 'root'
-      : !otAncestor ? 'not_testable'
+  const otPlacement = !openTree.accepted
+    ? 'not_testable'
+    : isRoot
+      ? 'root'
+      : !otAncestor
+        ? 'not_testable'
         : otLineageIds.has(otAncestor.openTree.ottId)
           ? 'consistent'
           : 'conflicting';
   const placementStates = [colPlacement, otPlacement];
-  const placement = isRoot ? 'consistent'
-    : placementStates.includes('conflicting') ? 'conflicting'
-      : placementStates.includes('consistent') ? 'consistent'
+  const placement = isRoot
+    ? 'consistent'
+    : placementStates.includes('conflicting')
+      ? 'conflicting'
+      : placementStates.includes('consistent')
+        ? 'consistent'
         : 'not_testable';
 
-  const formalNameAccepted = node.kind === 'taxon' && col.accepted
-    && (!openTree.ottId || openTree.accepted);
+  const formalNameAccepted = node.kind === 'taxon' && col.accepted && (!openTree.ottId || openTree.accepted);
   const cladeNameAccepted = node.kind === 'clade' && openTree.accepted;
   const nameAccepted = formalNameAccepted || cladeNameAccepted;
   const issues = [];
   if (item.incomplete) issues.push('legacy_incomplete');
   if (!col.accepted && node.kind === 'taxon') {
-    if (col.synonym || (col.canonicalName && normalize(col.canonicalName) !== normalize(item.inputName))) issues.push('col_synonym_or_name_changed');
+    if (col.synonym || (col.canonicalName && normalize(col.canonicalName) !== normalize(item.inputName)))
+      issues.push('col_synonym_or_name_changed');
     else if (col.matchType && col.matchType !== 'EXACT') issues.push(`col_${col.matchType.toLowerCase()}`);
     else if (col.rank && col.rank !== item.expectedRank) issues.push('col_rank_changed');
     else issues.push('col_not_confirmed');
   }
   if (openTree.ottId && !openTree.accepted) {
-    if (openTree.synonym || normalize(openTree.canonicalName) !== normalize(item.inputName)) issues.push('opentree_synonym_or_name_changed');
+    if (openTree.synonym || normalize(openTree.canonicalName) !== normalize(item.inputName))
+      issues.push('opentree_synonym_or_name_changed');
     else issues.push('opentree_rank_changed');
   } else if (!openTree.ottId) issues.push('opentree_not_found');
   if (placement === 'conflicting') issues.push('placement_conflicting');
@@ -383,7 +393,16 @@ const review = {
 
 await writeFile(outputPath, `${JSON.stringify(review, null, 2)}\n`, 'utf8');
 console.log(`Revisione salvata in ${outputPath}`);
-console.log(JSON.stringify({ counts, branchCoverage: {
-  complete: branchCoverage.filter((item) => item.decision === 'complete_local_structure').length,
-  partial: branchCoverage.filter((item) => item.decision === 'partial_or_unproven').length
-} }, null, 2));
+console.log(
+  JSON.stringify(
+    {
+      counts,
+      branchCoverage: {
+        complete: branchCoverage.filter((item) => item.decision === 'complete_local_structure').length,
+        partial: branchCoverage.filter((item) => item.decision === 'partial_or_unproven').length
+      }
+    },
+    null,
+    2
+  )
+);

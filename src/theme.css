@@ -8,7 +8,8 @@
 
 :root {
   /* Typography */
-  --font-ui: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-ui:
+    ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-sci: Georgia, 'Times New Roman', serif;
   --font-card: var(--font-ui);
 

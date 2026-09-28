@@ -43,31 +43,68 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
       title="Backup locale"
       subtitle="Esporta o ripristina l’intero spazio Phylla, comprese fotografie e posizioni."
       onClose={onClose}
-      footer={<button className="button button--ghost" type="button" onClick={onClose}>Chiudi</button>}
+      footer={
+        <button className="button button--ghost" type="button" onClick={onClose}>
+          Chiudi
+        </button>
+      }
     >
-      {error && <div className="notice notice--error"><CircleAlert size={17} /> {error}</div>}
+      {error && (
+        <div className="notice notice--error">
+          <CircleAlert size={17} /> {error}
+        </div>
+      )}
       <div className="backup-actions">
         <section>
-          <div className="backup-icon"><Download /></div>
+          <div className="backup-icon">
+            <Download />
+          </div>
           <h3>Esporta tutto</h3>
-          <p>Crea un singolo file <code>.phylla</code>. Conservalo come copia periodica dei tuoi dati.</p>
-          <button className="button button--primary" type="button" disabled={busy} onClick={() => void downloadBackup()}><Download size={16} /> Scarica backup</button>
+          <p>
+            Crea un singolo file <code>.phylla</code>. Conservalo come copia periodica dei tuoi dati.
+          </p>
+          <button
+            className="button button--primary"
+            type="button"
+            disabled={busy}
+            onClick={() => void downloadBackup()}
+          >
+            <Download size={16} /> Scarica backup
+          </button>
         </section>
         <section>
-          <div className="backup-icon"><Upload /></div>
+          <div className="backup-icon">
+            <Upload />
+          </div>
           <h3>Ripristina</h3>
           <p>Il contenuto del file sostituirà il database locale soltanto dopo la verifica.</p>
-          <label className="button button--secondary file-button"><Upload size={16} /> Scegli file<input type="file" accept=".phylla,application/json" onChange={(event) => void choose(event.target.files?.[0] ?? null)} /></label>
+          <label className="button button--secondary file-button">
+            <Upload size={16} /> Scegli file
+            <input
+              type="file"
+              accept=".phylla,application/json"
+              onChange={(event) => void choose(event.target.files?.[0] ?? null)}
+            />
+          </label>
         </section>
       </div>
       {summary && (
         <div className="backup-preview">
           <FileCheck2 size={20} />
-          <div><strong>{file?.name}</strong><p>Database v{summary.databaseVersion} · {summary.totalRows} record · {summary.tables.length} tabelle</p></div>
-          <button className="button button--danger" disabled={busy} onClick={() => setConfirmRestore(true)}>{busy ? 'Ripristino…' : 'Ripristina'}</button>
+          <div>
+            <strong>{file?.name}</strong>
+            <p>
+              Database v{summary.databaseVersion} · {summary.totalRows} record · {summary.tables.length} tabelle
+            </p>
+          </div>
+          <button className="button button--danger" disabled={busy} onClick={() => setConfirmRestore(true)}>
+            {busy ? 'Ripristino…' : 'Ripristina'}
+          </button>
         </div>
       )}
-      <div className="notice"><Database size={17} /> Il backup non viene caricato su alcun server.</div>
+      <div className="notice">
+        <Database size={17} /> Il backup non viene caricato su alcun server.
+      </div>
       {confirmRestore && (
         <ConfirmDialog
           title="Ripristinare il backup?"

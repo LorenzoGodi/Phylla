@@ -16,9 +16,7 @@ export default defineConfig({
         background_color: '#eef0ec',
         display: 'standalone',
         start_url: '/',
-        icons: [
-          { src: '/phylla.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }
-        ]
+        icons: [{ src: '/phylla.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }]
       },
       workbox: {
         navigateFallback: '/index.html',

@@ -7,10 +7,7 @@ const GESTURE_EVENTS = ['gesturestart', 'gesturechange', 'gestureend'] as const;
  * React Flow still receives Ctrl+wheel/pinch events and applies them to its
  * own viewport because preventDefault does not stop event propagation.
  */
-export function installPageZoomGuard(
-  targetWindow: Window = window,
-  targetDocument: Document = document
-): () => void {
+export function installPageZoomGuard(targetWindow: Window = window, targetDocument: Document = document): () => void {
   const preventWheelZoom = (event: WheelEvent) => {
     if (event.ctrlKey || event.metaKey) event.preventDefault();
   };

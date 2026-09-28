@@ -34,16 +34,24 @@ export function TaxonTagsSection({ tags, onEdit }: { tags: AssignedTaxonTag[]; o
     <section className="inspector-section taxon-tags" aria-labelledby="taxon-tags-title">
       <div className="inspector-section__heading">
         <h3 id="taxon-tags-title">Tag botanici</h3>
-        <button type="button" className="text-button" onClick={onEdit}>{tags.length ? 'Modifica' : 'Aggiungi'}</button>
+        <button type="button" className="text-button" onClick={onEdit}>
+          {tags.length ? 'Modifica' : 'Aggiungi'}
+        </button>
       </div>
-      {grouped.length ? grouped.map((group) => (
-        <div className="taxon-tags__theme" key={group.label}>
-          <span className="taxon-tags__theme-label">{group.label}</span>
-          <div className="tag-chip-list">
-            {group.tags.map((tag) => <TagChip tag={tag} key={tag.tagId} />)}
+      {grouped.length ? (
+        grouped.map((group) => (
+          <div className="taxon-tags__theme" key={group.label}>
+            <span className="taxon-tags__theme-label">{group.label}</span>
+            <div className="tag-chip-list">
+              {group.tags.map((tag) => (
+                <TagChip tag={tag} key={tag.tagId} />
+              ))}
+            </div>
           </div>
-        </div>
-      )) : <p className="empty-state empty-state--compact">Nessun tag assegnato.</p>}
+        ))
+      ) : (
+        <p className="empty-state empty-state--compact">Nessun tag assegnato.</p>
+      )}
     </section>
   );
 }
@@ -74,14 +82,18 @@ export function TaxonTagEditorDialog({
 
   const visibleGroups = useMemo(() => {
     const normalizedQuery = normalizeSearch(query);
-    return orderedThemes.map((theme) => ({
-      theme,
-      tags: definitions
-        .filter((definition) => definition.themeId === theme.id)
-        .sort((first, second) => first.order - second.order)
-        .filter((definition) => !normalizedQuery
-          || normalizeSearch(`${theme.label} ${definition.label}`).includes(normalizedQuery))
-    })).filter((group) => group.tags.length > 0);
+    return orderedThemes
+      .map((theme) => ({
+        theme,
+        tags: definitions
+          .filter((definition) => definition.themeId === theme.id)
+          .sort((first, second) => first.order - second.order)
+          .filter(
+            (definition) =>
+              !normalizedQuery || normalizeSearch(`${theme.label} ${definition.label}`).includes(normalizedQuery)
+          )
+      }))
+      .filter((group) => group.tags.length > 0);
   }, [definitions, orderedThemes, query]);
 
   const toggle = (tagId: string) => {
@@ -100,12 +112,12 @@ export function TaxonTagEditorDialog({
       await saveTaxonTagSelection({
         taxonId,
         selectedTagIds: selected,
-        customTag: wantsCustomTag ? {
-          ...(customThemeChoice === '__new__'
-            ? { themeLabel: customThemeLabel }
-            : { themeId: customThemeChoice }),
-          tagLabel: customTagLabel
-        } : undefined
+        customTag: wantsCustomTag
+          ? {
+              ...(customThemeChoice === '__new__' ? { themeLabel: customThemeLabel } : { themeId: customThemeChoice }),
+              tagLabel: customTagLabel
+            }
+          : undefined
       });
       onClose();
     } catch (reason) {
@@ -122,7 +134,9 @@ export function TaxonTagEditorDialog({
       onClose={onClose}
       footer={
         <>
-          <button className="button button--ghost" onClick={onClose} type="button">Annulla</button>
+          <button className="button button--ghost" onClick={onClose} type="button">
+            Annulla
+          </button>
           <button className="button button--primary" disabled={saving} onClick={() => void save()} type="button">
             <Tags size={16} /> {saving ? 'Salvataggio…' : 'Salva tag'}
           </button>
@@ -131,12 +145,21 @@ export function TaxonTagEditorDialog({
     >
       <label className="tag-editor__search">
         <span>Cerca nel catalogo</span>
-        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Es. sempreverde, sicurezza…" autoFocus />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Es. sempreverde, sicurezza…"
+          autoFocus
+        />
       </label>
 
       <div className="tag-editor__catalog">
         {visibleGroups.map(({ theme, tags }) => (
-          <fieldset className="tag-editor__theme" key={theme.id} style={{ '--tag-color': theme.color } as React.CSSProperties}>
+          <fieldset
+            className="tag-editor__theme"
+            key={theme.id}
+            style={{ '--tag-color': theme.color } as React.CSSProperties}
+          >
             <legend>{theme.label}</legend>
             <div className="tag-editor__options">
               {tags.map((definition) => (
@@ -165,24 +188,46 @@ export function TaxonTagEditorDialog({
         <div className="tag-editor__custom-fields">
           <label className="form-field">
             <span>Tema</span>
-            <select aria-label="Tema del nuovo tag" value={customThemeChoice} onChange={(event) => setCustomThemeChoice(event.target.value)}>
-              {orderedThemes.map((theme) => <option key={theme.id} value={theme.id}>{theme.label}</option>)}
+            <select
+              aria-label="Tema del nuovo tag"
+              value={customThemeChoice}
+              onChange={(event) => setCustomThemeChoice(event.target.value)}
+            >
+              {orderedThemes.map((theme) => (
+                <option key={theme.id} value={theme.id}>
+                  {theme.label}
+                </option>
+              ))}
               <option value="__new__">Nuovo tema…</option>
             </select>
           </label>
           {customThemeChoice === '__new__' && (
             <label className="form-field">
               <span>Nome tema</span>
-              <input aria-label="Nome tema" value={customThemeLabel} onChange={(event) => setCustomThemeLabel(event.target.value)} placeholder="Es. Collezione" />
+              <input
+                aria-label="Nome tema"
+                value={customThemeLabel}
+                onChange={(event) => setCustomThemeLabel(event.target.value)}
+                placeholder="Es. Collezione"
+              />
             </label>
           )}
           <label className="form-field">
             <span>Nome tag</span>
-            <input aria-label="Nome tag" value={customTagLabel} onChange={(event) => setCustomTagLabel(event.target.value)} placeholder="Es. Preferita" />
+            <input
+              aria-label="Nome tag"
+              value={customTagLabel}
+              onChange={(event) => setCustomTagLabel(event.target.value)}
+              placeholder="Es. Preferita"
+            />
           </label>
         </div>
       </section>
-      {error && <p className="notice notice--error" role="alert">{error}</p>}
+      {error && (
+        <p className="notice notice--error" role="alert">
+          {error}
+        </p>
+      )}
     </Modal>
   );
 }

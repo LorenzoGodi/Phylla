@@ -52,39 +52,55 @@ describe('database locale', () => {
       updatedAt: '2026-07-19T00:00:00.000Z'
     });
 
-    await saveTaxonTagSelection({
-      taxonId: ginkgo.id,
-      selectedTagIds: ['tag:fogliame:sempreverde'],
-      customTag: { themeLabel: '  Collezione ', tagLabel: ' Preferita  ' }
-    }, database);
+    await saveTaxonTagSelection(
+      {
+        taxonId: ginkgo.id,
+        selectedTagIds: ['tag:fogliame:sempreverde'],
+        customTag: { themeLabel: '  Collezione ', tagLabel: ' Preferita  ' }
+      },
+      database
+    );
 
     const customTheme = await database.tagThemes.where('slug').equals('collezione').first();
-    const customTag = await database.tagDefinitions.where('[themeId+slug]').equals([customTheme!.id, 'preferita']).first();
+    const customTag = await database.tagDefinitions
+      .where('[themeId+slug]')
+      .equals([customTheme!.id, 'preferita'])
+      .first();
     expect(customTheme).toMatchObject({ label: 'Collezione', origin: 'user' });
     expect(customTag).toMatchObject({ label: 'Preferita', origin: 'user' });
-    expect((await database.taxonTagAssignments.where('taxonId').equals(ginkgo.id).toArray()).map((assignment) => assignment.tagId))
-      .toEqual(expect.arrayContaining(['tag:fogliame:sempreverde', customTag!.id]));
+    expect(
+      (await database.taxonTagAssignments.where('taxonId').equals(ginkgo.id).toArray()).map(
+        (assignment) => assignment.tagId
+      )
+    ).toEqual(expect.arrayContaining(['tag:fogliame:sempreverde', customTag!.id]));
     expect((await database.specimens.get('specimen-with-flat-label'))?.tags).toEqual(['balcone']);
 
     await ensureSeeded(database);
     expect(await database.tagThemes.where('slug').equals('collezione').count()).toBe(1);
-    expect(await database.tagDefinitions.where('[themeId+slug]').equals([customTheme!.id, 'preferita']).count()).toBe(1);
+    expect(await database.tagDefinitions.where('[themeId+slug]').equals([customTheme!.id, 'preferita']).count()).toBe(
+      1
+    );
   });
 
   it('sostituisce atomicamente le assegnazioni e impedisce i duplicati taxon-tag', async () => {
     const taxon = seed.nodes.find((node) => node.canonicalName === 'Ginkgo biloba')!;
-    await saveTaxonTagSelection({
-      taxonId: taxon.id,
-      selectedTagIds: ['tag:fogliame:sempreverde', 'tag:sicurezza:velenosa']
-    }, database);
+    await saveTaxonTagSelection(
+      {
+        taxonId: taxon.id,
+        selectedTagIds: ['tag:fogliame:sempreverde', 'tag:sicurezza:velenosa']
+      },
+      database
+    );
     await saveTaxonTagSelection({ taxonId: taxon.id, selectedTagIds: ['tag:fogliame:sempreverde'] }, database);
     const assignments = await database.taxonTagAssignments.where('taxonId').equals(taxon.id).toArray();
     expect(assignments).toHaveLength(1);
     expect(assignments[0].tagId).toBe('tag:fogliame:sempreverde');
-    await expect(database.taxonTagAssignments.add({
-      ...assignments[0],
-      id: 'duplicate-assignment'
-    })).rejects.toThrow();
+    await expect(
+      database.taxonTagAssignments.add({
+        ...assignments[0],
+        id: 'duplicate-assignment'
+      })
+    ).rejects.toThrow();
   });
 
   it('migra un database v1 preservando dati ed etichette esemplare', async () => {
@@ -96,11 +112,22 @@ describe('database locale', () => {
       appMeta: 'key'
     });
     await legacy.open();
-    const legacyNode = { ...seed.nodes.find((node) => node.canonicalName === 'Ginkgo biloba')!, id: 'legacy-preserved-node' };
+    const legacyNode = {
+      ...seed.nodes.find((node) => node.canonicalName === 'Ginkgo biloba')!,
+      id: 'legacy-preserved-node'
+    };
     await legacy.table('nodes').put(legacyNode);
     await legacy.table('specimens').put({
-      id: 'legacy-specimen', taxonId: legacyNode.id, displayName: 'Prima della v2', eventType: 'observation',
-      eventDate: null, location: '', notes: '', tags: ['storica'], createdAt: '2026-07-19T00:00:00.000Z', updatedAt: '2026-07-19T00:00:00.000Z'
+      id: 'legacy-specimen',
+      taxonId: legacyNode.id,
+      displayName: 'Prima della v2',
+      eventType: 'observation',
+      eventDate: null,
+      location: '',
+      notes: '',
+      tags: ['storica'],
+      createdAt: '2026-07-19T00:00:00.000Z',
+      updatedAt: '2026-07-19T00:00:00.000Z'
     });
     await legacy.table('appMeta').bulkPut([
       { key: 'seeded', value: true },
@@ -123,11 +150,13 @@ describe('database locale', () => {
   });
 
   it('applica la revisione al database esistente senza sovrascrivere dati personali o override', async () => {
-    const reviewed = seed.nodes.find((node) =>
-      node.canonicalName === 'Ginkgo biloba' && node.verificationStatus === 'verified_source')!;
+    const reviewed = seed.nodes.find(
+      (node) => node.canonicalName === 'Ginkgo biloba' && node.verificationStatus === 'verified_source'
+    )!;
     const personalNote = seed.nodes.find((node) => node.canonicalName === 'Pilea peperomioides')!;
-    const overridden = seed.nodes.find((node) =>
-      node.canonicalName === 'Solanum' && node.verificationStatus === 'verified_source')!;
+    const overridden = seed.nodes.find(
+      (node) => node.canonicalName === 'Solanum' && node.verificationStatus === 'verified_source'
+    )!;
     await database.nodes.update(reviewed.id, {
       authorship: null,
       commonNames: reviewed.commonNames.filter((name) => name !== 'Ginco'),

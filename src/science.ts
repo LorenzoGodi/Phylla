@@ -16,13 +16,15 @@ const GBIF = 'https://api.gbif.org/v2/species/match';
 export const COL_XR_CHECKLIST_KEY = '7ddf754f-d193-4cc9-b351-99906754a03b';
 const CACHE_DAYS = 30;
 
-const candidateSchema = z.object({
-  name: z.string().optional(),
-  unique_name: z.string().optional(),
-  ott_id: z.union([z.number(), z.string()])
-}).refine((candidate) => Boolean(candidate.name || candidate.unique_name), {
-  message: 'Il risultato Open Tree non contiene un nome'
-});
+const candidateSchema = z
+  .object({
+    name: z.string().optional(),
+    unique_name: z.string().optional(),
+    ott_id: z.union([z.number(), z.string()])
+  })
+  .refine((candidate) => Boolean(candidate.name || candidate.unique_name), {
+    message: 'Il risultato Open Tree non contiene un nome'
+  });
 
 async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(url, init);
@@ -41,38 +43,52 @@ async function postOpenTree(path: string, payload: unknown, signal?: AbortSignal
 
 export async function autocompleteTaxa(query: string, signal?: AbortSignal): Promise<TaxonCandidate[]> {
   if (query.trim().length < 3) return [];
-  const payload = await postOpenTree('/tnrs/autocomplete_name', {
-    name: query.trim(),
-    context_name: 'Land plants',
-    include_suppressed: false
-  }, signal);
+  const payload = await postOpenTree(
+    '/tnrs/autocomplete_name',
+    {
+      name: query.trim(),
+      context_name: 'Land plants',
+      include_suppressed: false
+    },
+    signal
+  );
   const values = Array.isArray(payload) ? payload : z.object({ results: z.array(z.unknown()) }).parse(payload).results;
-  return z.array(candidateSchema).parse(values).slice(0, 20).map((candidate) => {
-    const name = candidate.name ?? candidate.unique_name!;
-    return {
-      name,
-      uniqueName: candidate.unique_name || name,
-      ottId: String(candidate.ott_id)
-    };
-  });
+  return z
+    .array(candidateSchema)
+    .parse(values)
+    .slice(0, 20)
+    .map((candidate) => {
+      const name = candidate.name ?? candidate.unique_name!;
+      return {
+        name,
+        uniqueName: candidate.unique_name || name,
+        ottId: String(candidate.ott_id)
+      };
+    });
 }
 
 function unwrapMatch(payload: unknown) {
-  const parsed = z.object({
-    results: z.array(z.object({
-      matches: z.array(z.object({
-        is_approximate_match: z.boolean().optional(),
-        is_synonym: z.boolean().optional(),
-        matched_name: z.string().optional(),
-        taxon: z.object({
-          name: z.string(),
-          unique_name: z.string().optional(),
-          rank: z.string().nullable().optional(),
-          ott_id: z.union([z.number(), z.string()])
+  const parsed = z
+    .object({
+      results: z.array(
+        z.object({
+          matches: z.array(
+            z.object({
+              is_approximate_match: z.boolean().optional(),
+              is_synonym: z.boolean().optional(),
+              matched_name: z.string().optional(),
+              taxon: z.object({
+                name: z.string(),
+                unique_name: z.string().optional(),
+                rank: z.string().nullable().optional(),
+                ott_id: z.union([z.number(), z.string()])
+              })
+            })
+          )
         })
-      }))
-    }))
-  }).parse(payload);
+      )
+    })
+    .parse(payload);
   return parsed.results[0]?.matches ?? [];
 }
 
@@ -82,51 +98,76 @@ export async function resolveTaxon(candidate: TaxonCandidate, signal?: AbortSign
   if (cached && new Date(cached.expiresAt) > new Date()) return cached.payload as ResolvedTaxon;
 
   const [matchPayload, taxonPayload, gbifPayload] = await Promise.all([
-    postOpenTree('/tnrs/match_names', {
-      names: [candidate.name],
-      context_name: 'Land plants',
-      include_suppressed: false,
-      do_approximate_matching: true
-    }, signal),
-    postOpenTree('/taxonomy/taxon_info', {
-      ott_id: Number(candidate.ottId),
-      include_lineage: true,
-      include_children: false
-    }, signal),
-    fetchJson(`${GBIF}?scientificName=${encodeURIComponent(candidate.name)}&kingdom=Plantae&checklistKey=${COL_XR_CHECKLIST_KEY}`, { signal })
+    postOpenTree(
+      '/tnrs/match_names',
+      {
+        names: [candidate.name],
+        context_name: 'Land plants',
+        include_suppressed: false,
+        do_approximate_matching: true
+      },
+      signal
+    ),
+    postOpenTree(
+      '/taxonomy/taxon_info',
+      {
+        ott_id: Number(candidate.ottId),
+        include_lineage: true,
+        include_children: false
+      },
+      signal
+    ),
+    fetchJson(
+      `${GBIF}?scientificName=${encodeURIComponent(candidate.name)}&kingdom=Plantae&checklistKey=${COL_XR_CHECKLIST_KEY}`,
+      { signal }
+    )
   ]);
 
   const matches = unwrapMatch(matchPayload);
-  const taxonInfo = z.object({
-    name: z.string(),
-    rank: z.string().nullable().optional(),
-    ott_id: z.union([z.number(), z.string()]),
-    lineage: z.array(z.object({
+  const taxonInfo = z
+    .object({
       name: z.string(),
       rank: z.string().nullable().optional(),
-      ott_id: z.union([z.number(), z.string()])
-    })).optional()
-  }).parse(taxonPayload);
-  const gbif = z.object({
-    usage: z.object({
-      canonicalName: z.string().optional(),
-      authorship: z.string().optional(),
-      rank: z.string().optional(),
-      status: z.string().optional()
-    }).optional(),
-    acceptedUsage: z.object({
-      canonicalName: z.string().optional(),
-      authorship: z.string().optional(),
-      rank: z.string().optional(),
-      status: z.string().optional()
-    }).optional(),
-    diagnostics: z.object({ matchType: z.string().optional() }).optional()
-  }).passthrough().parse(gbifPayload);
+      ott_id: z.union([z.number(), z.string()]),
+      lineage: z
+        .array(
+          z.object({
+            name: z.string(),
+            rank: z.string().nullable().optional(),
+            ott_id: z.union([z.number(), z.string()])
+          })
+        )
+        .optional()
+    })
+    .parse(taxonPayload);
+  const gbif = z
+    .object({
+      usage: z
+        .object({
+          canonicalName: z.string().optional(),
+          authorship: z.string().optional(),
+          rank: z.string().optional(),
+          status: z.string().optional()
+        })
+        .optional(),
+      acceptedUsage: z
+        .object({
+          canonicalName: z.string().optional(),
+          authorship: z.string().optional(),
+          rank: z.string().optional(),
+          status: z.string().optional()
+        })
+        .optional(),
+      diagnostics: z.object({ matchType: z.string().optional() }).optional()
+    })
+    .passthrough()
+    .parse(gbifPayload);
   const acceptedUsage = gbif.acceptedUsage ?? gbif.usage;
   const canonicalName = acceptedUsage?.canonicalName || taxonInfo.name;
-  const conflict = normalizeSearch(canonicalName) !== normalizeSearch(taxonInfo.name)
-    ? `Catalogue of Life propone “${canonicalName}”, Open Tree “${taxonInfo.name}”.`
-    : null;
+  const conflict =
+    normalizeSearch(canonicalName) !== normalizeSearch(taxonInfo.name)
+      ? `Catalogue of Life propone “${canonicalName}”, Open Tree “${taxonInfo.name}”.`
+      : null;
   const lineage = [...(taxonInfo.lineage ?? [])]
     .filter((item) => !['life', 'cellular organisms'].includes(normalizeSearch(item.name)))
     .map((item) => ({
@@ -134,9 +175,11 @@ export async function resolveTaxon(candidate: TaxonCandidate, signal?: AbortSign
       rank: item.rank ?? null,
       ottId: String(item.ott_id)
     }));
-  if (lineage.length > 1
-    && /species|genus|family|order/i.test(lineage[0].rank ?? '')
-    && /domain|kingdom/i.test(lineage.at(-1)?.rank ?? '')) {
+  if (
+    lineage.length > 1 &&
+    /species|genus|family|order/i.test(lineage[0].rank ?? '') &&
+    /domain|kingdom/i.test(lineage.at(-1)?.rank ?? '')
+  ) {
     lineage.reverse();
   }
 
@@ -164,16 +207,23 @@ export async function resolveTaxon(candidate: TaxonCandidate, signal?: AbortSign
 export async function addResolvedTaxon(resolved: ResolvedTaxon): Promise<string> {
   if (resolved.ambiguous) throw new Error('La corrispondenza è ambigua e richiede revisione');
   if (resolved.conflict) throw new Error(resolved.conflict);
-  const existing = await db.nodes.filter((node) =>
-    node.externalIds.ott === resolved.candidate.ottId ||
-    normalizeSearch(node.canonicalName ?? '') === normalizeSearch(resolved.canonicalName)
-  ).first();
+  const existing = await db.nodes
+    .filter(
+      (node) =>
+        node.externalIds.ott === resolved.candidate.ottId ||
+        normalizeSearch(node.canonicalName ?? '') === normalizeSearch(resolved.canonicalName)
+    )
+    .first();
   if (existing) return existing.id;
 
   const allNodes = await db.nodes.toArray();
   const byOtt = new Map(allNodes.filter((node) => node.externalIds.ott).map((node) => [node.externalIds.ott, node]));
-  const byName = new Map(allNodes.filter((node) => node.canonicalName).map((node) => [normalizeSearch(node.canonicalName!), node]));
-  const lineage = resolved.lineage.filter((item) => !['life', 'cellular organisms'].includes(normalizeSearch(item.name)));
+  const byName = new Map(
+    allNodes.filter((node) => node.canonicalName).map((node) => [normalizeSearch(node.canonicalName!), node])
+  );
+  const lineage = resolved.lineage.filter(
+    (item) => !['life', 'cellular organisms'].includes(normalizeSearch(item.name))
+  );
   let parent: ScientificNode | undefined;
   let startIndex = -1;
   for (let index = 0; index < lineage.length; index += 1) {
@@ -304,7 +354,9 @@ export async function runScientificAudit(options: {
       let resolved: ResolvedTaxon | undefined;
       try {
         const candidates = await autocompleteTaxa(node.canonicalName!, options.signal);
-        const exact = candidates.find((candidate) => normalizeSearch(candidate.name) === normalizeSearch(node.canonicalName!));
+        const exact = candidates.find(
+          (candidate) => normalizeSearch(candidate.name) === normalizeSearch(node.canonicalName!)
+        );
         if (!exact) {
           category = 'ambiguous';
           summary = 'Nessuna corrispondenza esatta trovata.';
@@ -313,7 +365,10 @@ export async function runScientificAudit(options: {
           if (resolved.ambiguous) {
             category = 'ambiguous';
             summary = 'La risoluzione del nome produce più corrispondenze.';
-          } else if (resolved.conflict || normalizeSearch(resolved.canonicalName) !== normalizeSearch(node.canonicalName!)) {
+          } else if (
+            resolved.conflict ||
+            normalizeSearch(resolved.canonicalName) !== normalizeSearch(node.canonicalName!)
+          ) {
             category = 'synonym';
             summary = resolved.conflict ?? `Nome accettato proposto: ${resolved.canonicalName}`;
           } else if (resolved.rank && node.rank && resolved.rank !== node.rank.toLowerCase()) {
@@ -321,8 +376,13 @@ export async function runScientificAudit(options: {
             summary = `Rango locale “${node.rank}”, fonte “${resolved.rank}”.`;
           } else {
             const parentNode = parent.has(node.id) ? nodeById.get(parent.get(node.id)!) : undefined;
-            if (parentNode?.canonicalName && resolved.lineage.length && !resolved.lineage.some((item) =>
-              normalizeSearch(item.name) === normalizeSearch(parentNode.canonicalName!))) {
+            if (
+              parentNode?.canonicalName &&
+              resolved.lineage.length &&
+              !resolved.lineage.some(
+                (item) => normalizeSearch(item.name) === normalizeSearch(parentNode.canonicalName!)
+              )
+            ) {
               category = 'placement_changed';
               summary = `Il genitore locale “${parentNode.canonicalName}” non compare nella linea proposta.`;
             }

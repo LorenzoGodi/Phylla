@@ -41,11 +41,13 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
   return (
     <article
       className={`taxon-node taxon-node--${node.kind} taxon-node--${appearance} ${selected ? 'is-selected' : ''}`}
-      style={{
-        '--rank-color': rank?.color ?? 'var(--rank-fallback-band)',
-        '--rank-chip': rank?.chip ?? 'var(--rank-fallback-chip)',
-        width: data.cardWidth
-      } as React.CSSProperties}
+      style={
+        {
+          '--rank-color': rank?.color ?? 'var(--rank-fallback-band)',
+          '--rank-chip': rank?.chip ?? 'var(--rank-fallback-chip)',
+          width: data.cardWidth
+        } as React.CSSProperties
+      }
       data-rank={node.rank ?? 'clade'}
       data-appearance={appearance}
       data-card-width={data.cardWidth}
@@ -109,7 +111,9 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
             )}
             {data.tags.length > 0 && (
               <div className="taxon-node__tags" aria-label="Tag botanici">
-                {data.tags.slice(0, 2).map((tag) => <TagChip tag={tag} card key={tag.tagId} />)}
+                {data.tags.slice(0, 2).map((tag) => (
+                  <TagChip tag={tag} card key={tag.tagId} />
+                ))}
                 {data.tags.length > 2 && <span className="tag-chip tag-chip--more">+{data.tags.length - 2}</span>}
               </div>
             )}

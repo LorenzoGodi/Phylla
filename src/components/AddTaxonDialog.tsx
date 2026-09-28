@@ -4,13 +4,7 @@ import { addResolvedTaxon, autocompleteTaxa, resolveTaxon } from '../science';
 import type { ResolvedTaxon, TaxonCandidate } from '../types';
 import { Modal } from './Modal';
 
-export function AddTaxonDialog({
-  onClose,
-  onAdded
-}: {
-  onClose: () => void;
-  onAdded: (nodeId: string) => void;
-}) {
+export function AddTaxonDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (nodeId: string) => void }) {
   const [query, setQuery] = useState('');
   const [candidates, setCandidates] = useState<TaxonCandidate[]>([]);
   const [resolved, setResolved] = useState<ResolvedTaxon | null>(null);
@@ -75,55 +69,115 @@ export function AddTaxonDialog({
       wide
       footer={
         <>
-          <button className="button button--ghost" type="button" onClick={onClose}>Annulla</button>
-          <button className="button button--primary" type="button" disabled={blocked || loading} onClick={() => void add()}>
+          <button className="button button--ghost" type="button" onClick={onClose}>
+            Annulla
+          </button>
+          <button
+            className="button button--primary"
+            type="button"
+            disabled={blocked || loading}
+            onClick={() => void add()}
+          >
             {loading ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />} Conferma inserimento
           </button>
         </>
       }
     >
-      <form className="scientific-search" onSubmit={(event) => { event.preventDefault(); void search(); }}>
+      <form
+        className="scientific-search"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void search();
+        }}
+      >
         <Search size={18} />
-        <input autoFocus value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Es. Calathea orbifolia" minLength={3} />
-        <button className="button button--secondary" disabled={query.trim().length < 3 || loading}>Cerca</button>
+        <input
+          autoFocus
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Es. Calathea orbifolia"
+          minLength={3}
+        />
+        <button className="button button--secondary" disabled={query.trim().length < 3 || loading}>
+          Cerca
+        </button>
       </form>
 
-      {error && <div className="notice notice--error"><CircleAlert size={17} /> {error}</div>}
-      {loading && <div className="loading-row"><LoaderCircle className="spin" /> Consultazione delle fonti…</div>}
+      {error && (
+        <div className="notice notice--error">
+          <CircleAlert size={17} /> {error}
+        </div>
+      )}
+      {loading && (
+        <div className="loading-row">
+          <LoaderCircle className="spin" /> Consultazione delle fonti…
+        </div>
+      )}
 
       <div className="lookup-layout">
         <div className="candidate-list">
           {candidates.map((candidate) => (
-            <button key={candidate.ottId} type="button" className={resolved?.candidate.ottId === candidate.ottId ? 'is-selected' : ''} onClick={() => void choose(candidate)}>
+            <button
+              key={candidate.ottId}
+              type="button"
+              className={resolved?.candidate.ottId === candidate.ottId ? 'is-selected' : ''}
+              onClick={() => void choose(candidate)}
+            >
               <Sprout size={15} />
-              <span><strong className="is-scientific">{candidate.name}</strong><small>OTT {candidate.ottId}</small></span>
+              <span>
+                <strong className="is-scientific">{candidate.name}</strong>
+                <small>OTT {candidate.ottId}</small>
+              </span>
             </button>
           ))}
-          {!loading && query && !candidates.length && <p className="empty-state">Avvia la ricerca per vedere i risultati.</p>}
+          {!loading && query && !candidates.length && (
+            <p className="empty-state">Avvia la ricerca per vedere i risultati.</p>
+          )}
         </div>
 
         <div className="resolution-preview">
           {!resolved ? (
-            <div className="preview-placeholder"><Sprout size={30} /><p>Seleziona un risultato per confrontare nome e collocazione.</p></div>
+            <div className="preview-placeholder">
+              <Sprout size={30} />
+              <p>Seleziona un risultato per confrontare nome e collocazione.</p>
+            </div>
           ) : (
             <>
               <p className="eyebrow">ANTEPRIMA VERIFICATA</p>
               <h3 className="is-scientific">{resolved.canonicalName}</h3>
               {resolved.authorship && <p>{resolved.authorship}</p>}
               <dl className="detail-grid">
-                <div><dt>Rango</dt><dd>{resolved.rank || 'non classificato'}</dd></div>
-                <div><dt>Stato</dt><dd>{resolved.accepted ? 'Nome accettato' : 'Da verificare'}</dd></div>
-                <div><dt>Open Tree</dt><dd>OTT {resolved.candidate.ottId}</dd></div>
+                <div>
+                  <dt>Rango</dt>
+                  <dd>{resolved.rank || 'non classificato'}</dd>
+                </div>
+                <div>
+                  <dt>Stato</dt>
+                  <dd>{resolved.accepted ? 'Nome accettato' : 'Da verificare'}</dd>
+                </div>
+                <div>
+                  <dt>Open Tree</dt>
+                  <dd>OTT {resolved.candidate.ottId}</dd>
+                </div>
               </dl>
               {(resolved.ambiguous || resolved.conflict) && (
-                <div className="notice notice--warning"><CircleAlert size={17} /> {resolved.conflict || 'Corrispondenza ambigua: non verrà applicata automaticamente.'}</div>
+                <div className="notice notice--warning">
+                  <CircleAlert size={17} />{' '}
+                  {resolved.conflict || 'Corrispondenza ambigua: non verrà applicata automaticamente.'}
+                </div>
               )}
               <h4>Linea proposta</h4>
               <ol className="lineage-list">
                 {resolved.lineage.slice(-12).map((ancestor) => (
-                  <li key={ancestor.ottId}><span>{ancestor.rank || 'clade'}</span><strong>{ancestor.name}</strong></li>
+                  <li key={ancestor.ottId}>
+                    <span>{ancestor.rank || 'clade'}</span>
+                    <strong>{ancestor.name}</strong>
+                  </li>
                 ))}
-                <li className="is-target"><span>{resolved.rank || 'taxon'}</span><strong>{resolved.canonicalName}</strong></li>
+                <li className="is-target">
+                  <span>{resolved.rank || 'taxon'}</span>
+                  <strong>{resolved.canonicalName}</strong>
+                </li>
               </ol>
             </>
           )}
