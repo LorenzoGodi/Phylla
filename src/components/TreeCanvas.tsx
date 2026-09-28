@@ -1,26 +1,39 @@
 import {
-  Controls,
-  getViewportForBounds,
   MiniMap,
   ReactFlow,
   useNodesState,
   type Edge,
   type EdgeTypes,
   type Node,
+  type NodeMouseHandler,
   type NodeTypes,
+  type OnMoveStart,
   type Viewport
 } from '@xyflow/react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { LoaderCircle, Map as MapIcon } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { db, getOrCreatePosterLayout, seed } from '../db';
-import { RANK_WATERMARK_PITCH } from '../constants';
 import { buildBinaryCladogram } from '../cladogram';
+import { RANK_WATERMARK_PITCH } from '../constants';
+import { db, getOrCreatePosterLayout, seed } from '../db';
+import { isEditingTarget, isModalOpen } from '../dom';
 import { activePlacements, buildRelations, visibleNodeIds } from '../domain';
 import { calculateLayout } from '../layout';
-import { useUiStore } from '../store';
+import { prefersReducedMotion } from '../motion';
+import { useUiStore, type ActiveOverlay } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
 import type { LayoutState } from '../types';
+import {
+  anchorWorldPoint,
+  boundsOf,
+  easeInOutCubic,
+  fitBounds,
+  viewportPath,
+  zoomAround,
+  type NodeGeometry,
+  type Rect
+} from '../viewport';
+import { CanvasControls } from './CanvasControls';
 import { CladogramEdge, type CladogramEdgeData } from './CladogramEdge';
 import { PhyllaNode, RankBand, type PhyllaNodeData, type RankBandData } from './PhyllaNode';
 
@@ -39,6 +52,31 @@ const AUTO_FIT_MAX_ZOOM = 0.85;
 const AUTO_FIT_PADDING = 0.12;
 const FOCUS_MAX_ZOOM = 1.35;
 const FOCUS_PADDING = 0.4;
+const ZOOM_STEP = 1.4;
+// Screen space covered by floating chrome, kept clear when framing content.
+const SIDEBAR_INSET = 316;
+const INSPECTOR_INSET = 364;
+const BOTTOM_INSET = 56;
+const FLY_MS = 680;
+const FIT_MS = 520;
+const ZOOM_MS = 240;
+// Must match the card transform transition used while morphing in canvas.css.
+const MORPH_MS = 420;
+
+type CanvasMotion = 'entering' | 'fading' | 'morphing' | null;
+
+function minimapNodeClass(node: Node) {
+  return node.type === 'rankBand' || (node.data as Partial<PhyllaNodeData>)?.node?.kind === 'branch'
+    ? 'minimap-node--hidden'
+    : 'minimap-node--taxon';
+}
+
+/** Part of the canvas not hidden behind the open drawer or inspector. */
+function safeArea(width: number, height: number, overlay: ActiveOverlay): Rect {
+  const left = overlay === 'search' ? SIDEBAR_INSET : 0;
+  const right = overlay === 'inspector' ? INSPECTOR_INSET : 0;
+  return { x: left, y: 0, width: Math.max(0, width - left - right), height: Math.max(0, height - BOTTOM_INSET) };
+}
 
 export function TreeCanvas() {
   const nodes = useLiveQuery(() => db.nodes.toArray(), []) ?? [];
@@ -53,7 +91,7 @@ export function TreeCanvas() {
   const rankFilter = useUiStore((state) => state.rankFilter);
   const focusNonce = useUiStore((state) => state.focusNonce);
   const selectNode = useUiStore((state) => state.selectNode);
-  const setZoom = useUiStore((state) => state.setZoom);
+  const requestFocus = useUiStore((state) => state.requestFocus);
   const setMinimapOpen = useUiStore((state) => state.setMinimapOpen);
   const [layoutState, setLayoutState] = useState<LayoutState | null>(null);
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>([]);
@@ -61,17 +99,19 @@ export function TreeCanvas() {
   const [junctionCorridorCount, setJunctionCorridorCount] = useState(0);
   const [layoutPending, setLayoutPending] = useState(true);
   const [layoutError, setLayoutError] = useState<string | null>(null);
-  const lastAutoFitSignature = useRef('');
+  // The viewport is controlled so that every framing decision (fits, flights,
+  // anchored morphs) is computed from the worker's geometry, not from React
+  // Flow's own measurements, which lag behind a fresh layout.
+  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+  const [motion, setMotion] = useState<CanvasMotion>(null);
   const canvasRef = useRef<HTMLElement>(null);
-  const nodeGeometry = useRef<{
-    positions: Record<string, { x: number; y: number }>;
-    widths: Record<string, number>;
-    cardWidth: number;
-    cardHeight: number;
-  } | null>(null);
-  // The viewport is controlled: React Flow's imperative helpers are not reliable
-  // here, so every framing decision flows through this state instead.
-  const [viewport, setViewportState] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
+  const viewportRef = useRef(viewport);
+  const geometryRef = useRef<NodeGeometry | null>(null);
+  const structureSignatureRef = useRef('');
+  const pendingAnchorRef = useRef<{ id: string; screenX: number; screenY: number } | null>(null);
+  const pendingFocusRef = useRef<string | null>(null);
+  const pendingFitRef = useRef(false);
+  const handles = useRef({ animation: 0, motion: 0 });
 
   useEffect(() => {
     void getOrCreatePosterLayout()
@@ -81,6 +121,94 @@ export function TreeCanvas() {
         setLayoutPending(false);
       });
   }, []);
+
+  const applyViewport = useCallback((next: Viewport) => {
+    viewportRef.current = next;
+    setViewport(next);
+  }, []);
+
+  const stopAnimation = useCallback(() => {
+    cancelAnimationFrame(handles.current.animation);
+    handles.current.animation = 0;
+  }, []);
+
+  const animateTo = useCallback(
+    (target: Viewport, duration: number, mode: 'smooth' | 'linear' = 'smooth') => {
+      stopAnimation();
+      const canvas = canvasRef.current;
+      if (!canvas?.clientWidth || duration <= 0 || prefersReducedMotion() || document.hidden) {
+        applyViewport(target);
+        return;
+      }
+      const at = viewportPath(viewportRef.current, target, canvas.clientWidth, canvas.clientHeight, mode);
+      const start = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - start) / duration);
+        applyViewport(at(easeInOutCubic(t)));
+        handles.current.animation = t < 1 ? requestAnimationFrame(step) : 0;
+      };
+      handles.current.animation = requestAnimationFrame(step);
+    },
+    [applyViewport, stopAnimation]
+  );
+
+  const flashMotion = useCallback((next: CanvasMotion, ms: number) => {
+    window.clearTimeout(handles.current.motion);
+    setMotion(next);
+    handles.current.motion = window.setTimeout(() => setMotion(null), ms);
+  }, []);
+
+  useEffect(() => {
+    const current = handles.current;
+    return () => {
+      cancelAnimationFrame(current.animation);
+      window.clearTimeout(current.motion);
+    };
+  }, []);
+
+  const fitAll = useCallback(
+    (duration: number) => {
+      const canvas = canvasRef.current;
+      const geometry = geometryRef.current;
+      if (!canvas || !geometry) return;
+      const bounds = boundsOf(geometry);
+      const area = safeArea(canvas.clientWidth, canvas.clientHeight, useUiStore.getState().activeOverlay);
+      const target = bounds && fitBounds(bounds, area, MIN_ZOOM, AUTO_FIT_MAX_ZOOM, AUTO_FIT_PADDING);
+      // A hidden or collapsed canvas has no size yet: frame it once it gets one.
+      pendingFitRef.current = !target;
+      if (target) animateTo(target, duration);
+    },
+    [animateTo]
+  );
+
+  const focusNode = useCallback(
+    (id: string) => {
+      const canvas = canvasRef.current;
+      const geometry = geometryRef.current;
+      const bounds = geometry && boundsOf(geometry, [id]);
+      if (!canvas || !bounds) {
+        // Not laid out yet (e.g. just added): focus it after the next layout.
+        pendingFocusRef.current = id;
+        return;
+      }
+      const area = safeArea(canvas.clientWidth, canvas.clientHeight, useUiStore.getState().activeOverlay);
+      const target = fitBounds(bounds, area, MIN_ZOOM, FOCUS_MAX_ZOOM, FOCUS_PADDING);
+      if (target) animateTo(target, FLY_MS);
+    },
+    [animateTo]
+  );
+
+  const zoomBy = useCallback(
+    (factor: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const area = safeArea(canvas.clientWidth, canvas.clientHeight, useUiStore.getState().activeOverlay);
+      const centerX = area.x + area.width / 2;
+      const centerY = area.y + area.height / 2;
+      animateTo(zoomAround(viewportRef.current, factor, centerX, centerY, MIN_ZOOM, MAX_ZOOM), ZOOM_MS, 'linear');
+    },
+    [animateTo]
+  );
 
   const specimenCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -93,24 +221,29 @@ export function TreeCanvas() {
     [tagAssignments, tagDefinitions, tagThemes]
   );
 
-  const autoFitSignature = useMemo(
-    () =>
-      [
-        'poster',
-        nodeAppearance,
-        rankFilter ?? '',
-        [...(layoutState?.collapsedIds ?? [])].sort().join(','),
-        nodes.length,
-        placements.length
-      ].join('|'),
-    [layoutState?.collapsedIds, nodeAppearance, nodes.length, placements.length, rankFilter]
+  // Changes that reshape the whole poster: they crossfade and re-frame it.
+  const structureSignature = useMemo(
+    () => [nodeAppearance, rankFilter ?? '', nodes.length, placements.length].join('|'),
+    [nodeAppearance, nodes.length, placements.length, rankFilter]
   );
 
   const toggleCollapse = useCallback(
     async (id: string) => {
       if (!layoutState) return;
+      // Remember where the toggled card sits on screen so it stays put while
+      // the rest of the tree morphs around it.
+      const position = geometryRef.current?.positions[id];
+      const current = viewportRef.current;
+      if (position) {
+        pendingAnchorRef.current = {
+          id,
+          screenX: position.x * current.zoom + current.x,
+          screenY: position.y * current.zoom + current.y
+        };
+      }
       const next = new Set(layoutState.collapsedIds);
-      next.has(id) ? next.delete(id) : next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       const updated = { ...layoutState, collapsedIds: [...next], updatedAt: new Date().toISOString() };
       setLayoutState(updated);
       await db.layoutStates.put(updated);
@@ -121,8 +254,11 @@ export function TreeCanvas() {
   useEffect(() => {
     if (!nodes.length || !layoutState) return;
     let cancelled = false;
+    const firstLayout = structureSignatureRef.current === '';
+    const structureChanged = structureSignatureRef.current !== structureSignature;
     setLayoutPending(true);
     setLayoutError(null);
+    if (structureChanged && !firstLayout) setMotion('fading');
     const visible = visibleNodeIds({
       nodes,
       placements,
@@ -134,7 +270,9 @@ export function TreeCanvas() {
     const visiblePlacements = allActivePlacements.filter(
       (placement) => visible.has(placement.childId) && visible.has(placement.parentId)
     );
-    const { children } = buildRelations(visiblePlacements);
+    // Children in the full tree, not just the visible part: a collapsed branch
+    // hides all its descendants but must keep its button to be expanded again.
+    const { children } = buildRelations(allActivePlacements);
     const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements });
 
     void calculateLayout({
@@ -227,54 +365,54 @@ export function TreeCanvas() {
         );
         setLayoutPending(false);
         setJunctionCorridorCount(junctionCorridors.length);
-        nodeGeometry.current = {
+        geometryRef.current = {
           positions,
           widths: nodeWidths,
           cardWidth: metrics.cardWidth,
           cardHeight: metrics.cardHeight
         };
-        if (lastAutoFitSignature.current !== autoFitSignature && canvasRef.current) {
-          lastAutoFitSignature.current = autoFitSignature;
-          // The worker already hands us exact positions and widths, so frame the
-          // poster from those instead of React Flow's own node measurements.
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          for (const node of visual.nodes) {
-            const position = positions[node.id];
-            if (!position) continue;
-            minX = Math.min(minX, position.x);
-            minY = Math.min(minY, position.y);
-            maxX = Math.max(maxX, position.x + (nodeWidths[node.id] ?? metrics.cardWidth));
-            maxY = Math.max(maxY, position.y + metrics.cardHeight);
+
+        const anchor = pendingAnchorRef.current;
+        pendingAnchorRef.current = null;
+        const focusId = pendingFocusRef.current;
+        if (focusId && positions[focusId]) pendingFocusRef.current = null;
+
+        if (structureChanged) {
+          structureSignatureRef.current = structureSignature;
+          if (firstLayout) {
+            fitAll(0);
+            flashMotion('entering', 700);
+          } else {
+            setMotion(null);
+            if (focusId && positions[focusId]) focusNode(focusId);
+            else fitAll(FIT_MS);
           }
-          if (Number.isFinite(minX)) {
-            const { clientWidth, clientHeight } = canvasRef.current;
-            setViewportState(
-              getViewportForBounds(
-                { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
-                clientWidth,
-                clientHeight,
-                MIN_ZOOM,
-                AUTO_FIT_MAX_ZOOM,
-                AUTO_FIT_PADDING
-              )
-            );
-          }
+        } else if (anchor && positions[anchor.id]) {
+          flashMotion('morphing', MORPH_MS + 120);
+          animateTo(
+            anchorWorldPoint(viewportRef.current, positions[anchor.id], anchor.screenX, anchor.screenY),
+            MORPH_MS,
+            'linear'
+          );
+        } else if (focusId && positions[focusId]) {
+          focusNode(focusId);
         }
       })
       .catch((error) => {
         if (cancelled) return;
         setLayoutError(error instanceof Error ? error.message : 'Layout non disponibile');
         setLayoutPending(false);
+        setMotion(null);
       });
     return () => {
       cancelled = true;
     };
   }, [
+    animateTo,
     assignedTagsByTaxon,
-    autoFitSignature,
+    fitAll,
+    flashMotion,
+    focusNode,
     layoutState,
     nodeAppearance,
     nodes,
@@ -283,43 +421,73 @@ export function TreeCanvas() {
     setFlowEdges,
     setFlowNodes,
     specimenCounts,
+    structureSignature,
     toggleCollapse
   ]);
 
   useEffect(() => {
     if (!selectedNodeId || !focusNonce) return;
-    const timer = window.setTimeout(() => {
-      const geometry = nodeGeometry.current;
-      const position = geometry?.positions[selectedNodeId];
-      if (!geometry || !position || !canvasRef.current) return;
-      const { clientWidth, clientHeight } = canvasRef.current;
-      setViewportState(
-        getViewportForBounds(
-          {
-            x: position.x,
-            y: position.y,
-            width: geometry.widths[selectedNodeId] ?? geometry.cardWidth,
-            height: geometry.cardHeight
-          },
-          clientWidth,
-          clientHeight,
-          MIN_ZOOM,
-          FOCUS_MAX_ZOOM,
-          FOCUS_PADDING
-        )
-      );
-    }, 120);
+    // Let the inspector open first so the safe area already excludes it.
+    const timer = window.setTimeout(() => focusNode(selectedNodeId), 60);
     return () => window.clearTimeout(timer);
-  }, [focusNonce, selectedNodeId]);
+  }, [focusNode, focusNonce, selectedNodeId]);
 
-  const saveViewport = useCallback(
-    async (next: Viewport) => {
-      if (!layoutState) return;
-      setZoom(next.zoom);
-      const updated = { ...layoutState, viewport: next, updatedAt: new Date().toISOString() };
-      await db.layoutStates.put(updated);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(() => {
+      if (pendingFitRef.current && canvas.clientWidth > 0 && canvas.clientHeight > 0) fitAll(0);
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [fitAll]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Only real keystrokes drive the canvas; events dispatched by scripts do not.
+      if (!event.isTrusted) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || isEditingTarget(event.target) || isModalOpen()) return;
+      // No preventDefault: these keys have no browser default worth blocking.
+      if (event.key === 'f' || event.key === 'F') fitAll(FIT_MS);
+      else if (event.key === '+' || event.key === '=') zoomBy(ZOOM_STEP);
+      else if (event.key === '-' || event.key === '_') zoomBy(1 / ZOOM_STEP);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fitAll, zoomBy]);
+
+  const onNodeClick: NodeMouseHandler = useCallback(
+    (_event, node) => {
+      if (node.type !== 'phylla' || (node.data as PhyllaNodeData).node.kind === 'branch') return;
+      selectNode(node.id);
     },
-    [layoutState, setZoom]
+    [selectNode]
+  );
+
+  const onNodeDoubleClick: NodeMouseHandler = useCallback(
+    (_event, node) => {
+      if (node.type !== 'phylla' || (node.data as PhyllaNodeData).node.kind === 'branch') return;
+      requestFocus(node.id);
+    },
+    [requestFocus]
+  );
+
+  const onPaneClick = useCallback(() => selectNode(null), [selectNode]);
+
+  // A real pan or zoom by the user takes over from a running animation. React
+  // Flow also reports our own controlled-viewport syncs here, with a plain
+  // `{ sync: true }` object instead of a DOM event, and those must not stop it.
+  const onMoveStart: OnMoveStart = useCallback(
+    (event) => {
+      if (event instanceof Event) stopAnimation();
+    },
+    [stopAnimation]
+  );
+
+  const hasPartialBranches = useMemo(
+    () =>
+      flowEdges.some((edge) => (edge.data as Partial<CladogramEdgeData> | undefined)?.branchCompleteness === 'partial'),
+    [flowEdges]
   );
 
   return (
@@ -328,6 +496,7 @@ export function TreeCanvas() {
       className={`tree-canvas tree-canvas--poster tree-canvas--${nodeAppearance}`}
       aria-label="Albero filogenetico"
       data-junction-corridors={junctionCorridorCount}
+      data-motion={motion ?? undefined}
     >
       <ReactFlow
         nodes={flowNodes}
@@ -335,19 +504,16 @@ export function TreeCanvas() {
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
-        onNodeClick={(_event, node) => {
-          if (node.id.startsWith('band-')) return;
-          const scientificNode = (node.data as PhyllaNodeData).node;
-          if (scientificNode.kind !== 'branch') selectNode(node.id);
-        }}
-        onPaneClick={() => selectNode(null)}
+        onNodeClick={onNodeClick}
+        onNodeDoubleClick={onNodeDoubleClick}
+        onPaneClick={onPaneClick}
         viewport={viewport}
-        onViewportChange={setViewportState}
-        onMove={(_event, next) => setZoom(next.zoom)}
-        onMoveEnd={(_event, next) => void saveViewport(next)}
+        onViewportChange={applyViewport}
+        onMoveStart={onMoveStart}
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
         zoomOnScroll={false}
+        zoomOnDoubleClick={false}
         panOnScroll
         panOnScrollSpeed={1}
         preventScrolling
@@ -357,46 +523,43 @@ export function TreeCanvas() {
         onlyRenderVisibleElements
         proOptions={{ hideAttribution: true }}
       >
-        <Controls showInteractive={false} position="bottom-right" />
         {minimapOpen && (
           <MiniMap
             pannable
             zoomable
             position="bottom-right"
             ariaLabel="Mappa dell’albero"
-            nodeClassName={(node) =>
-              node.type === 'rankBand' || (node.data as Partial<PhyllaNodeData>)?.node?.kind === 'branch'
-                ? 'minimap-node--hidden'
-                : 'minimap-node--taxon'
-            }
+            nodeClassName={minimapNodeClass}
             nodeColor="#8aa093"
           />
         )}
       </ReactFlow>
-      <div className="canvas-toolbar">
-        <button
-          className={`button button--secondary ${minimapOpen ? 'is-active' : ''}`}
-          type="button"
-          aria-pressed={minimapOpen}
-          onClick={() => setMinimapOpen(!minimapOpen)}
-        >
-          <MapIcon size={14} /> Mappa
-        </button>
-      </div>
-      {flowEdges.some(
-        (edge) => (edge.data as Partial<CladogramEdgeData> | undefined)?.branchCompleteness === 'partial'
-      ) && (
+      <CanvasControls
+        zoom={viewport.zoom}
+        canZoomIn={viewport.zoom < MAX_ZOOM - 0.001}
+        canZoomOut={viewport.zoom > MIN_ZOOM + 0.001}
+        minimapOpen={minimapOpen}
+        onZoomIn={() => zoomBy(ZOOM_STEP)}
+        onZoomOut={() => zoomBy(1 / ZOOM_STEP)}
+        onFit={() => fitAll(FIT_MS)}
+        onToggleMinimap={() => setMinimapOpen(!minimapOpen)}
+      />
+      {hasPartialBranches && (
         <div className="cladogram-legend" aria-label="Legenda del cladogramma">
           <span aria-hidden="true" />
           Ramo parziale · sono mostrati solo alcuni figli
         </div>
       )}
       {layoutPending && (
-        <div className="canvas-state">
-          <LoaderCircle className="spin" /> Calcolo del layout…
+        <div className="canvas-state" role="status">
+          <LoaderCircle className="spin" size={15} /> Calcolo del layout…
         </div>
       )}
-      {layoutError && <div className="canvas-state canvas-state--error">{layoutError}</div>}
+      {layoutError && (
+        <div className="canvas-state canvas-state--error" role="alert">
+          {layoutError}
+        </div>
+      )}
     </section>
   );
 }

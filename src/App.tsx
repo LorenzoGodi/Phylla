@@ -3,6 +3,7 @@ import { Database, Leaf, Monitor, Moon, Search, Sun, TriangleAlert } from 'lucid
 import { useEffect, useLayoutEffect, useState, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { ensureSeeded } from './db';
+import { isEditingTarget, isModalOpen } from './dom';
 import { usePresence } from './hooks/usePresence';
 import { useRetainedValue } from './hooks/useRetainedValue';
 import { OVERLAY_EXIT_MS, prefersReducedMotion } from './motion';
@@ -29,15 +30,6 @@ function ThemeIcon({ theme }: { theme: ThemeMode }) {
   if (theme === 'light') return <Sun size={16} />;
   if (theme === 'dark') return <Moon size={16} />;
   return <Monitor size={16} />;
-}
-
-function isEditingTarget(target: EventTarget | null) {
-  return (
-    target instanceof HTMLInputElement ||
-    target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement ||
-    Boolean((target as HTMLElement | null)?.isContentEditable)
-  );
 }
 
 export default function App() {
@@ -98,7 +90,7 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (dialog || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (dialog || isModalOpen()) return;
       if (event.key === 'Escape' && activeOverlay) {
         event.preventDefault();
         if (activeOverlay === 'inspector') selectNode(null);

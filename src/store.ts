@@ -17,7 +17,6 @@ interface UiState {
   activeOverlay: ActiveOverlay;
   minimapOpen: boolean;
   selectedNodeId: string | null;
-  zoom: number;
   inspectorTab: 'taxon' | 'specimens' | 'sources';
   searchQuery: string;
   rankFilter: string | null;
@@ -29,7 +28,6 @@ interface UiState {
   setMinimapOpen: (open: boolean) => void;
   toggleMinimap: () => void;
   selectNode: (id: string | null) => void;
-  setZoom: (zoom: number) => void;
   setInspectorTab: (tab: UiState['inspectorTab']) => void;
   setSearchQuery: (query: string) => void;
   setRankFilter: (rank: string | null) => void;
@@ -42,7 +40,6 @@ export const useUiStore = create<UiState>((set) => ({
   activeOverlay: null,
   minimapOpen: false,
   selectedNodeId: null,
-  zoom: 0.75,
   inspectorTab: 'taxon',
   searchQuery: '',
   rankFilter: null,
@@ -74,7 +71,6 @@ export const useUiStore = create<UiState>((set) => ({
       selectedNodeId,
       activeOverlay: selectedNodeId ? 'inspector' : null
     }),
-  setZoom: (zoom) => set({ zoom }),
   setInspectorTab: (inspectorTab) => set({ inspectorTab }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setRankFilter: (rankFilter) => set({ rankFilter }),

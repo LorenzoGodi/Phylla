@@ -133,6 +133,15 @@ kbd {
 [data-tooltip-align='end']:focus-visible::after {
   transform: none;
 }
+[data-tooltip-side='top']::after {
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform: translate(-50%, 3px);
+}
+[data-tooltip-side='top']:hover::after,
+[data-tooltip-side='top']:focus-visible::after {
+  transform: translate(-50%, 0);
+}
 [data-tooltip-side='left']::after {
   top: 50%;
   left: auto;

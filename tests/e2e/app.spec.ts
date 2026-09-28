@@ -407,3 +407,55 @@ test('crea e modifica un esemplare dall’inspector overlay', async ({ page }) =
   await expect(specimenBadge).toHaveText('1');
   await expect(specimenBadge).toHaveAttribute('aria-label', '1 esemplare associato');
 });
+
+test('inquadra con animazioni da controlli, tastiera e ricerca', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  const zoom = async () => (await viewportTransform(page)).zoom;
+  const fitted = await zoom();
+  expect(fitted).toBeLessThan(0.5);
+
+  await page.getByRole('button', { name: 'Ingrandisci' }).click();
+  await expect.poll(zoom).toBeGreaterThan(fitted * 1.3);
+  await page.getByRole('button', { name: 'Adatta alla vista' }).click();
+  await expect.poll(zoom).toBeCloseTo(fitted, 3);
+
+  await page.keyboard.press('+');
+  await expect.poll(zoom).toBeGreaterThan(fitted * 1.3);
+  await page.keyboard.press('f');
+  await expect.poll(zoom).toBeCloseTo(fitted, 3);
+
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix decidua');
+  await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
+  await expect.poll(zoom).toBeCloseTo(1.35, 2);
+  const canvas = await page.locator('.tree-canvas').boundingBox();
+  const card = await page.locator('article[aria-label="Larix decidua"]').boundingBox();
+  // Centred in the part of the canvas the inspector leaves visible.
+  expect(Math.abs(card!.x + card!.width / 2 - (canvas!.width - 364) / 2)).toBeLessThan(40);
+});
+
+test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinaceae');
+  await page.getByRole('button', { name: /^Pinaceae famiglia/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+
+  const family = page.locator('article[aria-label="Pinaceae"]');
+  const before = await family.boundingBox();
+  await family.getByRole('button', { name: 'Comprimi ramo' }).click();
+  await expect(family.getByRole('button', { name: 'Espandi ramo' })).toBeVisible();
+  await expect(page.locator('article[aria-label="Larix decidua"]')).toHaveCount(0);
+  await page.waitForTimeout(800);
+  const after = await family.boundingBox();
+  expect(Math.abs(after!.x - before!.x)).toBeLessThan(2);
+  expect(Math.abs(after!.y - before!.y)).toBeLessThan(2);
+
+  // A collapsed branch keeps its control, so it can be expanded again.
+  await family.getByRole('button', { name: 'Espandi ramo' }).click();
+  await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
+});
