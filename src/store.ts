@@ -4,6 +4,15 @@ import type { NodeAppearance } from './types';
 
 export type ActiveOverlay = 'search' | 'inspector' | null;
 export type ThemeMode = 'system' | 'light' | 'dark';
+export type ToastTone = 'success' | 'info' | 'error';
+
+export interface Toast {
+  id: number;
+  message: string;
+  tone: ToastTone;
+}
+
+let toastCounter = 0;
 
 const DEFAULT_NODE_APPEARANCE: NodeAppearance = 'compact';
 const isNodeAppearance = (value: unknown): value is NodeAppearance => value === 'compact' || value === 'detailed';
@@ -21,6 +30,7 @@ interface UiState {
   searchQuery: string;
   rankFilter: string | null;
   focusNonce: number;
+  toasts: Toast[];
   hydratePreferences: () => Promise<void>;
   setNodeAppearance: (appearance: NodeAppearance) => void;
   setTheme: (theme: ThemeMode) => void;
@@ -32,6 +42,8 @@ interface UiState {
   setSearchQuery: (query: string) => void;
   setRankFilter: (rank: string | null) => void;
   requestFocus: (nodeId: string) => void;
+  pushToast: (message: string, tone?: ToastTone) => void;
+  dismissToast: (id: number) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -44,6 +56,7 @@ export const useUiStore = create<UiState>((set) => ({
   searchQuery: '',
   rankFilter: null,
   focusNonce: 0,
+  toasts: [],
   hydratePreferences: async () => {
     try {
       const [appearance, theme] = await Promise.all([db.appMeta.get('nodeAppearance'), db.appMeta.get('theme')]);
@@ -79,5 +92,9 @@ export const useUiStore = create<UiState>((set) => ({
       selectedNodeId,
       activeOverlay: 'inspector',
       focusNonce: state.focusNonce + 1
-    }))
+    })),
+  // At most three toasts on screen: the oldest makes room for a new one.
+  pushToast: (message, tone = 'success') =>
+    set((state) => ({ toasts: [...state.toasts.slice(-2), { id: (toastCounter += 1), message, tone }] })),
+  dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }))
 }));

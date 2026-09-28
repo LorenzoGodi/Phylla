@@ -434,6 +434,15 @@ test('inquadra con animazioni da controlli, tastiera e ricerca', async ({ page }
   const card = await page.locator('article[aria-label="Larix decidua"]').boundingBox();
   // Centred in the part of the canvas the inspector leaves visible.
   expect(Math.abs(card!.x + card!.width / 2 - (canvas!.width - 364) / 2)).toBeLessThan(40);
+
+  // Clicking another card selects it without moving the view.
+  const framed = await viewportTransform(page);
+  await page.locator('article[aria-label="Juniperus communis"]').click();
+  await expect(
+    page.locator('.inspector').getByRole('heading', { name: 'Juniperus communis', exact: true })
+  ).toBeVisible();
+  await page.waitForTimeout(800);
+  expect(await viewportTransform(page)).toEqual(framed);
 });
 
 test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async ({ page }) => {
@@ -458,4 +467,26 @@ test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async
   // A collapsed branch keeps its control, so it can be expanded again.
   await family.getByRole('button', { name: 'Espandi ramo' }).click();
   await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
+});
+
+test('la ricerca si usa da tastiera e il percorso porta agli antenati', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  await page.keyboard.press('/');
+  await page.keyboard.type('pinaceae');
+  await expect(page.locator('.search-result mark').first()).toHaveText(/pinaceae/i);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('button', { name: /^Pinaceae famiglia/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+
+  const inspector = page.locator('.inspector');
+  await expect(inspector.getByRole('heading', { name: 'Pinaceae', exact: true })).toBeVisible();
+  await inspector.getByRole('button', { name: /Pinales/ }).click();
+  await expect(inspector.getByRole('heading', { name: 'Pinales', exact: true })).toBeVisible();
+  await expect(page.locator('.react-flow__node.is-focused')).toHaveCount(1);
+  // Framing the whole tree brings every edge of the root-to-taxon path into view.
+  await page.keyboard.press('f');
+  await expect.poll(() => page.locator('.react-flow__edge.is-lineage').count()).toBeGreaterThan(3);
 });

@@ -2,6 +2,7 @@ import { Tags } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { saveTaxonTagSelection } from '../db';
 import { normalizeSearch } from '../domain';
+import { useUiStore } from '../store';
 import type { AssignedTaxonTag, TagDefinition, TagTheme } from '../types';
 import { Modal, ModalDismiss } from './Modal';
 
@@ -119,6 +120,7 @@ export function TaxonTagEditorDialog({
             }
           : undefined
       });
+      useUiStore.getState().pushToast('Tag aggiornati');
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Tag non salvati');

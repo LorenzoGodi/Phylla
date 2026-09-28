@@ -1,6 +1,7 @@
 import { CircleAlert, Database, Download, FileCheck2, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { downloadBackup, inspectBackup, restoreBackup, type BackupSummary } from '../backup';
+import { useUiStore } from '../store';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Modal, ModalDismiss } from './Modal';
 
@@ -63,7 +64,11 @@ export function BackupDialog({ onClose }: { onClose: () => void }) {
             className="button button--primary"
             type="button"
             disabled={busy}
-            onClick={() => void downloadBackup()}
+            onClick={() =>
+              void downloadBackup()
+                .then(() => useUiStore.getState().pushToast('Backup scaricato'))
+                .catch((reason) => setError(reason instanceof Error ? reason.message : 'Backup non riuscito'))
+            }
           >
             <Download size={16} /> Scarica backup
           </button>

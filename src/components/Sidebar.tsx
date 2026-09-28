@@ -1,11 +1,27 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, FlaskConical, Leaf, Plus, Search, X } from 'lucide-react';
-import { useMemo } from 'react';
+import { useMemo, useRef, type KeyboardEvent } from 'react';
 import { db, seed } from '../db';
 import { matchesNode, normalizeSearch } from '../domain';
+import { matchRange } from '../highlight';
 import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
+
+const RANK_CHIPS = new Map(seed.ranks.map((rank) => [rank.key, rank.chip]));
+const SCIENTIFIC_RANKS = ['genere', 'specie', 'sottospecie'];
+
+function Highlighted({ text, query }: { text: string; query: string }) {
+  const range = matchRange(text, query);
+  if (!range) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, range[0])}
+      <mark>{text.slice(range[0], range[1])}</mark>
+      {text.slice(range[1])}
+    </>
+  );
+}
 
 export function Sidebar({
   presence,
@@ -28,6 +44,8 @@ export function Sidebar({
   const setQuery = useUiStore((state) => state.setSearchQuery);
   const setRankFilter = useUiStore((state) => state.setRankFilter);
   const requestFocus = useUiStore((state) => state.requestFocus);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const assignedTagsByTaxon = useMemo(
     () => buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments),
     [tagAssignments, tagDefinitions, tagThemes]
@@ -75,6 +93,33 @@ export function Sidebar({
     (node) => node.kind !== 'branch' && node.verificationStatus === 'verified_source'
   ).length;
 
+  const focusResult = (index: number) => {
+    const items = resultsRef.current?.querySelectorAll<HTMLButtonElement>('.search-result');
+    if (!items?.length) return;
+    items[Math.max(0, Math.min(items.length - 1, index))].focus();
+  };
+
+  const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      focusResult(0);
+    } else if (event.key === 'Enter' && results[0]) {
+      event.preventDefault();
+      requestFocus(results[0].id);
+    }
+  };
+
+  const onResultKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      focusResult(index + 1);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (index === 0) inputRef.current?.focus();
+      else focusResult(index - 1);
+    }
+  };
+
   return (
     <aside
       id="search-drawer"
@@ -88,20 +133,41 @@ export function Sidebar({
           <p className="eyebrow">Navigazione</p>
           <h2 id="search-drawer-title">Cerca nell’albero</h2>
         </div>
-        <button className="icon-button sidebar__close" type="button" onClick={onClose} aria-label="Chiudi ricerca">
+        <button
+          className="icon-button icon-button--ghost sidebar__close"
+          type="button"
+          onClick={onClose}
+          aria-label="Chiudi ricerca"
+        >
           <X size={18} />
         </button>
       </header>
       <div className="sidebar__search">
         <Search size={17} />
         <input
+          ref={inputRef}
           autoFocus
           data-search-input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={onInputKeyDown}
           placeholder="Taxon, nome comune, tag, esemplare…"
           aria-label="Cerca nell’albero"
+          aria-controls="search-results"
         />
+        {query && (
+          <button
+            type="button"
+            className="sidebar__clear"
+            aria-label="Cancella ricerca"
+            onClick={() => {
+              setQuery('');
+              inputRef.current?.focus();
+            }}
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
       <div className="sidebar__actions">
@@ -136,23 +202,34 @@ export function Sidebar({
         <span>{query ? `${results.length} risultati` : 'Da completare'}</span>
         <span>{nodes.length} nodi</span>
       </div>
-      <div className="search-results">
-        {results.map((node) => {
+      <div className="search-results" id="search-results" ref={resultsRef}>
+        {results.map((node, index) => {
           const tags = assignedTagsByTaxon.get(node.id) ?? [];
+          const name = node.canonicalName || 'Snodo anonimo';
           return (
-            <button className="search-result" type="button" key={node.id} onClick={() => requestFocus(node.id)}>
-              <span className="search-result__icon">
+            <button
+              className="search-result"
+              type="button"
+              key={node.id}
+              onClick={() => requestFocus(node.id)}
+              onKeyDown={(event) => onResultKeyDown(event, index)}
+            >
+              <span
+                className="search-result__icon"
+                style={
+                  { '--chip': RANK_CHIPS.get(node.rank ?? '') ?? 'var(--rank-fallback-chip)' } as React.CSSProperties
+                }
+              >
                 <Leaf size={14} />
               </span>
               <span>
-                <strong
-                  className={['genere', 'specie', 'sottospecie'].includes(node.rank ?? '') ? 'is-scientific' : ''}
-                >
-                  {node.canonicalName || 'Snodo anonimo'}
+                <strong className={SCIENTIFIC_RANKS.includes(node.rank ?? '') ? 'is-scientific' : ''}>
+                  <Highlighted text={name} query={query} />
                 </strong>
                 <small>
                   {node.rank || 'clade'}
-                  {node.commonNames[0] ? ` · ${node.commonNames[0]}` : ''}
+                  {node.commonNames[0] ? ' · ' : ''}
+                  {node.commonNames[0] && <Highlighted text={node.commonNames[0]} query={query} />}
                 </small>
                 {tags.length > 0 && (
                   <span className="search-result__tags">
@@ -176,6 +253,13 @@ export function Sidebar({
         <span>
           {verifiedCount} verificati · {reviewCount} da revisionare
         </span>
+        {query && results.length > 0 && (
+          <span className="sidebar__hint" aria-hidden="true" title="Frecce per scegliere, Invio per aprire">
+            <kbd>↑</kbd>
+            <kbd>↓</kbd>
+            <kbd>↵</kbd>
+          </span>
+        )}
       </footer>
     </aside>
   );

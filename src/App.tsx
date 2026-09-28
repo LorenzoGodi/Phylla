@@ -14,6 +14,7 @@ import { BackupDialog } from './components/BackupDialog';
 import { Inspector } from './components/Inspector';
 import { ShortcutsPopover } from './components/ShortcutsPopover';
 import { Sidebar } from './components/Sidebar';
+import { Toaster } from './components/Toaster';
 import { TreeCanvas } from './components/TreeCanvas';
 
 const NEXT_THEME: Record<ThemeMode, ThemeMode> = { system: 'light', light: 'dark', dark: 'system' };
@@ -237,6 +238,7 @@ export default function App() {
       {dialog === 'taxon' && <AddTaxonDialog onClose={() => setDialog(null)} onAdded={(id) => requestFocus(id)} />}
       {dialog === 'audit' && <AuditDialog onClose={() => setDialog(null)} />}
       {dialog === 'backup' && <BackupDialog onClose={() => setDialog(null)} />}
+      <Toaster />
     </div>
   );
 }

@@ -15,7 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { applyPlacementProposal, db, validatePlacementChange } from '../db';
+import { applyPlacementProposal, db, seed, validatePlacementChange } from '../db';
 import { normalizeSearch } from '../domain';
 import { optimizePhoto } from '../photo';
 import type { PresenceState } from '../hooks/usePresence';
@@ -27,6 +27,7 @@ import { Modal, ModalDismiss } from './Modal';
 import { TaxonTagEditorDialog, TaxonTagsSection } from './TaxonTags';
 
 const INSPECTOR_TABS = ['taxon', 'specimens', 'sources'] as const;
+const RANK_CHIPS = new Map(seed.ranks.map((rank) => [rank.key, rank.chip]));
 
 function statusLabel(status: ScientificNode['verificationStatus']) {
   return {
@@ -95,6 +96,7 @@ function SpecimenDialog({
           await db.photos.add(photo);
         }
       });
+      useUiStore.getState().pushToast(existing ? 'Modifiche all’esemplare salvate' : 'Esemplare salvato');
       onClose();
     } catch (reason) {
       const quota = reason instanceof DOMException && reason.name === 'QuotaExceededError';
@@ -222,6 +224,7 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
     setError(null);
     try {
       await applyPlacementProposal({ nodeId: node.id, proposedParentId: parentId, sourceUrl, rationale });
+      useUiStore.getState().pushToast('Nuova collocazione applicata');
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Proposta non applicata');
@@ -316,6 +319,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
   const tab = useUiStore((state) => state.inspectorTab);
   const setTab = useUiStore((state) => state.setInspectorTab);
   const selectNode = useUiStore((state) => state.selectNode);
+  const requestFocus = useUiStore((state) => state.requestFocus);
   const node = useLiveQuery(() => (nodeId ? db.nodes.get(nodeId) : undefined), [nodeId]);
   const placements =
     useLiveQuery(() => db.placements.where('status').anyOf('active', 'local_override').toArray(), []) ?? [];
@@ -412,7 +416,16 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     >
       <header className="inspector__header">
         <div className="inspector__heading-row">
-          <p className="eyebrow">{node.rank || (node.kind === 'clade' ? 'CLADE' : 'SNODO')}</p>
+          <p className="eyebrow">
+            <span
+              className="rank-dot"
+              aria-hidden="true"
+              style={
+                { '--chip': RANK_CHIPS.get(node.rank ?? '') ?? 'var(--rank-fallback-chip)' } as React.CSSProperties
+              }
+            />
+            {node.rank || (node.kind === 'clade' ? 'CLADE' : 'SNODO')}
+          </p>
           <button
             className="icon-button inspector__close"
             type="button"
@@ -476,22 +489,41 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
               <h3>Percorso nell’albero</h3>
               {lineage.length > 0 ? (
                 <ol className="lineage-list" aria-label="Percorso completo dalla radice al taxon selezionato">
-                  {lineage.map((ancestor) => (
-                    <li key={ancestor.id} className={ancestor.id === node.id ? 'is-target' : undefined}>
-                      <span>
-                        {ancestor.rank ||
-                          (ancestor.kind === 'clade' ? 'clade' : ancestor.kind === 'branch' ? 'snodo' : 'taxon')}
-                      </span>
-                      <strong>
-                        {ancestor.canonicalName ||
-                          (ancestor.kind === 'branch'
-                            ? 'Snodo anonimo'
-                            : ancestor.kind === 'clade'
-                              ? 'Clade senza nome'
-                              : 'Taxon senza nome')}
-                      </strong>
-                    </li>
-                  ))}
+                  {lineage.map((ancestor) => {
+                    const row = (
+                      <>
+                        <span>
+                          {ancestor.rank ||
+                            (ancestor.kind === 'clade' ? 'clade' : ancestor.kind === 'branch' ? 'snodo' : 'taxon')}
+                        </span>
+                        <strong>
+                          {ancestor.canonicalName ||
+                            (ancestor.kind === 'branch'
+                              ? 'Snodo anonimo'
+                              : ancestor.kind === 'clade'
+                                ? 'Clade senza nome'
+                                : 'Taxon senza nome')}
+                        </strong>
+                      </>
+                    );
+                    const navigable = ancestor.id !== node.id && ancestor.kind !== 'branch';
+                    return (
+                      <li key={ancestor.id} className={ancestor.id === node.id ? 'is-target' : undefined}>
+                        {navigable ? (
+                          <button
+                            type="button"
+                            className="lineage-list__row"
+                            onClick={() => requestFocus(ancestor.id)}
+                            title="Mostra nell’albero"
+                          >
+                            {row}
+                          </button>
+                        ) : (
+                          <div className="lineage-list__row">{row}</div>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ol>
               ) : (
                 <p className="empty-state">Il percorso di questo taxon non è ancora disponibile.</p>
@@ -625,6 +657,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                 await db.specimens.delete(deleting.id);
               });
               setDeleting(null);
+              useUiStore.getState().pushToast('Esemplare eliminato');
             } finally {
               setDeletingBusy(false);
             }

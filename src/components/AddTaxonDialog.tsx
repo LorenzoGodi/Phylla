@@ -1,6 +1,7 @@
 import { Check, CircleAlert, LoaderCircle, Search, Sprout } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { addResolvedTaxon, autocompleteTaxa, resolveTaxon } from '../science';
+import { useUiStore } from '../store';
 import type { ResolvedTaxon, TaxonCandidate } from '../types';
 import { Modal, ModalDismiss } from './Modal';
 
@@ -51,6 +52,7 @@ export function AddTaxonDialog({ onClose, onAdded }: { onClose: () => void; onAd
     setError(null);
     try {
       onAdded(await addResolvedTaxon(resolved));
+      useUiStore.getState().pushToast('Taxon aggiunto all’albero');
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Impossibile aggiungere il taxon');

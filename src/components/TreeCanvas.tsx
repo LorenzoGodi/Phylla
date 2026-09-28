@@ -116,6 +116,7 @@ export function TreeCanvas() {
   const pendingAnchorRef = useRef<{ id: string; screenX: number; screenY: number } | null>(null);
   const pendingFocusRef = useRef<string | null>(null);
   const pendingFitRef = useRef(false);
+  const handledFocusNonceRef = useRef(0);
   const handles = useRef({ animation: 0, motion: 0 });
 
   useEffect(() => {
@@ -476,11 +477,12 @@ export function TreeCanvas() {
     );
   }, [selectedNodeId, setFlowEdges, setFlowNodes]);
 
+  // Fly only on an explicit focus request (search, double click, lineage), not
+  // whenever the selection changes: clicking a card must not move the view.
   useEffect(() => {
-    if (!selectedNodeId || !focusNonce) return;
-    // Let the inspector open first so the safe area already excludes it.
-    const timer = window.setTimeout(() => focusNode(selectedNodeId), 60);
-    return () => window.clearTimeout(timer);
+    if (!selectedNodeId || !focusNonce || focusNonce === handledFocusNonceRef.current) return;
+    handledFocusNonceRef.current = focusNonce;
+    focusNode(selectedNodeId);
   }, [focusNode, focusNonce, selectedNodeId]);
 
   useEffect(() => {

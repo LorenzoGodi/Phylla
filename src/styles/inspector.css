@@ -341,3 +341,44 @@
 .source-list a:hover {
   color: var(--accent);
 }
+
+/* Lineage rows in the inspector: every ancestor can be jumped to. */
+.lineage-list li:has(> .lineage-list__row) {
+  display: block;
+  padding: 0;
+}
+.lineage-list li:has(> .lineage-list__row)::before {
+  margin-top: 9px;
+}
+.lineage-list__row {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px 6px 20px;
+  border: 0;
+  border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+button.lineage-list__row {
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+button.lineage-list__row:hover {
+  background: var(--bg-inset);
+}
+button.lineage-list__row:hover strong {
+  color: var(--accent-text);
+}
+.rank-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--chip);
+  vertical-align: 1px;
+}
