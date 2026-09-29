@@ -1,7 +1,33 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { importInto } from 'dexie-export-import';
-import { createBackup, inspectBackup } from './backup';
+import { createBackup, inspectBackup, restoreBackup } from './backup';
 import { db, ensureSeeded, saveTaxonTagSelection, seed } from './db';
+import type { LayoutState, Placement } from './types';
+
+interface ExportedTable {
+  tableName: string;
+  rows: unknown[];
+}
+
+/** A backup of the current database whose rows were edited by hand. */
+async function editedBackup(edit: (tables: { placements: Placement[]; layoutStates: LayoutState[] }) => void) {
+  const json = JSON.parse(await readBlob(await createBackup())) as { data: { data: ExportedTable[] } };
+  const rowsOf = <T>(name: string) => json.data.data.find((table) => table.tableName === name)!.rows as T[];
+  edit({ placements: rowsOf<Placement>('placements'), layoutStates: rowsOf<LayoutState>('layoutStates') });
+  return new Blob([JSON.stringify(json)]);
+}
+
+function readBlob(blob: Blob): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(blob);
+  });
+}
+
+const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+const placementOf = (placements: Placement[], name: string) =>
+  placements.find((placement) => placement.childId === idOf(name) && placement.status === 'active')!;
 
 beforeEach(async () => {
   await db.delete();
@@ -27,6 +53,48 @@ describe('backup Phylla', () => {
   it('rifiuta un file non valido senza toccare il database', async () => {
     await expect(inspectBackup(new Blob(['non è un backup']))).rejects.toThrow(/backup Phylla valido/i);
     expect(await db.nodes.count()).toBe(seed.stats.nodes);
+  });
+
+  it('rifiuta un albero che il Poster non può disegnare, nominando i taxa, prima di toccare il database', async () => {
+    const cases: Array<[(tables: { placements: Placement[]; layoutStates: LayoutState[] }) => void, RegExp]> = [
+      [
+        ({ placements }) => placements.push({ ...placementOf(placements, 'Larix decidua'), id: 'secondo-genitore' }),
+        /più genitori attivi a Larix decidua/
+      ],
+      [
+        ({ placements }) => {
+          placementOf(placements, 'Pinaceae').parentId = idOf('Larix decidua');
+        },
+        /ciclo: Pinaceae → Larix → Larix decidua → Pinaceae\./
+      ],
+      [
+        ({ placements }) => {
+          placementOf(placements, 'Pinaceae').parentId = idOf('Pinaceae');
+        },
+        /Pinaceae genitore di sé stesso/
+      ],
+      [
+        ({ placements }) => {
+          placementOf(placements, 'Pinaceae').parentId = 'taxon-mancante';
+        },
+        /Pinaceae sotto un taxon mancante/
+      ],
+      [
+        ({ layoutStates }) => {
+          layoutStates[0].collapsedIds = ['taxon-mancante'];
+        },
+        /comprime rami che non esistono/
+      ]
+    ];
+    for (const [edit, reason] of cases) {
+      const backup = await editedBackup(edit);
+      await expect(inspectBackup(backup)).rejects.toThrow(reason);
+      await expect(restoreBackup(backup)).rejects.toThrow(reason);
+    }
+
+    expect(await db.placements.count()).toBe(seed.stats.placements);
+    expect((await db.placements.get(placementOf(seed.placements, 'Pinaceae').id))?.parentId).toBe(idOf('Pinales'));
+    expect((await db.layoutStates.get('poster'))?.collapsedIds).toEqual([]);
   });
 
   it('esegue un round-trip atomico conservando tutte le tabelle', async () => {

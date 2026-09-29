@@ -92,6 +92,25 @@ describe('dataset migrato', () => {
     expect(visible.has(ginkgo.id)).toBe(false);
   });
 
+  it('termina anche su un ciclo nei dati, con filtro di rango o ramo compresso', () => {
+    const species = seed.nodes.find((node) => node.rank === 'specie')!;
+    const [first, second] = ['ciclo-a', 'ciclo-b'].map((id) => ({ ...species, id }));
+    const placements = [
+      { ...seed.placements[0], id: 'ciclo-ab', parentId: first.id, childId: second.id, status: 'active' as const },
+      { ...seed.placements[0], id: 'ciclo-ba', parentId: second.id, childId: first.id, status: 'active' as const }
+    ];
+    const nodes = [first, second];
+    expect(visibleNodeIds({ nodes, placements, collapsedIds: [], rankFilter: 'specie' })).toEqual(
+      new Set([first.id, second.id])
+    );
+    expect(visibleNodeIds({ nodes, placements, collapsedIds: [first.id], rankFilter: null })).toEqual(
+      new Set([first.id])
+    );
+    expect(visibleNodeIds({ nodes, placements, collapsedIds: [first.id], rankFilter: 'specie' })).toEqual(
+      new Set([first.id])
+    );
+  });
+
   it('gestisce senza perdere nodi una fixture da oltre 1.000 taxa', () => {
     const nodes = Array.from({ length: 1_001 }, (_, index) => ({
       ...seed.nodes[0],

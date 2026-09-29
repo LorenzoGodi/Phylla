@@ -72,10 +72,15 @@ export interface CuratedEnrichment {
 export interface ChangeProposal {
   id: string;
   nodeId: string;
+  /** 'restore' reactivates the imported placement; absent on older records, which are moves. */
+  kind?: 'move' | 'restore';
   previousPlacementId: string;
   proposedParentId: string;
   rationale: string;
-  sourceId: string;
+  /** The user's source for a move; null for a restore, backed by the imported placement's sources. */
+  sourceId: string | null;
+  /** The node's status before this change, so a restore can bring it back. */
+  previousVerificationStatus?: VerificationStatus;
   impactedDescendants: number;
   status: ProposalStatus;
   createdAt: string;

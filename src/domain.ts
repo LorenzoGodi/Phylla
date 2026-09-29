@@ -26,10 +26,15 @@ export function visibleNodeIds(options: {
   const allIds = new Set(options.nodes.map((node) => node.id));
   let visible = new Set(allIds);
 
+  // Both walks track visited ids, so corrupted data with a cycle still returns.
+  const hidden = new Set<string>();
   for (const collapsedId of options.collapsedIds) {
     const stack = [...(children.get(collapsedId) ?? [])];
     while (stack.length) {
       const id = stack.pop()!;
+      // Inside a cycle the collapsed node is its own descendant: keep it.
+      if (id === collapsedId || hidden.has(id)) continue;
+      hidden.add(id);
       visible.delete(id);
       stack.push(...(children.get(id) ?? []));
     }
@@ -44,6 +49,8 @@ export function visibleNodeIds(options: {
       let current = id;
       while (parent.has(current)) {
         current = parent.get(current)!;
+        // Every kept node already has its ancestors kept.
+        if (keep.has(current)) break;
         keep.add(current);
       }
     }

@@ -1,4 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
+import { createAlignedIndex, posterLayoutIssue } from './cladogram';
 import curatedEnrichmentJson from './data/curated-enrichment.json';
 import seedJson from './data/seed.json';
 import { BUNDLED_TAG_DEFINITIONS, BUNDLED_TAG_THEMES, cleanTagLabel, TAG_CATALOG_VERSION, tagSlug } from './tags';
@@ -18,7 +19,8 @@ import type {
   Specimen,
   TagDefinition,
   TagTheme,
-  TaxonTagAssignment
+  TaxonTagAssignment,
+  VerificationStatus
 } from './types';
 
 const seed = seedJson as SeedData;
@@ -360,8 +362,7 @@ export async function ensureSeeded(database = db): Promise<void> {
   await ensureBundledTagCatalog(database);
 }
 
-export async function descendantsOf(nodeId: string, database = db): Promise<Set<string>> {
-  const placements = await database.placements.where('status').anyOf('active', 'local_override').toArray();
+function descendantsIn(placements: Placement[], nodeId: string): Set<string> {
   const children = new Map<string, string[]>();
   for (const placement of placements) {
     const list = children.get(placement.parentId) ?? [];
@@ -379,21 +380,41 @@ export async function descendantsOf(nodeId: string, database = db): Promise<Set<
   return descendants;
 }
 
+export async function descendantsOf(nodeId: string, database = db): Promise<Set<string>> {
+  const placements = await database.placements.where('status').anyOf('active', 'local_override').toArray();
+  return descendantsIn(placements, nodeId);
+}
+
+export interface PlacementValidation {
+  valid: boolean;
+  reason: string | null;
+  impactedDescendants: number;
+}
+
+const rankKeyByIndex = new Map(seed.ranks.map((rank) => [rank.index, rank.key]));
+
 export async function validatePlacementChange(
   nodeId: string,
   proposedParentId: string,
   database = db
-): Promise<{ valid: boolean; reason: string | null; impactedDescendants: number }> {
+): Promise<PlacementValidation> {
   if (nodeId === proposedParentId) {
     return { valid: false, reason: 'Un nodo non può essere genitore di sé stesso.', impactedDescendants: 0 };
   }
-  const descendants = await descendantsOf(nodeId, database);
+  const [nodes, placements] = await Promise.all([
+    database.nodes.toArray(),
+    database.placements.where('status').anyOf('active', 'local_override').toArray()
+  ]);
+  const descendants = descendantsIn(placements, nodeId);
+  const impactedDescendants = descendants.size;
   if (descendants.has(proposedParentId)) {
-    return { valid: false, reason: 'La relazione proposta creerebbe un ciclo.', impactedDescendants: descendants.size };
+    return { valid: false, reason: 'La relazione proposta creerebbe un ciclo.', impactedDescendants };
   }
-  const [node, parent] = await Promise.all([database.nodes.get(nodeId), database.nodes.get(proposedParentId)]);
+  const nodeById = new Map(nodes.map((candidate) => [candidate.id, candidate]));
+  const node = nodeById.get(nodeId);
+  const parent = nodeById.get(proposedParentId);
   if (!node || !parent) {
-    return { valid: false, reason: 'Taxon o genitore non trovato.', impactedDescendants: descendants.size };
+    return { valid: false, reason: 'Taxon o genitore non trovato.', impactedDescendants };
   }
   const rankIndex = new Map(seed.ranks.map((rank) => [rank.key, rank.index]));
   const nodeRank = node.rank ? rankIndex.get(node.rank) : undefined;
@@ -402,10 +423,79 @@ export async function validatePlacementChange(
     return {
       valid: false,
       reason: 'Il genitore deve appartenere a un rango tassonomico superiore.',
-      impactedDescendants: descendants.size
+      impactedDescendants
     };
   }
-  return { valid: true, reason: null, impactedDescendants: descendants.size };
+
+  // The Poster draws every branch rightwards, so the leftmost formal column in
+  // the moved subtree must lie right of the column the new parent hangs from:
+  // its own, or that of its nearest aligned ancestor (flexible clades under
+  // Angiosperme hang from its CLASSE column).
+  const alignedIndex = createAlignedIndex(seed.ranks);
+  const subtreeColumns = [node, ...[...descendants].flatMap((id) => nodeById.get(id) ?? [])].flatMap(
+    (candidate) => alignedIndex(candidate) ?? []
+  );
+  if (subtreeColumns.length) {
+    const parentByChild = new Map<string, string>();
+    for (const placement of placements) {
+      if (!parentByChild.has(placement.childId) || placement.status === 'local_override') {
+        parentByChild.set(placement.childId, placement.parentId);
+      }
+    }
+    let anchor: { node: ScientificNode; column: number } | null = null;
+    const seen = new Set<string>();
+    for (let cursor: string | undefined = parent.id; cursor && !seen.has(cursor); cursor = parentByChild.get(cursor)) {
+      seen.add(cursor);
+      const candidate = nodeById.get(cursor);
+      const column = candidate ? alignedIndex(candidate) : null;
+      if (candidate && column != null) {
+        anchor = { node: candidate, column };
+        break;
+      }
+    }
+    const lowest = Math.min(...subtreeColumns);
+    if (anchor && lowest <= anchor.column) {
+      const lowestRank = rankKeyByIndex.get(lowest) ?? String(lowest);
+      const anchorRank = rankKeyByIndex.get(anchor.column) ?? String(anchor.column);
+      const parentName = parent.canonicalName ?? 'uno snodo anonimo';
+      return {
+        valid: false,
+        reason:
+          anchor.node.id === parent.id
+            ? `Il ramo contiene taxa di rango ${lowestRank}: non può stare sotto ${parentName} (colonna ${anchorRank}).`
+            : `Il ramo contiene taxa di rango ${lowestRank}: non può stare sotto ${parentName}, che nel Poster discende da ${anchor.node.canonicalName} (colonna ${anchorRank}).`,
+        impactedDescendants
+      };
+    }
+  }
+
+  // Last safety net: lay out the whole hypothetical tree. A failure blocks the
+  // proposal only when the current tree can still be drawn, so a problem that
+  // already exists elsewhere is not blamed on it. The checks above cover every
+  // failure known for a drawable tree, so this rejection is purely defensive.
+  const current = placements.find((placement) => placement.childId === nodeId);
+  const hypothetical: Placement[] = [
+    ...placements.filter((placement) => placement.childId !== nodeId),
+    {
+      id: `proposta:${nodeId}`,
+      childId: nodeId,
+      parentId: proposedParentId,
+      order: current?.order ?? 0,
+      status: 'local_override',
+      sourceIds: [],
+      createdAt: new Date().toISOString()
+    }
+  ];
+  const issue = posterLayoutIssue(nodes, hypothetical, seed.ranks);
+  if (issue && !posterLayoutIssue(nodes, placements, seed.ranks)) {
+    const detail = issue.description.charAt(0).toLocaleLowerCase('it') + issue.description.slice(1);
+    return {
+      valid: false,
+      reason: `La collocazione proposta non si può disegnare nel Poster: ${detail}`,
+      impactedDescendants
+    };
+  }
+  return { valid: true, reason: null, impactedDescendants };
 }
 
 export async function applyPlacementProposal(
@@ -432,6 +522,7 @@ export async function applyPlacementProposal(
   const proposal: ChangeProposal = {
     id: crypto.randomUUID(),
     nodeId: input.nodeId,
+    kind: 'move',
     previousPlacementId: current.id,
     proposedParentId: input.proposedParentId,
     rationale: input.rationale.trim(),
@@ -466,6 +557,8 @@ export async function applyPlacementProposal(
         createdAt: now
       });
       const node = await database.nodes.get(input.nodeId);
+      // Kept so that restoring the imported placement can restore it too.
+      proposal.previousVerificationStatus = node?.verificationStatus;
       await database.nodes.update(input.nodeId, {
         verificationStatus: 'local_override',
         sourceIds: [...new Set([...(node?.sourceIds ?? []), sourceId])],
@@ -474,6 +567,112 @@ export async function applyPlacementProposal(
       await database.proposals.add(proposal);
     }
   );
+  return proposal;
+}
+
+async function appliedMovesOf(nodeId: string, database: PhyllaDatabase): Promise<ChangeProposal[]> {
+  const proposals = await database.proposals.where('nodeId').equals(nodeId).sortBy('createdAt');
+  return proposals.filter((proposal) => proposal.status === 'applied' && proposal.kind !== 'restore');
+}
+
+/**
+ * The placement a node had before its first local move: its seed placement,
+ * or, for a taxon added later, the one replaced by its first applied move.
+ */
+export async function importedPlacementFor(nodeId: string, database = db): Promise<Placement | undefined> {
+  const seedPlacement = seed.placements.find(
+    (placement) => placement.childId === nodeId && placement.status === 'active'
+  );
+  const bundled = seedPlacement ? await database.placements.get(seedPlacement.id) : undefined;
+  if (bundled) return bundled;
+  const [firstMove] = await appliedMovesOf(nodeId, database);
+  return firstMove ? database.placements.get(firstMove.previousPlacementId) : undefined;
+}
+
+/**
+ * The moves that led from the imported placement to the current override,
+ * oldest first. The placement a move creates carries the move's source, so
+ * the chain is followed back from the override: moves already undone by an
+ * earlier restore are left out, whatever their timestamps.
+ */
+async function movesSinceImported(
+  override: Placement,
+  importedId: string,
+  database: PhyllaDatabase
+): Promise<ChangeProposal[]> {
+  const moveBySourceId = new Map<string, ChangeProposal>();
+  for (const move of await appliedMovesOf(override.childId, database)) {
+    if (move.sourceId) moveBySourceId.set(move.sourceId, move);
+  }
+  const chain: ChangeProposal[] = [];
+  const seen = new Set<string>();
+  let placement: Placement | undefined = override;
+  while (placement && placement.id !== importedId && !seen.has(placement.id)) {
+    seen.add(placement.id);
+    const move: ChangeProposal | undefined = placement.sourceIds
+      .map((sourceId) => moveBySourceId.get(sourceId))
+      .find(Boolean);
+    if (!move) break;
+    chain.unshift(move);
+    placement = await database.placements.get(move.previousPlacementId);
+  }
+  return chain;
+}
+
+/**
+ * Undoes local moves of a node: the current override is marked replaced, the
+ * imported placement becomes active again and the node gets back the status
+ * it had before the moves since its last restore, without the personal
+ * sources of the moves. Overrides, sources and proposals stay in the history,
+ * and a 'restore' record is logged next to them.
+ */
+export async function restoreImportedPlacement(nodeId: string, database = db): Promise<ChangeProposal> {
+  const override = await database.placements.where('[childId+status]').equals([nodeId, 'local_override']).first();
+  if (!override) throw new Error('Il taxon non ha una collocazione locale da annullare.');
+  const imported = await importedPlacementFor(nodeId, database);
+  if (!imported) throw new Error('La collocazione importata di questo taxon non è disponibile.');
+  // Later moves elsewhere may have made the old parent invalid (e.g. a cycle).
+  const validation = await validatePlacementChange(nodeId, imported.parentId, database);
+  if (!validation.valid) throw new Error(validation.reason ?? 'Ripristino non valido');
+
+  const moveSourceIds = new Set((await appliedMovesOf(nodeId, database)).flatMap((move) => move.sourceId ?? []));
+  // The status can change between rounds (a bundled review confirms a node
+  // back on its imported placement), so it comes from the move that left the
+  // imported placement last, not from the first move ever.
+  const [roundStart] = await movesSinceImported(override, imported.id, database);
+  const restoredStatus: VerificationStatus =
+    (roundStart?.previousPlacementId === imported.id ? roundStart.previousVerificationStatus : undefined) ??
+    seed.nodes.find((candidate) => candidate.id === nodeId)?.verificationStatus ??
+    'legacy_review';
+  const now = new Date().toISOString();
+  const proposal: ChangeProposal = {
+    id: crypto.randomUUID(),
+    nodeId,
+    kind: 'restore',
+    previousPlacementId: override.id,
+    proposedParentId: imported.parentId,
+    rationale: 'Ripristino della collocazione importata',
+    sourceId: null,
+    impactedDescendants: validation.impactedDescendants,
+    status: 'applied',
+    createdAt: now,
+    appliedAt: now
+  };
+
+  await database.transaction('rw', [database.nodes, database.placements, database.proposals], async () => {
+    const node = await database.nodes.get(nodeId);
+    proposal.previousVerificationStatus = node?.verificationStatus;
+    if (override.id !== imported.id) {
+      await database.placements.update(override.id, { status: 'replaced', replacedAt: now });
+    }
+    await database.placements.update(imported.id, { status: 'active', replacedAt: undefined });
+    await database.nodes.update(nodeId, {
+      verificationStatus: restoredStatus,
+      sourceIds: (node?.sourceIds ?? []).filter((sourceId) => !moveSourceIds.has(sourceId)),
+      updatedAt: now
+    });
+    await database.proposals.add(proposal);
+  });
   return proposal;
 }
 

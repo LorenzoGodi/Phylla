@@ -18,6 +18,28 @@ async function viewportTransform(page: import('@playwright/test').Page) {
   });
 }
 
+/** Names of the collapsed branches saved in IndexedDB, as a reload would read them. */
+async function savedCollapsedNames(page: import('@playwright/test').Page) {
+  return page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('phylla');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const read = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve) => {
+        request.onsuccess = () => resolve(request.result);
+      });
+    const transaction = database.transaction(['layoutStates', 'nodes'], 'readonly');
+    const poster = await read<{ collapsedIds: string[] }>(transaction.objectStore('layoutStates').get('poster'));
+    const nodes = await Promise.all(
+      poster.collapsedIds.map((id) => read<{ canonicalName: string }>(transaction.objectStore('nodes').get(id)))
+    );
+    database.close();
+    return nodes.map((node) => node.canonicalName).sort();
+  });
+}
+
 test('Poster-only, card manuali, filigrane e minimappa', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
@@ -489,4 +511,171 @@ test('la ricerca si usa da tastiera e il percorso porta agli antenati', async ({
   // Framing the whole tree brings every edge of the root-to-taxon path into view.
   await page.keyboard.press('f');
   await expect.poll(() => page.locator('.react-flow__edge.is-lineage').count()).toBeGreaterThan(3);
+});
+
+test('comprimere un clade sotto Angiosperme o filtrare i clade non blocca la tela', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  const search = page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true });
+  await search.fill('magnoliidi');
+  await page.getByRole('button', { name: /^magnoliidi clade/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+
+  const clade = page.locator('article[aria-label="magnoliidi"]');
+  await clade.getByRole('button', { name: 'Comprimi ramo' }).click();
+  await expect(clade.getByRole('button', { name: 'Espandi ramo' })).toBeVisible();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(page.locator('article[aria-label="Canellales"]')).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  // The collapse is saved: after a reload the tree is drawn and can be expanded.
+  await expect.poll(() => savedCollapsedNames(page)).toEqual(['magnoliidi']);
+  await page.reload();
+  await waitForPoster(page);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await openSearch(page);
+  await search.fill('magnoliidi');
+  await page.getByRole('button', { name: /^magnoliidi clade/ }).click();
+  await clade.getByRole('button', { name: 'Espandi ramo' }).click();
+  await expect(clade.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await openSearch(page);
+  await page
+    .getByRole('region', { name: 'Filtra per rango' })
+    .getByRole('button', { name: 'CLADE', exact: true })
+    .click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('article[aria-label="magnoliidi"]')).toHaveCount(1);
+});
+
+test('due comprimi nello stesso istante restano entrambi dopo il ricaricamento', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // Both clicks land before the first layout commits, so the second one must
+  // not start from the collapsed set the cards were built with.
+  await page.evaluate(() => {
+    for (const name of ['Pinaceae', 'Cupressales']) {
+      document.querySelector<HTMLButtonElement>(`article[aria-label="${name}"] .node-collapse`)!.click();
+    }
+  });
+  for (const name of ['Pinaceae', 'Cupressales']) {
+    await expect(page.locator(`article[aria-label="${name}"] .node-collapse`)).toHaveAttribute(
+      'aria-label',
+      'Espandi ramo'
+    );
+  }
+  await expect.poll(() => savedCollapsedNames(page)).toEqual(['Cupressales', 'Pinaceae']);
+
+  await page.reload();
+  await waitForPoster(page);
+  for (const name of ['Pinaceae', 'Cupressales']) {
+    await expect(page.locator(`article[aria-label="${name}"] .node-collapse`)).toHaveAttribute(
+      'aria-label',
+      'Espandi ramo'
+    );
+  }
+  await expect(page.locator('article[aria-label="Larix decidua"], article[aria-label="Cupressaceae"]')).toHaveCount(0);
+});
+
+test('un errore di layout nomina i taxa e permette di espandere tutti i rami', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // Data the app itself never writes: Larix decidua under a second active
+  // parent, plus a saved collapse elsewhere in the tree.
+  await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('phylla');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = database.transaction(['nodes', 'placements', 'layoutStates'], 'readwrite');
+    const read = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve) => {
+        request.onsuccess = () => resolve(request.result);
+      });
+    const byName = transaction.objectStore('nodes').index('canonicalName');
+    const [larch, ginkgo, cupressales] = await Promise.all(
+      ['Larix decidua', 'Ginkgo', 'Cupressales'].map((name) => read<{ id: string }>(byName.get(name)))
+    );
+    transaction.objectStore('placements').put({
+      id: 'e2e-secondo-genitore',
+      childId: larch.id,
+      parentId: ginkgo.id,
+      order: 0,
+      status: 'active',
+      sourceIds: [],
+      createdAt: new Date().toISOString()
+    });
+    const layouts = transaction.objectStore('layoutStates');
+    const poster = await read<Record<string, unknown>>(layouts.get('poster'));
+    layouts.put({ ...poster, collapsedIds: [cupressales.id] });
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    database.close();
+  });
+
+  await page.reload();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Impossibile disegnare Larix decidua: ha più di un genitore attivo.');
+  await expect(alert).not.toContainText(/legacy-|visual-/);
+  await alert.getByRole('button', { name: 'Espandi tutto' }).click();
+  await expect(alert.getByRole('button', { name: 'Espandi tutto' })).toHaveCount(0);
+  await expect.poll(() => savedCollapsedNames(page)).toEqual([]);
+
+  await page.reload();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(alert).toBeVisible();
+  await expect(alert.getByRole('button', { name: 'Espandi tutto' })).toHaveCount(0);
+});
+
+test('annulla uno spostamento con “Ripristina collocazione importata”', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix decidua');
+  await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
+  const inspector = page.locator('.inspector');
+  const restore = inspector.getByRole('button', { name: 'Ripristina collocazione importata' });
+  await expect(inspector.getByText('Verificato con fonte')).toBeVisible();
+  await expect(restore).toHaveCount(0);
+
+  await inspector.getByRole('button', { name: 'Proponi una nuova collocazione' }).click();
+  const proposal = page.getByRole('dialog', { name: 'Proposta topologica' });
+  await proposal.getByRole('textbox', { name: 'Cerca nuovo genitore' }).fill('Pinaceae');
+  await proposal.getByRole('button', { name: /^Pinaceae/ }).click();
+  await expect(proposal.getByText(/Proposta valida/)).toBeVisible();
+  await proposal.getByRole('textbox', { name: 'Fonte URL *' }).fill('https://example.org/larix');
+  await proposal.getByRole('textbox', { name: 'Motivazione e citazione *' }).fill('Spostamento di prova');
+  await proposal.getByRole('button', { name: 'Applica override' }).click();
+  await expect(proposal).toHaveCount(0);
+  await expect(inspector.getByText('Override locale con fonte')).toBeVisible();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(1);
+
+  await restore.click();
+  const confirm = page.getByRole('dialog', { name: 'Ripristinare la collocazione importata?' });
+  await expect(confirm).toContainText('Larix decidua tornerà sotto Larix');
+  await confirm.getByRole('button', { name: 'Ripristina', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(inspector.getByText('Verificato con fonte')).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await inspector.getByRole('button', { name: 'Fonti', exact: true }).click();
+  await expect(inspector.getByRole('heading', { name: 'Spostamento di prova' })).toHaveCount(0);
 });

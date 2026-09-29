@@ -11,9 +11,9 @@ import {
   type Viewport
 } from '@xyflow/react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { LoaderCircle } from 'lucide-react';
+import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildBinaryCladogram } from '../cladogram';
+import { buildBinaryCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
 import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
@@ -96,6 +96,7 @@ export function TreeCanvas() {
   const selectNode = useUiStore((state) => state.selectNode);
   const requestFocus = useUiStore((state) => state.requestFocus);
   const setMinimapOpen = useUiStore((state) => state.setMinimapOpen);
+  const setRankFilter = useUiStore((state) => state.setRankFilter);
   const [layoutState, setLayoutState] = useState<LayoutState | null>(null);
   const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<Node>([]);
   const [flowEdges, setFlowEdges] = useState<Edge[]>([]);
@@ -108,6 +109,9 @@ export function TreeCanvas() {
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [motion, setMotion] = useState<CanvasMotion>(null);
   const [focusOnCanvas, setFocusOnCanvas] = useState(false);
+  // The latest layout state, written synchronously: collapse buttons keep the
+  // callback of the last successful layout, so they must not read a stale copy.
+  const layoutStateRef = useRef<LayoutState | null>(null);
   const visualParentsRef = useRef(new Map<string, VisualParent>());
   const canvasRef = useRef<HTMLElement>(null);
   const viewportRef = useRef(viewport);
@@ -121,7 +125,10 @@ export function TreeCanvas() {
 
   useEffect(() => {
     void getOrCreatePosterLayout()
-      .then(setLayoutState)
+      .then((state) => {
+        layoutStateRef.current = state;
+        setLayoutState(state);
+      })
       .catch((error) => {
         setLayoutError(error instanceof Error ? error.message : 'Layout Poster non disponibile');
         setLayoutPending(false);
@@ -246,29 +253,42 @@ export function TreeCanvas() {
     [nodeAppearance, nodes.length, placements.length, rankFilter]
   );
 
+  const saveCollapsedIds = useCallback((collapsedIds: string[]) => {
+    const current = layoutStateRef.current;
+    if (!current) return;
+    const updated = { ...current, collapsedIds, updatedAt: new Date().toISOString() };
+    layoutStateRef.current = updated;
+    setLayoutState(updated);
+    // Puts on one store run in issue order, so the last toggle always wins.
+    void db.layoutStates.put(updated).catch(() => {
+      useUiStore.getState().pushToast('Impossibile salvare i rami compressi', 'error');
+    });
+  }, []);
+
   const toggleCollapse = useCallback(
-    async (id: string) => {
-      if (!layoutState) return;
+    (id: string) => {
+      const current = layoutStateRef.current;
+      if (!current) return;
       // Remember where the toggled card sits on screen so it stays put while
       // the rest of the tree morphs around it.
       const position = geometryRef.current?.positions[id];
-      const current = viewportRef.current;
+      const view = viewportRef.current;
       if (position) {
         pendingAnchorRef.current = {
           id,
-          screenX: position.x * current.zoom + current.x,
-          screenY: position.y * current.zoom + current.y
+          screenX: position.x * view.zoom + view.x,
+          screenY: position.y * view.zoom + view.y
         };
       }
-      const next = new Set(layoutState.collapsedIds);
+      const next = new Set(current.collapsedIds);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      const updated = { ...layoutState, collapsedIds: [...next], updatedAt: new Date().toISOString() };
-      setLayoutState(updated);
-      await db.layoutStates.put(updated);
+      saveCollapsedIds([...next]);
     },
-    [layoutState]
+    [saveCollapsedIds]
   );
+
+  const expandAll = useCallback(() => saveCollapsedIds([]), [saveCollapsedIds]);
 
   useEffect(() => {
     if (!nodes.length || !layoutState) return;
@@ -316,7 +336,8 @@ export function TreeCanvas() {
           id: node.id,
           type: 'phylla',
           className: nodeLineageClass(node.id, focusedId, lineage),
-          position: positions[node.id] ?? { x: 0, y: 0 },
+          // The solver positions every node or throws, so there is no fallback.
+          position: positions[node.id],
           draggable: false,
           selectable: node.kind !== 'branch',
           focusable: node.kind !== 'branch',
@@ -431,7 +452,13 @@ export function TreeCanvas() {
       })
       .catch((error) => {
         if (cancelled) return;
-        setLayoutError(error instanceof Error ? error.message : 'Layout non disponibile');
+        setLayoutError(
+          error instanceof CladogramLayoutError
+            ? describeLayoutIssue(error.issue, visual)
+            : error instanceof Error
+              ? error.message
+              : 'Layout non disponibile'
+        );
         setLayoutPending(false);
         setMotion(null);
       });
@@ -612,7 +639,19 @@ export function TreeCanvas() {
       )}
       {layoutError && (
         <div className="canvas-state canvas-state--error" role="alert">
-          {layoutError}
+          <CircleAlert size={15} aria-hidden="true" />
+          <span>{layoutError}</span>
+          {/* Recovery for states that persist or hide the only expand controls. */}
+          {(layoutState?.collapsedIds.length ?? 0) > 0 && (
+            <button type="button" className="canvas-state__action" onClick={expandAll}>
+              Espandi tutto
+            </button>
+          )}
+          {rankFilter && (
+            <button type="button" className="canvas-state__action" onClick={() => setRankFilter(null)}>
+              Mostra tutti i ranghi
+            </button>
+          )}
         </div>
       )}
     </section>

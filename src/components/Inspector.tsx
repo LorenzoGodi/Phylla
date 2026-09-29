@@ -12,16 +12,25 @@ import {
   Plus,
   Tags,
   Trash2,
+  Undo2,
   X
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { applyPlacementProposal, db, seed, validatePlacementChange } from '../db';
+import {
+  applyPlacementProposal,
+  db,
+  importedPlacementFor,
+  type PlacementValidation,
+  restoreImportedPlacement,
+  seed,
+  validatePlacementChange
+} from '../db';
 import { normalizeSearch } from '../domain';
 import { optimizePhoto } from '../photo';
 import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
-import type { PhotoAsset, ScientificNode, Specimen } from '../types';
+import type { PhotoAsset, Placement, ScientificNode, Specimen } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Modal, ModalDismiss } from './Modal';
 import { TaxonTagEditorDialog, TaxonTagsSection } from './TaxonTags';
@@ -36,6 +45,25 @@ function statusLabel(status: ScientificNode['verificationStatus']) {
     legacy_incomplete: 'Informazioni incomplete',
     local_override: 'Override locale con fonte'
   }[status];
+}
+
+/** A parent's name; an anonymous one is named after its nearest named ancestor, as in the canvas alerts. */
+function parentLabel(parent: ScientificNode, nodes: ScientificNode[], placements: Placement[]): string {
+  if (parent.canonicalName) return parent.canonicalName;
+  const nodeById = new Map(nodes.map((candidate) => [candidate.id, candidate]));
+  const parentByChild = new Map<string, string>();
+  for (const placement of placements) {
+    if (!parentByChild.has(placement.childId) || placement.status === 'local_override') {
+      parentByChild.set(placement.childId, placement.parentId);
+    }
+  }
+  const seen = new Set<string>();
+  for (let cursor = parentByChild.get(parent.id); cursor && !seen.has(cursor); cursor = parentByChild.get(cursor)) {
+    seen.add(cursor);
+    const name = nodeById.get(cursor)?.canonicalName;
+    if (name) return `uno snodo anonimo sotto ${name}`;
+  }
+  return 'uno snodo anonimo';
 }
 
 function PhotoThumb({ photo, alt }: { photo: PhotoAsset; alt: string }) {
@@ -194,11 +222,7 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
   const [parentId, setParentId] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
   const [rationale, setRationale] = useState('');
-  const [validation, setValidation] = useState<{
-    valid: boolean;
-    reason: string | null;
-    impactedDescendants: number;
-  } | null>(null);
+  const [validation, setValidation] = useState<PlacementValidation | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const candidates = useMemo(
@@ -216,7 +240,14 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
 
   useEffect(() => {
     if (!parentId) return void setValidation(null);
-    void validatePlacementChange(node.id, parentId).then(setValidation);
+    // A slow verdict for an earlier pick must not overwrite the current one.
+    let cancelled = false;
+    void validatePlacementChange(node.id, parentId).then((result) => {
+      if (!cancelled) setValidation(result);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [node.id, parentId]);
 
   const apply = async () => {
@@ -349,6 +380,9 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
   const [tagEditor, setTagEditor] = useState(false);
   const [deleting, setDeleting] = useState<Specimen | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [restoringBusy, setRestoringBusy] = useState(false);
+  const importedPlacement = useLiveQuery(() => (nodeId ? importedPlacementFor(nodeId) : undefined), [nodeId]);
   const assignedTags = useMemo(
     () => (nodeId ? (buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(nodeId) ?? []) : []),
     [nodeId, tagAssignments, tagDefinitions, tagThemes]
@@ -405,6 +439,11 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     placements.find((placement) => placement.childId === node.id && placement.status === 'local_override') ??
     placements.find((placement) => placement.childId === node.id && placement.status === 'active');
   const parent = allNodes.find((candidate) => candidate.id === activePlacement?.parentId);
+  // A local move can be undone only when the placement it replaced is known.
+  const importedParent =
+    activePlacement?.status === 'local_override' && importedPlacement
+      ? allNodes.find((candidate) => candidate.id === importedPlacement.parentId)
+      : undefined;
   const photoBySpecimen = new Map(photos.map((photo) => [photo.specimenId, photo]));
 
   return (
@@ -543,9 +582,24 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
               </section>
             )}
             {activePlacement && (
-              <button className="button button--secondary button--full" type="button" onClick={() => setCorrect(true)}>
-                <PencilLine size={16} /> Proponi una nuova collocazione
-              </button>
+              <div className="inspector-actions">
+                <button
+                  className="button button--secondary button--full"
+                  type="button"
+                  onClick={() => setCorrect(true)}
+                >
+                  <PencilLine size={16} /> Proponi una nuova collocazione
+                </button>
+                {importedParent && (
+                  <button
+                    className="button button--ghost button--full"
+                    type="button"
+                    onClick={() => setRestoring(true)}
+                  >
+                    <Undo2 size={16} /> Ripristina collocazione importata
+                  </button>
+                )}
+              </div>
             )}
           </>
         )}
@@ -666,6 +720,29 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
         />
       )}
       {correct && <CorrectionDialog node={node} onClose={() => setCorrect(false)} />}
+      {restoring && importedParent && (
+        <ConfirmDialog
+          title="Ripristinare la collocazione importata?"
+          message={`${node.canonicalName || 'Il taxon'} tornerà sotto ${parentLabel(importedParent, allNodes, placements)}, dove si trovava prima degli spostamenti locali, e riprenderà lo stato di verifica precedente. Gli override applicati e le loro fonti restano nella cronologia.`}
+          confirmLabel={restoringBusy ? 'Ripristino…' : 'Ripristina'}
+          busy={restoringBusy}
+          onConfirm={async () => {
+            setRestoringBusy(true);
+            try {
+              await restoreImportedPlacement(node.id);
+              useUiStore.getState().pushToast('Collocazione importata ripristinata');
+            } catch (reason) {
+              useUiStore
+                .getState()
+                .pushToast(reason instanceof Error ? reason.message : 'Ripristino non riuscito', 'error');
+            } finally {
+              setRestoringBusy(false);
+              setRestoring(false);
+            }
+          }}
+          onCancel={() => setRestoring(false)}
+        />
+      )}
       {tagEditor && (
         <TaxonTagEditorDialog
           taxonId={node.id}

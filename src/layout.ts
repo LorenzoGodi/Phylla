@@ -1,3 +1,4 @@
+import { CladogramLayoutError } from './cladogram';
 import type { LayoutRequest, LayoutResponse } from './layout.worker';
 
 let worker: Worker | null = null;
@@ -13,7 +14,7 @@ function getWorker(): Worker {
       const request = pending.get(event.data.requestId);
       if (!request) return;
       pending.delete(event.data.requestId);
-      if (event.data.error) request.reject(new Error(event.data.error));
+      if (event.data.error) request.reject(new CladogramLayoutError(event.data.error));
       else {
         request.resolve({
           positions: event.data.positions,

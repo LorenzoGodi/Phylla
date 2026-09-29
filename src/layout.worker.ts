@@ -1,5 +1,5 @@
-import { calculateCladogramGeometry, layoutMetricsFor } from './cladogram';
-import type { CladogramGeometry } from './cladogram';
+import { calculateCladogramGeometry, layoutIssueOf, layoutMetricsFor } from './cladogram';
+import type { CladogramGeometry, CladogramLayoutIssue } from './cladogram';
 import type { NodeAppearance, Placement, RankDefinition, ScientificNode } from './types';
 
 export interface LayoutRequest {
@@ -12,7 +12,8 @@ export interface LayoutRequest {
 
 export interface LayoutResponse extends CladogramGeometry {
   requestId: string;
-  error?: string;
+  /** Structured, so the canvas can name the taxa involved. */
+  error?: CladogramLayoutIssue;
 }
 
 self.onmessage = (event: MessageEvent<LayoutRequest>) => {
@@ -29,7 +30,7 @@ self.onmessage = (event: MessageEvent<LayoutRequest>) => {
       rankBands: [],
       junctionCorridors: [],
       metrics: layoutMetricsFor(request.appearance),
-      error: error instanceof Error ? error.message : 'Layout non disponibile'
+      error: layoutIssueOf(error)
     } satisfies LayoutResponse);
   }
 };

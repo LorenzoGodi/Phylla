@@ -1,15 +1,28 @@
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  applyPlacementProposal,
   ensureSeeded,
   getOrCreatePosterLayout,
   PhyllaDatabase,
+  restoreImportedPlacement,
   saveTaxonTagSelection,
   seed,
   validatePlacementChange
 } from './db';
 
 let database: PhyllaDatabase;
+const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
+const move = (nodeName: string, parentName: string, rationale = `Prova ${nodeName} → ${parentName}`) =>
+  applyPlacementProposal(
+    {
+      nodeId: byName(nodeName).id,
+      proposedParentId: byName(parentName).id,
+      sourceUrl: 'https://example.org/prova',
+      rationale
+    },
+    database
+  );
 
 beforeEach(async () => {
   database = new PhyllaDatabase(`phylla-test-${crypto.randomUUID()}`);
@@ -297,5 +310,109 @@ describe('database locale', () => {
     const validation = await validatePlacementChange(family.id, otherFamily.id, database);
     expect(validation.valid).toBe(false);
     expect(validation.reason).toMatch(/rango tassonomico superiore/i);
+  });
+
+  it('rifiuta gli spostamenti che il Poster non potrebbe disegnare', async () => {
+    const cladeUnderGenus = await validatePlacementChange(byName('Gimnosperme').id, byName('Monstera').id, database);
+    expect(cladeUnderGenus).toMatchObject({ valid: false, impactedDescendants: 25 });
+    expect(cladeUnderGenus.reason).toBe(
+      'Il ramo contiene taxa di rango classe: non può stare sotto Monstera (colonna genere).'
+    );
+
+    // Angiosperme is drawn in the CLASSE column, and so are the clades below it.
+    const classUnderAnchor = await validatePlacementChange(
+      byName('Cycadopsida').id,
+      byName('Angiosperme').id,
+      database
+    );
+    expect(classUnderAnchor.valid).toBe(false);
+    expect(classUnderAnchor.reason).toMatch(/rango classe: non può stare sotto Angiosperme \(colonna classe\)/);
+    const classUnderClade = await validatePlacementChange(byName('Cycadopsida').id, byName('rosidi').id, database);
+    expect(classUnderClade.valid).toBe(false);
+    expect(classUnderClade.reason).toMatch(/sotto rosidi, che nel Poster discende da Angiosperme/);
+  });
+
+  it('accetta lo spostamento di un clade sotto un altro clade disegnabile', async () => {
+    const validation = await validatePlacementChange(byName('magnoliidi').id, byName('rosidi').id, database);
+    expect(validation).toMatchObject({ valid: true, reason: null });
+  });
+
+  it('non attribuisce alla proposta un albero già impossibile da disegnare', async () => {
+    // Corrupted directly in IndexedDB: the Poster cannot draw the current tree.
+    const gymnosperms = seed.placements.find((placement) => placement.childId === byName('Gimnosperme').id)!;
+    await database.placements.update(gymnosperms.id, { parentId: byName('Monstera').id });
+    const validation = await validatePlacementChange(byName('magnoliidi').id, byName('rosidi').id, database);
+    expect(validation).toMatchObject({ valid: true, reason: null });
+  });
+
+  it('ripristina la collocazione importata dopo spostamenti locali', async () => {
+    const larch = byName('Larix decidua');
+    const imported = seed.placements.find((placement) => placement.childId === larch.id)!;
+    await move('Larix decidua', 'Pinaceae');
+    // Proposing the old parent again still leaves an override behind.
+    await move('Larix decidua', 'Larix');
+    expect(await database.nodes.get(larch.id)).toMatchObject({ verificationStatus: 'local_override' });
+    expect((await database.placements.get(imported.id))?.status).toBe('replaced');
+
+    const restore = await restoreImportedPlacement(larch.id, database);
+    expect(restore).toMatchObject({
+      kind: 'restore',
+      proposedParentId: imported.parentId,
+      sourceId: null,
+      status: 'applied',
+      previousVerificationStatus: 'local_override'
+    });
+    const current = (await database.placements.where('childId').equals(larch.id).toArray()).filter(
+      (placement) => placement.status !== 'replaced'
+    );
+    expect(current).toEqual([expect.objectContaining({ id: imported.id, status: 'active' })]);
+    expect((await database.placements.get(imported.id))?.replacedAt).toBeUndefined();
+    // The status and sources it had before the first move, not after the second.
+    expect(await database.nodes.get(larch.id)).toMatchObject({
+      verificationStatus: larch.verificationStatus,
+      sourceIds: larch.sourceIds
+    });
+
+    const history = await database.proposals.where('nodeId').equals(larch.id).sortBy('createdAt');
+    expect(history.map((proposal) => proposal.kind)).toEqual(['move', 'move', 'restore']);
+    expect(history[0].previousVerificationStatus).toBe('verified_source');
+    expect(await database.sources.where('provider').equals('user').count()).toBe(2);
+    await expect(restoreImportedPlacement(larch.id, database)).rejects.toThrow(/non ha una collocazione locale/);
+
+    // Back on its imported placement, it receives bundled review updates again.
+    await database.appMeta.put({ key: 'datasetVersion', value: 'revisione-precedente' });
+    await ensureSeeded(database);
+    expect((await database.appMeta.get('scientificReviewSkippedIds'))?.value).not.toContain(larch.id);
+  });
+
+  it('ripristina lo stato che il taxon aveva prima dell’ultima serie di spostamenti', async () => {
+    const larch = byName('Larix decidua');
+    // An install from before the bundled review confirmed it.
+    await database.nodes.update(larch.id, { verificationStatus: 'legacy_review' });
+    await move('Larix decidua', 'Pinaceae');
+    await restoreImportedPlacement(larch.id, database);
+    expect(await database.nodes.get(larch.id)).toMatchObject({ verificationStatus: 'legacy_review' });
+
+    // A new dataset version confirms it while it sits on its imported placement.
+    await database.appMeta.put({ key: 'datasetVersion', value: 'revisione-precedente' });
+    await ensureSeeded(database);
+    expect(await database.nodes.get(larch.id)).toMatchObject({ verificationStatus: 'verified_source' });
+
+    await move('Larix decidua', 'Pinaceae');
+    await move('Larix decidua', 'Larix');
+    await restoreImportedPlacement(larch.id, database);
+    expect(await database.nodes.get(larch.id)).toMatchObject({
+      verificationStatus: 'verified_source',
+      sourceIds: larch.sourceIds
+    });
+    const history = await database.proposals.where('nodeId').equals(larch.id).sortBy('createdAt');
+    expect(history.map((proposal) => proposal.kind)).toEqual(['move', 'restore', 'move', 'move', 'restore']);
+  });
+
+  it('non ripristina una collocazione diventata un ciclo', async () => {
+    await move('magnoliidi', 'Angiosperme');
+    await move('mesangiosperme', 'magnoliidi');
+    await expect(restoreImportedPlacement(byName('magnoliidi').id, database)).rejects.toThrow(/ciclo/);
+    expect((await database.placements.where('childId').equals(byName('magnoliidi').id).toArray()).length).toBe(2);
   });
 });

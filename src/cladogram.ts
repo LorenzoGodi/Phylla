@@ -40,6 +40,38 @@ export interface CladogramGeometry {
 }
 
 export const CLADOGRAM_JUNCTION_SIZE = 1;
+/** Corridor key of the unpainted region after the last formal rank. */
+export const TRAILING_RANK_KEY = 'oltre-ultimo-rango';
+
+export type CladogramLayoutErrorCode =
+  'multiple-parents' | 'no-root' | 'no-aligned-ranks' | 'unreachable' | 'cycle' | 'not-rightward' | 'unknown';
+
+/** A solver failure as plain data, so it can cross the worker boundary. */
+export interface CladogramLayoutIssue {
+  code: CladogramLayoutErrorCode;
+  message: string;
+  parentId?: string;
+  childId?: string;
+  /** For a junction child: the card below it that sits furthest left. */
+  descendantId?: string;
+  nodeIds?: string[];
+}
+
+/** Thrown by the solver so callers can name the taxa involved instead of ids. */
+export class CladogramLayoutError extends Error {
+  readonly issue: CladogramLayoutIssue;
+
+  constructor(issue: CladogramLayoutIssue) {
+    super(issue.message);
+    this.name = 'CladogramLayoutError';
+    this.issue = issue;
+  }
+}
+
+export function layoutIssueOf(error: unknown): CladogramLayoutIssue {
+  if (error instanceof CladogramLayoutError) return error.issue;
+  return { code: 'unknown', message: error instanceof Error ? error.message : 'Layout non disponibile' };
+}
 
 export interface LayoutMetrics {
   appearance: NodeAppearance;
@@ -409,10 +441,37 @@ export function cladogramNodeHeight(node: ScientificNode, metrics = METRICS.deta
 }
 
 /**
+ * Poster column of a node: the index of its formal rank from CLASSE onwards,
+ * or null for flexible nodes (clades, junctions, unknown or higher ranks) that
+ * the solver slots between the aligned columns. Shared with the placement
+ * validator so both agree on where a subtree can be drawn.
+ */
+export function createAlignedIndex(ranks: RankDefinition[]): (node: ScientificNode) => number | null {
+  const rankIndex = new Map(ranks.map((rank) => [rank.key, rank.index]));
+  const alignedIndexes = ranks.filter((rank) => rank.index >= 2).map((rank) => rank.index);
+  const classIndex = rankIndex.get('classe') ?? (alignedIndexes.length ? Math.min(...alignedIndexes) : 2);
+  return (node) => {
+    // Angiosperme is the editorial anchor of the CLASSE column in the source
+    // poster. This is a visual placement only: its scientific rank remains
+    // `clade` everywhere else in the application.
+    if (node.canonicalName === 'Angiosperme') return classIndex;
+    if (node.kind === 'branch' || node.kind === 'clade' || !node.rank) return null;
+    const index = rankIndex.get(node.rank);
+    return index != null && index >= 2 ? index : null;
+  };
+}
+
+/**
  * Computes a planar Poster tree. Every card lives in an occupied band and
  * every vertical split lives in a neutral corridor between occupied bands.
  * Independent junctions may share a lane; sequential junctions use ordered,
  * symmetric lanes centred inside their corridor.
+ *
+ * A flexible node never targets a column at or before its nearest aligned
+ * ancestor, so collapsing or filtering a clade cannot pull its bracket to the
+ * left of the card it hangs from. Flexible nodes below the last formal rank
+ * use a trailing, unpainted region after it. Failures throw a
+ * `CladogramLayoutError` that names the placement or nodes involved.
  */
 export function calculateCladogramGeometry(input: {
   appearance: NodeAppearance;
@@ -427,7 +486,14 @@ export function calculateCladogramGeometry(input: {
   const childIds = new Set<string>();
   for (const placement of [...input.placements].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
     if (!nodeById.has(placement.parentId) || !nodeById.has(placement.childId)) continue;
-    if (parent.has(placement.childId)) throw new Error(`Più genitori visuali per ${placement.childId}`);
+    if (parent.has(placement.childId)) {
+      throw new CladogramLayoutError({
+        code: 'multiple-parents',
+        message: `Più genitori visuali per ${placement.childId}`,
+        parentId: placement.parentId,
+        childId: placement.childId
+      });
+    }
     parent.set(placement.childId, placement.parentId);
     childIds.add(placement.childId);
     const list = children.get(placement.parentId) ?? [];
@@ -435,23 +501,57 @@ export function calculateCladogramGeometry(input: {
     children.set(placement.parentId, list);
   }
   const roots = input.nodes.filter((node) => !childIds.has(node.id));
-  if (!roots.length && input.nodes.length) throw new Error('Il cladogramma non contiene una radice');
+  if (!roots.length && input.nodes.length) {
+    throw new CladogramLayoutError({ code: 'no-root', message: 'Il cladogramma non contiene una radice' });
+  }
+  // With one parent per node, a cycle can never be reached from a root. Reject
+  // such nodes here instead of leaving them without a position.
+  const reachable = new Set<string>();
+  const reachStack = roots.map((root) => root.id);
+  while (reachStack.length) {
+    const id = reachStack.pop()!;
+    if (reachable.has(id)) continue;
+    reachable.add(id);
+    reachStack.push(...(children.get(id) ?? []));
+  }
+  if (reachable.size < input.nodes.length) {
+    const nodeIds = input.nodes.filter((node) => !reachable.has(node.id)).map((node) => node.id);
+    throw new CladogramLayoutError({
+      code: 'unreachable',
+      message: `Nodi non collegati alla radice: ${nodeIds.join(', ')}`,
+      nodeIds
+    });
+  }
 
   const rankIndex = new Map(input.ranks.map((rank) => [rank.key, rank.index]));
   const alignedRanks = input.ranks.filter((rank) => rank.index >= 2).sort((a, b) => a.index - b.index);
-  if (!alignedRanks.length && input.nodes.length) throw new Error('Il Poster non contiene ranghi allineabili');
+  if (!alignedRanks.length && input.nodes.length) {
+    throw new CladogramLayoutError({ code: 'no-aligned-ranks', message: 'Il Poster non contiene ranghi allineabili' });
+  }
   const firstAlignedIndex = alignedRanks[0]?.index ?? 2;
   const lastAlignedIndex = alignedRanks.at(-1)?.index ?? firstAlignedIndex;
+  // Unpainted region after the last formal rank, for flexible nodes that hang
+  // below it (e.g. an unranked taxon added under a cultivar).
+  const trailingIndex = lastAlignedIndex + 1;
   const classIndex = rankIndex.get('classe') ?? firstAlignedIndex;
   const genusIndex = rankIndex.get('genere') ?? lastAlignedIndex;
-  const alignedIndex = (node: ScientificNode): number | null => {
-    // Angiosperme is the editorial anchor of the CLASSE column in the source
-    // poster. This is a visual placement only: its scientific rank remains
-    // `clade` everywhere else in the application.
-    if (node.canonicalName === 'Angiosperme') return classIndex;
-    if (node.kind === 'branch' || node.kind === 'clade' || !node.rank) return null;
-    const index = rankIndex.get(node.rank);
-    return index != null && index >= 2 ? index : null;
+  const alignedIndex = createAlignedIndex(input.ranks);
+
+  // First column a flexible child of `parentId` may target: the next formal
+  // rank after its nearest aligned ancestor, or the first one without it.
+  const floorBelow = new Map<string, number>();
+  const floorOf = (id: string): number => {
+    const parentId = parent.get(id);
+    if (!parentId) return firstAlignedIndex;
+    const cached = floorBelow.get(parentId);
+    if (cached != null) return cached;
+    const parentIndex = alignedIndex(nodeById.get(parentId)!);
+    const floor =
+      parentIndex == null
+        ? floorOf(parentId)
+        : (alignedRanks.find((rank) => rank.index > parentIndex)?.index ?? trailingIndex);
+    floorBelow.set(parentId, floor);
+    return floor;
   };
 
   const targetRank = new Map<string, number>();
@@ -459,16 +559,25 @@ export function calculateCladogramGeometry(input: {
   const resolveTargetRank = (id: string): number => {
     const cached = targetRank.get(id);
     if (cached != null) return cached;
-    if (targetVisiting.has(id)) throw new Error('Ciclo rilevato nel cladogramma visuale');
+    // Invariant guard: the reachability check above already rejects cycles.
+    if (targetVisiting.has(id)) {
+      throw new CladogramLayoutError({
+        code: 'cycle',
+        message: 'Ciclo rilevato nel cladogramma visuale',
+        nodeIds: [...targetVisiting]
+      });
+    }
     targetVisiting.add(id);
     const node = nodeById.get(id)!;
     const fixed = alignedIndex(node);
     const childTargets = (children.get(id) ?? []).map(resolveTargetRank);
     // A collapsed or filtered clade can temporarily become a visual leaf.
-    // Keep it on the backbone before the formal ranks instead of sending it
-    // to the final (cultivar) column merely because descendants are hidden.
-    const resolved = fixed ?? (childTargets.length ? Math.min(...childTargets) : firstAlignedIndex);
-    targetRank.set(id, Math.max(firstAlignedIndex, Math.min(lastAlignedIndex, resolved)));
+    // Keep it on the backbone before the next formal rank below its nearest
+    // aligned ancestor, instead of sending it to the final (cultivar) column
+    // merely because descendants are hidden, or left of its own ancestor.
+    const resolved =
+      fixed ?? Math.max(floorOf(id), childTargets.length ? Math.min(...childTargets) : Number.NEGATIVE_INFINITY);
+    targetRank.set(id, Math.max(firstAlignedIndex, Math.min(trailingIndex, resolved)));
     targetVisiting.delete(id);
     return targetRank.get(id)!;
   };
@@ -593,7 +702,17 @@ export function calculateCladogramGeometry(input: {
     return right;
   };
 
-  for (const rank of alignedRanks) {
+  // The trailing rank has no cards of its own and is never painted: it only
+  // hosts the corridors and backbone columns of nodes that target it.
+  const trailingRank: RankDefinition = {
+    key: TRAILING_RANK_KEY,
+    label: '',
+    color: 'transparent',
+    chip: 'transparent',
+    italic: false,
+    index: trailingIndex
+  };
+  for (const rank of [...alignedRanks, trailingRank]) {
     const rankNodeIds = input.nodes.filter((node) => alignedIndex(node) === rank.index).map((node) => node.id);
     const slots = [...(corridorSlots.get(rank.index)?.values() ?? [])].sort(
       (a, b) => a.depth - b.depth || (a.kind === b.kind ? 0 : a.kind === 'card' ? -1 : 1)
@@ -637,7 +756,14 @@ export function calculateCladogramGeometry(input: {
   const visitingY = new Set<string>();
   const assignY = (id: string): { first: number; last: number } => {
     const node = nodeById.get(id)!;
-    if (visitingY.has(id)) throw new Error('Ciclo rilevato durante il posizionamento verticale');
+    // Invariant guard, as in resolveTargetRank.
+    if (visitingY.has(id)) {
+      throw new CladogramLayoutError({
+        code: 'cycle',
+        message: 'Ciclo rilevato durante il posizionamento verticale',
+        nodeIds: [...visitingY]
+      });
+    }
     visitingY.add(id);
     const childList = children.get(id) ?? [];
     let range: { first: number; last: number };
@@ -669,7 +795,24 @@ export function calculateCladogramGeometry(input: {
     if (!source || !sourcePosition || !targetPosition) continue;
     const minimumTargetX = sourcePosition.x + cladogramNodeWidth(source, metrics, nodeWidths);
     if (targetPosition.x + 0.01 <= minimumTargetX) {
-      throw new Error(`Il ramo ${placement.parentId} → ${placement.childId} non procede verso destra`);
+      const target = nodeById.get(placement.childId);
+      // A junction is pulled left by one of its cards: name the leftmost one.
+      let descendantId: string | undefined;
+      const stack = [...(children.get(placement.childId) ?? [])];
+      while (stack.length) {
+        const id = stack.pop()!;
+        if (nodeById.get(id)?.kind !== 'branch' && (!descendantId || positions[id].x < positions[descendantId].x)) {
+          descendantId = id;
+        }
+        stack.push(...(children.get(id) ?? []));
+      }
+      throw new CladogramLayoutError({
+        code: 'not-rightward',
+        message: `Il ramo ${placement.parentId} → ${placement.childId} non procede verso destra`,
+        parentId: placement.parentId,
+        childId: placement.childId,
+        descendantId: target?.kind === 'branch' ? descendantId : undefined
+      });
     }
   }
 
@@ -681,4 +824,86 @@ export function calculateCladogramGeometry(input: {
     junctionCorridors,
     metrics
   };
+}
+
+/**
+ * Italian description of a solver failure that names taxa instead of ids.
+ * Display-only junctions stand for the scientific node they expand, and
+ * anonymous nodes are placed under their nearest named ancestor.
+ */
+export function describeLayoutIssue(issue: CladogramLayoutIssue, visual: BinaryCladogram): string {
+  const nodeById = new Map<string, VisualNode>(visual.nodes.map((node) => [node.id, node]));
+  const parentOf = new Map(visual.placements.map((placement) => [placement.childId, placement.parentId]));
+  const namedAncestor = (id: string): string | null => {
+    const seen = new Set<string>();
+    for (let cursor = parentOf.get(id); cursor && !seen.has(cursor); cursor = parentOf.get(cursor)) {
+      seen.add(cursor);
+      const name = nodeById.get(cursor)?.canonicalName;
+      if (name) return name;
+    }
+    return null;
+  };
+  const nameOf = (id: string): string => {
+    const node = nodeById.get(id);
+    if (!node) return id;
+    if (node.visualOnly && node.visualOriginId && nodeById.has(node.visualOriginId)) {
+      return nameOf(node.visualOriginId);
+    }
+    if (node.canonicalName) return node.canonicalName;
+    const ancestor = namedAncestor(id);
+    return ancestor ? `uno snodo anonimo sotto ${ancestor}` : 'uno snodo anonimo';
+  };
+  const list = (ids: string[] = []): string => {
+    const names = [...new Set(ids.map(nameOf))];
+    return names.length > 4 ? `${names.slice(0, 4).join(', ')} e altri ${names.length - 4}` : names.join(', ');
+  };
+
+  switch (issue.code) {
+    case 'not-rightward': {
+      if (!issue.parentId || !issue.childId) break;
+      const parent = nameOf(issue.parentId);
+      const child = nameOf(issue.descendantId ?? issue.childId);
+      return parent === child
+        ? `Impossibile disegnare la diramazione di ${parent}.`
+        : `Impossibile disegnare il ramo ${parent} → ${child}.`;
+    }
+    case 'multiple-parents':
+      if (!issue.childId) break;
+      return `Impossibile disegnare ${nameOf(issue.childId)}: ha più di un genitore attivo.`;
+    case 'unreachable':
+      return `Nodi non collegati alla radice: ${list(issue.nodeIds)}.`;
+    // Only reachable if the solver's invariant guards fire: cycles surface as 'unreachable'.
+    case 'cycle':
+      return `Ciclo rilevato nel cladogramma: ${list(issue.nodeIds)}.`;
+    default:
+      break;
+  }
+  return issue.message;
+}
+
+export interface PosterLayoutIssue extends CladogramLayoutIssue {
+  description: string;
+}
+
+/**
+ * Lays out a whole scientific tree in both appearances without rendering it,
+ * to check a change before it is saved. Returns the first failure, or null
+ * when the Poster can draw the tree.
+ */
+export function posterLayoutIssue(
+  nodes: ScientificNode[],
+  activePlacements: Placement[],
+  ranks: RankDefinition[]
+): PosterLayoutIssue | null {
+  let visual: BinaryCladogram = { nodes, placements: activePlacements };
+  try {
+    visual = buildBinaryCladogram(nodes, activePlacements);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      calculateCladogramGeometry({ appearance, nodes: visual.nodes, placements: visual.placements, ranks });
+    }
+    return null;
+  } catch (error) {
+    const issue = layoutIssueOf(error);
+    return { ...issue, description: describeLayoutIssue(issue, visual) };
+  }
 }

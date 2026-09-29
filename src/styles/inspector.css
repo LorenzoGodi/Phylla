@@ -127,6 +127,13 @@
 .inspector-section {
   margin: 0 0 18px;
 }
+.inspector-actions {
+  display: grid;
+  gap: 6px;
+}
+.inspector-actions .button--ghost {
+  color: var(--text-secondary);
+}
 .inspector-section h3,
 .resolution-preview h4 {
   margin: 0 0 8px;

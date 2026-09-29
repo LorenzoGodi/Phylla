@@ -2,13 +2,19 @@ import { describe, expect, it } from 'vitest';
 import {
   buildBinaryCladogram,
   calculateCladogramGeometry,
+  CladogramLayoutError,
   cladogramNodeHeight,
   cladogramNodeWidth,
-  estimateCanonicalNameCardWidth
+  describeLayoutIssue,
+  estimateCanonicalNameCardWidth,
+  posterLayoutIssue,
+  TRAILING_RANK_KEY,
+  type BinaryCladogram,
+  type CladogramGeometry
 } from './cladogram';
 import { seed } from './db';
-import { activePlacements, visibleNodeIds } from './domain';
-import type { NodeAppearance } from './types';
+import { activePlacements, buildRelations, visibleNodeIds } from './domain';
+import type { NodeAppearance, Placement, ScientificNode } from './types';
 
 const binary = buildBinaryCladogram(seed.nodes, seed.placements);
 const geometryFor = (appearance: NodeAppearance) =>
@@ -426,71 +432,255 @@ describe('cladogramma planare', () => {
     expect(nodeById.get(oxalisMalpighialesLca)?.kind).toBe('branch');
   });
 
-  it('mantiene gli invarianti con entrambe le apparenze, collasso e filtro di rango', () => {
-    const collapsed = seed.nodes.find((node) => node.canonicalName === 'Gimnosperme')!;
-    const scenarios: Array<{
-      collapsedIds: string[];
-      rankFilter: string | null;
-    }> = [
+  it('mantiene gli invarianti con ogni ramo compresso, ogni filtro di rango ed entrambe le apparenze', () => {
+    const { children } = buildRelations(activePlacements(seed.placements));
+    const collapsible = seed.nodes.filter((node) => node.kind !== 'branch' && children.has(node.id));
+    const scenarios: Array<{ collapsedIds: string[]; rankFilter: string | null }> = [
       { collapsedIds: [], rankFilter: null },
-      { collapsedIds: [collapsed.id], rankFilter: null },
-      { collapsedIds: [], rankFilter: 'ordine' }
+      ...collapsible.map((node) => ({ collapsedIds: [node.id], rankFilter: null })),
+      ...seed.ranks.map((rank) => ({ collapsedIds: [], rankFilter: rank.key }))
     ];
+    expect(collapsible.length).toBeGreaterThan(200);
 
     for (const scenario of scenarios)
       for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
-        const visible = visibleNodeIds({ nodes: seed.nodes, placements: seed.placements, ...scenario });
-        const scientificNodes = seed.nodes.filter((node) => visible.has(node.id));
-        const scientificPlacements = activePlacements(seed.placements).filter(
-          (placement) => visible.has(placement.parentId) && visible.has(placement.childId)
-        );
-        const visual = buildBinaryCladogram(scientificNodes, scientificPlacements, {
-          allActivePlacements: activePlacements(seed.placements)
-        });
-        const layout = calculateCladogramGeometry({
-          appearance,
-          nodes: visual.nodes,
-          placements: visual.placements,
-          ranks: seed.ranks
-        });
+        const label = `${appearance} · ${JSON.stringify(scenario)}`;
+        const { visual, layout } = layoutScenario(scenario, appearance);
         const degree = new Map<string, number>();
         for (const placement of visual.placements)
           degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
-        expect(Math.max(0, ...degree.values()), `${appearance} · ${JSON.stringify(scenario)}`).toBeLessThanOrEqual(2);
-        for (const segment of edgeSegments(layout, visual).filter((item) => item.orientation === 'h')) {
-          expect(segment.x2, `${appearance} · ${JSON.stringify(scenario)} · ${segment.edgeId}`).toBeGreaterThan(
-            segment.x1
-          );
-        }
+        expect(Math.max(0, ...degree.values()), label).toBeLessThanOrEqual(2);
+        expect(Object.keys(layout.positions), label).toHaveLength(visual.nodes.length);
+        expectRightward(layout, visual, label);
         for (const position of Object.values(layout.positions)) {
-          expect(
-            Number.isFinite(position.x) && Number.isFinite(position.y),
-            `${appearance} · ${JSON.stringify(scenario)}`
-          ).toBe(true);
+          expect(Number.isFinite(position.x) && Number.isFinite(position.y), label).toBe(true);
         }
       }
 
-    const visible = visibleNodeIds({
-      nodes: seed.nodes,
-      placements: seed.placements,
-      collapsedIds: [collapsed.id],
-      rankFilter: null
-    });
-    const collapsedVisual = buildBinaryCladogram(
-      seed.nodes.filter((node) => visible.has(node.id)),
-      activePlacements(seed.placements).filter(
-        (placement) => visible.has(placement.parentId) && visible.has(placement.childId)
-      ),
-      { allActivePlacements: activePlacements(seed.placements) }
-    );
-    const collapsedLayout = calculateCladogramGeometry({
-      appearance: 'compact',
-      nodes: collapsedVisual.nodes,
-      placements: collapsedVisual.placements,
-      ranks: seed.ranks
-    });
+    const collapsed = seed.nodes.find((node) => node.canonicalName === 'Gimnosperme')!;
+    const { layout: collapsedLayout } = layoutScenario({ collapsedIds: [collapsed.id], rankFilter: null }, 'compact');
     expect(collapsedLayout.positions[collapsed.id].x).toBeLessThan(
       collapsedLayout.occupiedColumns.find((column) => column.rankKey != null)!.left
     );
   });
+
+  it('tiene un clade compresso sotto Angiosperme fra CLASSE e ORDINE, alla stessa x', () => {
+    const magnoliids = seed.nodes.find((node) => node.canonicalName === 'magnoliidi')!;
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const expanded = layoutScenario({ collapsedIds: [], rankFilter: null }, appearance).layout;
+      const { layout, visual } = layoutScenario({ collapsedIds: [magnoliids.id], rankFilter: null }, appearance);
+      const x = layout.positions[magnoliids.id].x;
+      const classColumn = layout.occupiedColumns.find((column) => column.rankKey === 'classe')!;
+      const orderColumn = layout.occupiedColumns.find((column) => column.rankKey === 'ordine')!;
+      expect(x, appearance).toBeGreaterThan(classColumn.right);
+      expect(x + layout.nodeWidths[magnoliids.id], appearance).toBeLessThan(orderColumn.left);
+      expect(x, appearance).toBe(expanded.positions[magnoliids.id].x);
+      expectRightward(layout, visual, appearance);
+    }
+  });
+
+  it('disegna il filtro CLADE senza spostare le braccia a sinistra di Angiosperme', () => {
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const { layout, visual } = layoutScenario({ collapsedIds: [], rankFilter: 'clade' }, appearance);
+      expect(visual.nodes.some((node) => node.canonicalName === 'magnoliidi')).toBe(true);
+      expectRightward(layout, visual, appearance);
+    }
+  });
+
+  it('colloca un taxon senza rango sotto una cultivar nella regione dopo l’ultima colonna', () => {
+    const cultivar = seed.nodes.find((node) => node.canonicalName === 'cv. Vialone Nano')!;
+    const leaves: ScientificNode[] = ['Clone A', 'Clone B'].map((name, index) => ({
+      ...cultivar,
+      id: `synthetic-leaf-${index}`,
+      kind: 'taxon',
+      rank: 'no rank',
+      canonicalName: name
+    }));
+    const placements: Placement[] = [
+      ...activePlacements(seed.placements),
+      ...leaves.map((leaf, index) => ({
+        id: `synthetic-placement-${index}`,
+        childId: leaf.id,
+        parentId: cultivar.id,
+        order: index,
+        status: 'active' as const,
+        sourceIds: [],
+        createdAt: cultivar.createdAt
+      }))
+    ];
+    const visual = buildBinaryCladogram([...seed.nodes, ...leaves], placements);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      const cultivarColumn = layout.occupiedColumns.find((column) => column.rankKey === 'cultivar')!;
+      const trailingCorridor = layout.junctionCorridors.find(
+        (corridor) => corridor.beforeRankKey === TRAILING_RANK_KEY
+      );
+      expect(trailingCorridor?.left, appearance).toBeGreaterThanOrEqual(cultivarColumn.right);
+      const leafColumn = layout.occupiedColumns.find((column) => column.nodeIds.includes(leaves[0].id))!;
+      expect(leafColumn.nodeIds, appearance).toEqual(leaves.map((leaf) => leaf.id));
+      expect(leafColumn.visible, appearance).toBe(false);
+      expect(leafColumn.left, appearance).toBeGreaterThan(trailingCorridor!.right - 0.01);
+      expect(layout.rankBands.map((band) => band.key)).not.toContain(TRAILING_RANK_KEY);
+      expectRightward(layout, visual, appearance);
+    }
+  });
+
+  it('disegna una biforcazione anonima svuotata da due spostamenti', () => {
+    const magnoliids = seed.nodes.find((node) => node.canonicalName === 'magnoliidi')!;
+    const moved = new Set(
+      seed.nodes.filter((node) => ['Canellales', 'Piperales'].includes(node.canonicalName ?? '')).map((node) => node.id)
+    );
+    const placements = seed.placements.flatMap((placement): Placement[] =>
+      moved.has(placement.childId)
+        ? [
+            { ...placement, status: 'replaced' },
+            { ...placement, id: `override-${placement.id}`, parentId: magnoliids.id, status: 'local_override' }
+          ]
+        : [placement]
+    );
+    const visual = buildBinaryCladogram(seed.nodes, activePlacements(placements));
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      expect(Object.keys(layout.positions)).toHaveLength(visual.nodes.length);
+      expectRightward(layout, visual, appearance);
+    }
+  });
 });
+
+describe('errori del layout', () => {
+  const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
+  const failure = (visual: BinaryCladogram) => {
+    try {
+      calculateCladogramGeometry({
+        appearance: 'compact',
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+    } catch (error) {
+      expect(error).toBeInstanceOf(CladogramLayoutError);
+      return (error as CladogramLayoutError).issue;
+    }
+    throw new Error('Il layout doveva fallire');
+  };
+  const reparent = (childName: string, parentName: string, status: Placement['status'] = 'active') => {
+    const child = byName(childName);
+    return seed.placements.map((placement) =>
+      placement.childId === child.id ? { ...placement, parentId: byName(parentName).id, status } : placement
+    );
+  };
+
+  it('nomina il taxon con due genitori attivi', () => {
+    const larch = byName('Larix decidua');
+    const placement = seed.placements.find((candidate) => candidate.childId === larch.id)!;
+    const visual = buildBinaryCladogram(seed.nodes, [
+      ...seed.placements,
+      { ...placement, id: 'second-parent', parentId: byName('Ginkgo').id }
+    ]);
+    const issue = failure(visual);
+    expect(issue).toMatchObject({ code: 'multiple-parents', childId: larch.id });
+    expect(describeLayoutIssue(issue, visual)).toBe(
+      'Impossibile disegnare Larix decidua: ha più di un genitore attivo.'
+    );
+  });
+
+  it('rifiuta un ciclo invece di lasciare i nodi senza posizione', () => {
+    const visual = buildBinaryCladogram(seed.nodes, reparent('Pinaceae', 'Larix decidua'));
+    const issue = failure(visual);
+    expect(issue.code).toBe('unreachable');
+    expect(issue.nodeIds).toEqual(
+      expect.arrayContaining(['Pinaceae', 'Larix', 'Larix decidua'].map((name) => byName(name).id))
+    );
+    const description = describeLayoutIssue(issue, visual);
+    expect(description).toMatch(/^Nodi non collegati alla radice: .*Pinaceae/);
+    expect(description).not.toMatch(/legacy-|visual-/);
+  });
+
+  it('descrive un ramo che non procede verso destra con i nomi dei taxa', () => {
+    const visual = buildBinaryCladogram(
+      seed.nodes,
+      activePlacements(reparent('Gimnosperme', 'Monstera', 'local_override'))
+    );
+    const issue = failure(visual);
+    expect(issue.code).toBe('not-rightward');
+    expect(describeLayoutIssue(issue, visual)).toMatch(/^Impossibile disegnare il ramo [^→]+ → [^→]+\.$/);
+    expect(describeLayoutIssue(issue, visual)).not.toMatch(/legacy-|visual-/);
+
+    // Junctions resolve to the node they expand, anonymous nodes to their named ancestor.
+    const angiosperms = byName('Angiosperme');
+    expect(
+      describeLayoutIssue(
+        { code: 'not-rightward', message: '', parentId: angiosperms.id, childId: `visual-split:${angiosperms.id}:0` },
+        binary
+      )
+    ).toBe('Impossibile disegnare la diramazione di Angiosperme.');
+    expect(
+      describeLayoutIssue(
+        {
+          code: 'not-rightward',
+          message: '',
+          parentId: angiosperms.id,
+          childId: `visual-split:${angiosperms.id}:0`,
+          descendantId: byName('magnoliidi').id
+        },
+        binary
+      )
+    ).toBe('Impossibile disegnare il ramo Angiosperme → magnoliidi.');
+    const canellales = byName('Canellales');
+    const anonymousParent = seed.placements.find((placement) => placement.childId === canellales.id)!.parentId;
+    expect(
+      describeLayoutIssue(
+        { code: 'not-rightward', message: '', parentId: anonymousParent, childId: canellales.id },
+        binary
+      )
+    ).toBe('Impossibile disegnare il ramo uno snodo anonimo sotto magnoliidi → Canellales.');
+  });
+
+  it('prova il Poster senza disegnarlo', () => {
+    expect(posterLayoutIssue(seed.nodes, activePlacements(seed.placements), seed.ranks)).toBeNull();
+    const issue = posterLayoutIssue(
+      seed.nodes,
+      activePlacements(reparent('Gimnosperme', 'Monstera', 'local_override')),
+      seed.ranks
+    );
+    expect(issue?.code).toBe('not-rightward');
+    expect(issue?.description).toMatch(/^Impossibile disegnare il ramo/);
+  });
+});
+
+function layoutScenario(
+  scenario: { collapsedIds: string[]; rankFilter: string | null },
+  appearance: NodeAppearance
+): { visual: BinaryCladogram; layout: CladogramGeometry } {
+  const visible = visibleNodeIds({ nodes: seed.nodes, placements: seed.placements, ...scenario });
+  const visual = buildBinaryCladogram(
+    seed.nodes.filter((node) => visible.has(node.id)),
+    activePlacements(seed.placements).filter(
+      (placement) => visible.has(placement.parentId) && visible.has(placement.childId)
+    ),
+    { allActivePlacements: activePlacements(seed.placements) }
+  );
+  const layout = calculateCladogramGeometry({
+    appearance,
+    nodes: visual.nodes,
+    placements: visual.placements,
+    ranks: seed.ranks
+  });
+  return { visual, layout };
+}
+
+function expectRightward(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {
+  for (const segment of edgeSegments(layout, visual).filter((item) => item.orientation === 'h')) {
+    expect(segment.x2, `${label} · ${segment.edgeId}`).toBeGreaterThan(segment.x1);
+  }
+}

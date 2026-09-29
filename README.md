@@ -31,6 +31,10 @@ pnpm build
 - Le ricerche scientifiche contattano direttamente Catalogue of Life/GBIF e
   Open Tree of Life.
 - Il comando **Backup** crea un singolo file `.phylla` comprensivo di immagini.
+  Prima di sostituire i dati, il ripristino controlla la struttura dell’albero
+  nel file (un solo genitore attivo per taxon, nessun ciclo, nessun taxon
+  mancante, rami compressi esistenti) e, se non è coerente, rifiuta il file
+  nominando i taxa coinvolti.
 
 Il dataset iniziale è una migrazione versionata del precedente progetto
 `albero-filogenetico-piante`; i record senza una fonte verificata restano
@@ -60,7 +64,10 @@ pnpm review:scientific
 Il comando non corregge nomi o relazioni: aggiorna automaticamente soltanto le
 conferme esatte con baseline invariata. I database locali già inizializzati
 ricevono fonti e identificatori in modo idempotente; override e dati personali
-sono esclusi dall'aggiornamento.
+sono esclusi dall'aggiornamento. Uno spostamento locale si annulla dall’inspector
+con **Ripristina collocazione importata**: il taxon torna alla collocazione
+importata e allo stato di verifica che aveva prima degli spostamenti, e riceve di
+nuovo questi aggiornamenti.
 
 Anche l’arricchimento curato è additivo sui database esistenti: i nomi comuni
 sono uniti senza duplicati e una nota viene sostituita soltanto se è ancora
