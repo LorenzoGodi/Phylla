@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { LARIX_KAEMPFERI, recordedScienceResponse } from '../../src/test/fixtures/science';
 
 async function waitForPoster(page: import('@playwright/test').Page) {
   await expect(page.locator('.tree-canvas--poster')).toBeVisible();
@@ -678,4 +679,89 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect(page.getByRole('alert')).toHaveCount(0);
   await inspector.getByRole('button', { name: 'Fonti', exact: true }).click();
   await expect(inspector.getByRole('heading', { name: 'Spostamento di prova' })).toHaveCount(0);
+});
+
+test.describe('aggiunta di un taxon dalle fonti', () => {
+  // The PWA service worker fetches Open Tree and GBIF itself (NetworkFirst),
+  // so its requests would never reach page.route.
+  test.use({ serviceWorkers: 'block' });
+
+  test('un taxon aggiunto usa il rango del Poster e siede nella colonna del suo rango', async ({ page }) => {
+    const answered: string[] = [];
+    await page.route(/^https:\/\/(api\.opentreeoflife\.org|api\.gbif\.org)\//, async (route) => {
+      const request = route.request();
+      const payload = recordedScienceResponse([LARIX_KAEMPFERI], request.url(), request.postData());
+      if (payload === undefined) return route.fulfill({ status: 404, body: 'Non registrato' });
+      answered.push(new URL(request.url()).pathname);
+      return route.fulfill({ json: payload });
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await waitForPoster(page);
+
+    await openSearch(page);
+    await page.getByRole('button', { name: 'Aggiungi taxon' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Aggiungi un taxon' });
+    await dialog.getByPlaceholder('Es. Calathea orbifolia').fill('Larix kaempferi');
+    await dialog.getByRole('button', { name: 'Cerca', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Larix kaempferi/ }).click();
+    await expect(dialog.locator('.detail-grid dd').first()).toHaveText(/^specie\s*fonte: species$/);
+    const preview = dialog.getByRole('list').filter({ hasText: 'Pinaceae' });
+    await expect(preview.getByRole('listitem').last()).toHaveText(/specie\s*Larix kaempferi/);
+    await expect(preview.getByRole('listitem').nth(-2)).toHaveText(/genere\s*Larix/);
+    await dialog.getByRole('button', { name: 'Conferma inserimento' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(answered.sort()).toEqual([
+      '/v2/species/match',
+      '/v3/taxonomy/taxon_info',
+      '/v3/tnrs/autocomplete_name',
+      '/v3/tnrs/match_names'
+    ]);
+
+    const expectDrawnInSpeciesColumn = async () => {
+      await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      const added = page.locator('article[aria-label="Larix kaempferi"]');
+      await expect(added).toHaveAttribute('data-rank', 'specie');
+      await expect(added.locator('h3')).toHaveCSS('font-style', 'italic');
+      // Larix decidua, its sibling, is a species of the seed.
+      const sibling = page.locator('article[aria-label="Larix decidua"]');
+      await expect
+        .poll(async () => {
+          const [addedBox, siblingBox] = await Promise.all([added.boundingBox(), sibling.boundingBox()]);
+          return addedBox && siblingBox ? Math.abs(addedBox.x - siblingBox.x) : Infinity;
+        })
+        .toBeLessThan(1);
+    };
+    await expectDrawnInSpeciesColumn();
+
+    // Saved in the Poster's vocabulary, so a reload draws it the same way.
+    const stored = await page.evaluate(async () => {
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('phylla');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const node = await new Promise<{ kind: string; rank: string; sourceRank?: string }>((resolve) => {
+        const request = database
+          .transaction('nodes', 'readonly')
+          .objectStore('nodes')
+          .index('canonicalName')
+          .get('Larix kaempferi');
+        request.onsuccess = () => resolve(request.result);
+      });
+      database.close();
+      return { kind: node.kind, rank: node.rank, sourceRank: node.sourceRank };
+    });
+    expect(stored).toEqual({ kind: 'taxon', rank: 'specie', sourceRank: 'species' });
+
+    await page.reload();
+    await waitForPoster(page);
+    await openSearch(page);
+    await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix kaempferi');
+    await page.getByRole('button', { name: /^Larix kaempferi specie/ }).click();
+    await expectDrawnInSpeciesColumn();
+    // The source's own spelling of the rank stays visible.
+    await expect(page.locator('.inspector .detail-list')).toContainText(/Rango nella fonte\s*species/);
+  });
 });

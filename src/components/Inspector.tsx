@@ -515,6 +515,12 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                 <dt>Tipo</dt>
                 <dd>{node.kind}</dd>
               </div>
+              {node.sourceRank && (
+                <div>
+                  <dt>Rango nella fonte</dt>
+                  <dd>{node.sourceRank}</dd>
+                </div>
+              )}
               <div>
                 <dt>Identificatori</dt>
                 <dd>

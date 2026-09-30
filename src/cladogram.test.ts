@@ -14,6 +14,7 @@ import {
 } from './cladogram';
 import { seed } from './db';
 import { activePlacements, buildRelations, visibleNodeIds } from './domain';
+import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
 const binary = buildBinaryCladogram(seed.nodes, seed.placements);
@@ -526,6 +527,57 @@ describe('cladogramma planare', () => {
       expect(leafColumn.visible, appearance).toBe(false);
       expect(leafColumn.left, appearance).toBeGreaterThan(trailingCorridor!.right - 0.01);
       expect(layout.rankBands.map((band) => band.key)).not.toContain(TRAILING_RANK_KEY);
+      expectRightward(layout, visual, appearance);
+    }
+  });
+
+  it('mette un taxon aggiunto nella colonna del suo rango, anche se scritto come nella fonte', () => {
+    const larix = seed.nodes.find((node) => node.canonicalName === 'Larix')!;
+    const larch = seed.nodes.find((node) => node.canonicalName === 'Larix decidua')!;
+    // As addResolvedTaxon stores them, and as older additions stored them
+    // before normalisation: the solver must read both the same way.
+    const added: Array<[ScientificNode, string]> = [
+      [
+        { ...larch, id: 'aggiunto-specie', canonicalName: 'Larix kaempferi', rank: normalizeRank('SPECIES').rank },
+        larix.id
+      ],
+      [{ ...larch, id: 'aggiunto-species', canonicalName: 'Larix gmelinii', rank: 'species' }, larix.id],
+      [{ ...larch, id: 'aggiunta-varieta', canonicalName: 'Larix decidua var. polonica', rank: 'variety' }, larch.id]
+    ];
+    const placements: Placement[] = [
+      ...activePlacements(seed.placements),
+      ...added.map(([node, parentId], index) => ({
+        id: `aggiunta-${index}`,
+        childId: node.id,
+        parentId,
+        order: index + 1,
+        status: 'active' as const,
+        sourceIds: [],
+        createdAt: node.createdAt
+      }))
+    ];
+    const visual = buildBinaryCladogram([...seed.nodes, ...added.map(([node]) => node)], placements);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      const speciesColumn = layout.occupiedColumns.find((column) => column.rankKey === 'specie')!;
+      expect(speciesColumn.nodeIds, appearance).toEqual(
+        expect.arrayContaining([larch.id, 'aggiunto-specie', 'aggiunto-species'])
+      );
+      expect(layout.positions['aggiunto-specie'].x, appearance).toBe(layout.positions[larch.id].x);
+      expect(layout.positions['aggiunto-species'].x, appearance).toBe(layout.positions[larch.id].x);
+      const subspeciesColumn = layout.occupiedColumns.find((column) => column.rankKey === 'sottospecie')!;
+      expect(subspeciesColumn.nodeIds, appearance).toContain('aggiunta-varieta');
+      // No unranked column is inserted for them.
+      const backboneCount = (columns: CladogramGeometry['occupiedColumns']) =>
+        columns.filter((column) => column.key.startsWith('backbone-')).length;
+      expect(backboneCount(layout.occupiedColumns), appearance).toBe(
+        backboneCount(geometryFor(appearance).occupiedColumns)
+      );
       expectRightward(layout, visual, appearance);
     }
   });

@@ -2,6 +2,8 @@ import Dexie, { type EntityTable } from 'dexie';
 import { createAlignedIndex, posterLayoutIssue } from './cladogram';
 import curatedEnrichmentJson from './data/curated-enrichment.json';
 import seedJson from './data/seed.json';
+import { nextChildOrder } from './domain';
+import { isPosterRankKey, normalizeRank } from './ranks';
 import { BUNDLED_TAG_DEFINITIONS, BUNDLED_TAG_THEMES, cleanTagLabel, TAG_CATALOG_VERSION, tagSlug } from './tags';
 import type {
   AppMeta,
@@ -330,9 +332,32 @@ export async function getOrCreatePosterLayout(database = db): Promise<LayoutStat
   return fallback;
 }
 
+/**
+ * Brings ranks stored in a source's vocabulary back to the Poster's keys: taxa
+ * added before ranks were normalised kept Open Tree's or GBIF's ranks
+ * ('species', 'no rank'), which the layout cannot place. The source's spelling
+ * moves to `sourceRank`. Idempotent: rows that already hold a Poster key, like
+ * every seed row, are left untouched. Returns the number of rows rewritten.
+ */
+export async function normalizeStoredRanks(database = db): Promise<number> {
+  const isStale = (node: ScientificNode) => node.kind !== 'branch' && !isPosterRankKey(node.rank);
+  // On most starts nothing is stale: a read-only scan spares the write lock.
+  if (!(await database.nodes.filter(isStale).first())) return 0;
+  return database.transaction('rw', database.nodes, async () => {
+    const stale = (await database.nodes.toArray()).filter(isStale);
+    for (const node of stale) {
+      const { rank, kind, sourceRank } = normalizeRank(node.rank);
+      const originalRank = node.sourceRank ?? sourceRank;
+      await database.nodes.update(node.id, { rank, kind, ...(originalRank ? { sourceRank: originalRank } : {}) });
+    }
+    return stale.length;
+  });
+}
+
 export async function ensureSeeded(database = db): Promise<void> {
   const seeded = await database.appMeta.get('seeded');
   if (seeded) {
+    await normalizeStoredRanks(database);
     await syncBundledScientificReview(database);
     await ensureBundledTagCatalog(database);
     return;
@@ -417,8 +442,8 @@ export async function validatePlacementChange(
     return { valid: false, reason: 'Taxon o genitore non trovato.', impactedDescendants };
   }
   const rankIndex = new Map(seed.ranks.map((rank) => [rank.key, rank.index]));
-  const nodeRank = node.rank ? rankIndex.get(node.rank) : undefined;
-  const parentRank = parent.rank ? rankIndex.get(parent.rank) : undefined;
+  const nodeRank = node.rank ? rankIndex.get(normalizeRank(node.rank).rank) : undefined;
+  const parentRank = parent.rank ? rankIndex.get(normalizeRank(parent.rank).rank) : undefined;
   if (nodeRank != null && parentRank != null && nodeRank >= 2 && parentRank >= nodeRank) {
     return {
       valid: false,
@@ -473,14 +498,13 @@ export async function validatePlacementChange(
   // proposal only when the current tree can still be drawn, so a problem that
   // already exists elsewhere is not blamed on it. The checks above cover every
   // failure known for a drawable tree, so this rejection is purely defensive.
-  const current = placements.find((placement) => placement.childId === nodeId);
   const hypothetical: Placement[] = [
     ...placements.filter((placement) => placement.childId !== nodeId),
     {
       id: `proposta:${nodeId}`,
       childId: nodeId,
       parentId: proposedParentId,
-      order: current?.order ?? 0,
+      order: nextChildOrder(placements, proposedParentId),
       status: 'local_override',
       sourceIds: [],
       createdAt: new Date().toISOString()
@@ -546,12 +570,15 @@ export async function applyPlacementProposal(
         url: input.sourceUrl.trim(),
         accessedAt: now
       });
+      // Appended after the new siblings, instead of reusing an order that
+      // belonged among the old ones and may tie with a new sibling.
+      const siblings = await database.placements.where('parentId').equals(input.proposedParentId).toArray();
       await database.placements.update(current.id, { status: 'replaced', replacedAt: now });
       await database.placements.add({
         id: crypto.randomUUID(),
         childId: input.nodeId,
         parentId: input.proposedParentId,
-        order: current.order,
+        order: nextChildOrder(siblings, input.proposedParentId),
         status: 'local_override',
         sourceIds: [sourceId],
         createdAt: now

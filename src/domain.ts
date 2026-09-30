@@ -1,3 +1,4 @@
+import { posterRankOf } from './ranks';
 import type { Placement, ScientificNode } from './types';
 
 export function activePlacements(placements: Placement[]): Placement[] {
@@ -14,6 +15,14 @@ export function buildRelations(placements: Placement[]) {
     children.set(placement.parentId, list);
   }
   return { children, parent };
+}
+
+/** Order that appends a new child after the active children of `parentId`. */
+export function nextChildOrder(placements: Placement[], parentId: string): number {
+  const orders = activePlacements(placements)
+    .filter((placement) => placement.parentId === parentId)
+    .map((placement) => placement.order);
+  return orders.length ? Math.max(...orders) + 1 : 0;
 }
 
 export function visibleNodeIds(options: {
@@ -41,7 +50,9 @@ export function visibleNodeIds(options: {
   }
 
   if (options.rankFilter) {
-    const matches = new Set(options.nodes.filter((node) => node.rank === options.rankFilter).map((node) => node.id));
+    const matches = new Set(
+      options.nodes.filter((node) => posterRankOf(node) === options.rankFilter).map((node) => node.id)
+    );
     const keep = new Set<string>();
     for (const id of matches) {
       if (!visible.has(id)) continue;

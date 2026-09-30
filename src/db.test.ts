@@ -1,9 +1,11 @@
 import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ScientificNode } from './types';
 import {
   applyPlacementProposal,
   ensureSeeded,
   getOrCreatePosterLayout,
+  normalizeStoredRanks,
   PhyllaDatabase,
   restoreImportedPlacement,
   saveTaxonTagSelection,
@@ -282,6 +284,53 @@ describe('database locale', () => {
     expect((await database.appMeta.get('curatedEnrichmentSkippedIds'))?.value).toContain(pilea.id);
   });
 
+  it('riporta al vocabolario del Poster i ranghi salvati come li scrive una fonte, una sola volta', async () => {
+    expect(await normalizeStoredRanks(database)).toBe(0);
+    const added = (id: string, kind: ScientificNode['kind'], rank: string | null): ScientificNode => ({
+      ...byName('Larix decidua'),
+      id,
+      kind,
+      rank,
+      canonicalName: id
+    });
+    await database.nodes.bulkAdd([
+      added('aggiunto-specie', 'taxon', 'species'),
+      added('aggiunto-senza-rango', 'taxon', 'no rank'),
+      added('aggiunto-clade', 'clade', null),
+      added('aggiunta-varieta', 'taxon', 'variety'),
+      added('aggiunto-genere', 'taxon', 'GENUS')
+    ]);
+
+    expect(await normalizeStoredRanks(database)).toBe(5);
+    const stored = await database.nodes.bulkGet([
+      'aggiunto-specie',
+      'aggiunto-senza-rango',
+      'aggiunto-clade',
+      'aggiunta-varieta',
+      'aggiunto-genere'
+    ]);
+    expect(stored.map((node) => [node?.kind, node?.rank, node?.sourceRank])).toEqual([
+      ['taxon', 'specie', 'species'],
+      ['clade', 'clade', 'no rank'],
+      ['clade', 'clade', undefined],
+      ['taxon', 'sottospecie', 'variety'],
+      ['taxon', 'genere', 'genus']
+    ]);
+
+    const snapshot = await database.nodes.toArray();
+    expect(await normalizeStoredRanks(database)).toBe(0);
+    expect(await database.nodes.toArray()).toEqual(snapshot);
+    for (const node of seed.nodes) {
+      expect((await database.nodes.get(node.id))?.rank, node.id).toBe(node.rank);
+    }
+  });
+
+  it('normalizza i ranghi salvati all’avvio di un database già inizializzato', async () => {
+    await database.nodes.add({ ...byName('Larix decidua'), id: 'aggiunto-prima', rank: 'species' });
+    await ensureSeeded(database);
+    expect(await database.nodes.get('aggiunto-prima')).toMatchObject({ rank: 'specie', sourceRank: 'species' });
+  });
+
   it('ricrea il layout Poster predefinito quando manca', async () => {
     await database.layoutStates.delete('poster');
     const layout = await getOrCreatePosterLayout(database);
@@ -312,6 +361,19 @@ describe('database locale', () => {
     expect(validation.reason).toMatch(/rango tassonomico superiore/i);
   });
 
+  it('confronta i ranghi nel vocabolario del Poster anche su righe scritte come nella fonte', async () => {
+    // Rows added before ranks were normalised, not yet rewritten by a start-up.
+    await database.nodes.bulkAdd([
+      { ...byName('Larix'), id: 'genere-della-fonte', canonicalName: 'Genus fontis', rank: 'GENUS' },
+      { ...byName('Larix decidua'), id: 'specie-della-fonte', canonicalName: 'Species fontis', rank: 'species' }
+    ]);
+    const validation = await validatePlacementChange('genere-della-fonte', 'specie-della-fonte', database);
+    expect(validation).toMatchObject({
+      valid: false,
+      reason: 'Il genitore deve appartenere a un rango tassonomico superiore.'
+    });
+  });
+
   it('rifiuta gli spostamenti che il Poster non potrebbe disegnare', async () => {
     const cladeUnderGenus = await validatePlacementChange(byName('Gimnosperme').id, byName('Monstera').id, database);
     expect(cladeUnderGenus).toMatchObject({ valid: false, impactedDescendants: 25 });
@@ -330,6 +392,16 @@ describe('database locale', () => {
     const classUnderClade = await validatePlacementChange(byName('Cycadopsida').id, byName('rosidi').id, database);
     expect(classUnderClade.valid).toBe(false);
     expect(classUnderClade.reason).toMatch(/sotto rosidi, che nel Poster discende da Angiosperme/);
+  });
+
+  it('accoda il taxon spostato dopo i figli del nuovo genitore', async () => {
+    // Larix decidua had order 0 under Larix; Pinaceae already has Larix at 0.
+    await move('Larix decidua', 'Pinaceae');
+    const override = await database.placements
+      .where('[childId+status]')
+      .equals([byName('Larix decidua').id, 'local_override'])
+      .first();
+    expect(override).toMatchObject({ parentId: byName('Pinaceae').id, order: 1 });
   });
 
   it('accetta lo spostamento di un clade sotto un altro clade disegnabile', async () => {

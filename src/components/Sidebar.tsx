@@ -5,6 +5,7 @@ import { db, seed } from '../db';
 import { matchesNode, normalizeSearch } from '../domain';
 import { matchRange } from '../highlight';
 import type { PresenceState } from '../hooks/usePresence';
+import { posterRankOf } from '../ranks';
 import { useUiStore } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
 
@@ -52,7 +53,9 @@ export function Sidebar({
   );
 
   const results = useMemo(() => {
-    const eligible = nodes.filter((node) => node.kind !== 'branch' && (!rankFilter || node.rank === rankFilter));
+    const eligible = nodes.filter(
+      (node) => node.kind !== 'branch' && (!rankFilter || posterRankOf(node) === rankFilter)
+    );
     if (!query.trim())
       return eligible
         .filter((node) => node.verificationStatus !== 'verified_source')

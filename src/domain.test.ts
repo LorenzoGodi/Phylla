@@ -111,6 +111,23 @@ describe('dataset migrato', () => {
     );
   });
 
+  it('filtra per rango anche un taxon salvato con il rango della fonte', () => {
+    const larix = seed.nodes.find((node) => node.canonicalName === 'Larix')!;
+    const added = {
+      ...seed.nodes.find((node) => node.canonicalName === 'Larix decidua')!,
+      id: 'aggiunto',
+      rank: 'species'
+    };
+    const placement = { ...seed.placements[0], id: 'aggiunto-sotto-larix', parentId: larix.id, childId: added.id };
+    const visible = visibleNodeIds({
+      nodes: [...seed.nodes, added],
+      placements: [...seed.placements, placement],
+      collapsedIds: [],
+      rankFilter: 'specie'
+    });
+    expect(visible.has(added.id)).toBe(true);
+  });
+
   it('gestisce senza perdere nodi una fixture da oltre 1.000 taxa', () => {
     const nodes = Array.from({ length: 1_001 }, (_, index) => ({
       ...seed.nodes[0],

@@ -1,3 +1,4 @@
+import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, RankDefinition, ScientificNode } from './types';
 import { SOURCE_BACKED_RESOLUTIONS, type ResolutionTree, type SourceBackedResolution } from './scientific-resolutions';
 
@@ -444,7 +445,8 @@ export function cladogramNodeHeight(node: ScientificNode, metrics = METRICS.deta
  * Poster column of a node: the index of its formal rank from CLASSE onwards,
  * or null for flexible nodes (clades, junctions, unknown or higher ranks) that
  * the solver slots between the aligned columns. Shared with the placement
- * validator so both agree on where a subtree can be drawn.
+ * validator so both agree on where a subtree can be drawn. Ranks stored in a
+ * source's vocabulary ('species') are read as their Poster key ('specie').
  */
 export function createAlignedIndex(ranks: RankDefinition[]): (node: ScientificNode) => number | null {
   const rankIndex = new Map(ranks.map((rank) => [rank.key, rank.index]));
@@ -456,7 +458,9 @@ export function createAlignedIndex(ranks: RankDefinition[]): (node: ScientificNo
     // `clade` everywhere else in the application.
     if (node.canonicalName === 'Angiosperme') return classIndex;
     if (node.kind === 'branch' || node.kind === 'clade' || !node.rank) return null;
-    const index = rankIndex.get(node.rank);
+    const { rank, kind } = normalizeRank(node.rank);
+    if (kind === 'clade') return null;
+    const index = rankIndex.get(rank);
     return index != null && index >= 2 ? index : null;
   };
 }

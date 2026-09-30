@@ -1,10 +1,13 @@
 import { z } from 'zod';
-import { db } from './db';
-import { buildRelations, normalizeSearch } from './domain';
+import { posterLayoutIssue } from './cladogram';
+import { db, seed } from './db';
+import { buildRelations, nextChildOrder, normalizeSearch } from './domain';
+import { normalizeRank } from './ranks';
 import type {
   AuditCategory,
   AuditResult,
   Placement,
+  ResolvedLineageItem,
   ResolvedTaxon,
   ScientificNode,
   SourceRecord,
@@ -15,6 +18,9 @@ const OPEN_TREE = 'https://api.opentreeoflife.org/v3';
 const GBIF = 'https://api.gbif.org/v2/species/match';
 export const COL_XR_CHECKLIST_KEY = '7ddf754f-d193-4cc9-b351-99906754a03b';
 const CACHE_DAYS = 30;
+// v2: ranks in the Poster's vocabulary and lineages always root first. Entries
+// cached under older keys are never read again and expire on their own.
+const RESOLVE_CACHE_PREFIX = 'resolve:v2:';
 
 const candidateSchema = z
   .object({
@@ -92,8 +98,25 @@ function unwrapMatch(payload: unknown) {
   return parsed.results[0]?.matches ?? [];
 }
 
+const ROOT_SIDE_NAMES = new Set(['life', 'cellular organisms', 'eukaryota']);
+const PLACEHOLDER_ANCESTORS = new Set(['life', 'cellular organisms']);
+
+/**
+ * Open Tree lists a `taxon_info` lineage parent first, up to 'life'. The order
+ * is read from the lineage itself rather than from the rank of its first item:
+ * a genus whose parent is a tribe or a family under an unranked clade starts
+ * with a rank that says nothing about direction. Only a lineage that visibly
+ * starts at the root is kept as it is.
+ */
+function rootFirst<T extends { name: string; rank?: string | null }>(lineage: T[]): T[] {
+  const rootSide = (item: T | undefined) =>
+    item != null &&
+    (ROOT_SIDE_NAMES.has(normalizeSearch(item.name)) || /^(domain|superkingdom|kingdom)$/i.test(item.rank ?? ''));
+  return rootSide(lineage[0]) && !rootSide(lineage.at(-1)) ? [...lineage] : [...lineage].reverse();
+}
+
 export async function resolveTaxon(candidate: TaxonCandidate, signal?: AbortSignal): Promise<ResolvedTaxon> {
-  const cacheKey = `resolve:${normalizeSearch(candidate.name)}`;
+  const cacheKey = `${RESOLVE_CACHE_PREFIX}${normalizeSearch(candidate.name)}`;
   const cached = await db.lookupCache.get(cacheKey);
   if (cached && new Date(cached.expiresAt) > new Date()) return cached.payload as ResolvedTaxon;
 
@@ -168,26 +191,22 @@ export async function resolveTaxon(candidate: TaxonCandidate, signal?: AbortSign
     normalizeSearch(canonicalName) !== normalizeSearch(taxonInfo.name)
       ? `Catalogue of Life propone “${canonicalName}”, Open Tree “${taxonInfo.name}”.`
       : null;
-  const lineage = [...(taxonInfo.lineage ?? [])]
-    .filter((item) => !['life', 'cellular organisms'].includes(normalizeSearch(item.name)))
-    .map((item) => ({
+  const lineage = rootFirst(taxonInfo.lineage ?? [])
+    .filter((item) => !PLACEHOLDER_ANCESTORS.has(normalizeSearch(item.name)))
+    .map((item): ResolvedLineageItem => ({
       name: item.name,
-      rank: item.rank ?? null,
+      rank: normalizeRank(item.rank).rank,
+      sourceRank: item.rank?.trim().toLowerCase() || null,
       ottId: String(item.ott_id)
     }));
-  if (
-    lineage.length > 1 &&
-    /species|genus|family|order/i.test(lineage[0].rank ?? '') &&
-    /domain|kingdom/i.test(lineage.at(-1)?.rank ?? '')
-  ) {
-    lineage.reverse();
-  }
+  const sourceRank = (acceptedUsage?.rank || taxonInfo.rank)?.trim().toLowerCase() || null;
 
   const resolved: ResolvedTaxon = {
     candidate,
     canonicalName,
     authorship: acceptedUsage?.authorship ?? null,
-    rank: (acceptedUsage?.rank || taxonInfo.rank || null)?.toLowerCase() ?? null,
+    rank: normalizeRank(sourceRank).rank,
+    sourceRank,
     accepted: acceptedUsage?.status === 'ACCEPTED' || Boolean(gbif.acceptedUsage),
     ambiguous: matches.length !== 1 || Boolean(matches[0]?.is_approximate_match),
     lineage,
@@ -204,6 +223,12 @@ export async function resolveTaxon(candidate: TaxonCandidate, signal?: AbortSign
   return resolved;
 }
 
+/**
+ * Adds a resolved taxon under its nearest ancestor already in the tree and
+ * creates the missing ancestors in between. Ranks are stored in the Poster's
+ * vocabulary, and the prospective tree is laid out before anything is saved:
+ * an addition the Poster could not draw is refused instead of persisted.
+ */
 export async function addResolvedTaxon(resolved: ResolvedTaxon): Promise<string> {
   if (resolved.ambiguous) throw new Error('La corrispondenza è ambigua e richiede revisione');
   if (resolved.conflict) throw new Error(resolved.conflict);
@@ -216,25 +241,36 @@ export async function addResolvedTaxon(resolved: ResolvedTaxon): Promise<string>
     .first();
   if (existing) return existing.id;
 
-  const allNodes = await db.nodes.toArray();
+  const [allNodes, placements] = await Promise.all([
+    db.nodes.toArray(),
+    db.placements.where('status').anyOf('active', 'local_override').toArray()
+  ]);
   const byOtt = new Map(allNodes.filter((node) => node.externalIds.ott).map((node) => [node.externalIds.ott, node]));
   const byName = new Map(
     allNodes.filter((node) => node.canonicalName).map((node) => [normalizeSearch(node.canonicalName!), node])
   );
-  const lineage = resolved.lineage.filter(
-    (item) => !['life', 'cellular organisms'].includes(normalizeSearch(item.name))
-  );
-  let parent: ScientificNode | undefined;
-  let startIndex = -1;
-  for (let index = 0; index < lineage.length; index += 1) {
-    const ancestor = lineage[index];
-    const match = byOtt.get(ancestor.ottId) ?? byName.get(normalizeSearch(ancestor.name));
-    if (match) {
-      parent = match;
-      startIndex = index + 1;
-    }
-  }
+  const localMatch = (ancestor: ResolvedLineageItem) =>
+    byOtt.get(ancestor.ottId) ?? byName.get(normalizeSearch(ancestor.name));
+  const lineage = resolved.lineage.filter((item) => !PLACEHOLDER_ANCESTORS.has(normalizeSearch(item.name)));
+  // The lineage is root first, so the last ancestor found locally is the nearest.
+  let startIndex = 0;
+  lineage.forEach((ancestor, index) => {
+    if (localMatch(ancestor)) startIndex = index + 1;
+  });
+  const parent = startIndex ? localMatch(lineage[startIndex - 1]) : undefined;
   if (!parent) throw new Error('Nessun antenato della linea proposta è presente nell’albero locale');
+  // Safety net for a lineage read in the wrong direction: the root of the
+  // local tree is the nearest ancestor only when no other one is present. Read
+  // that way round, the first other ancestor found locally is the nearest.
+  const nearer = buildRelations(placements).parent.has(parent.id)
+    ? undefined
+    : lineage.map(localMatch).find((match) => match && match.id !== parent.id);
+  if (nearer) {
+    throw new Error(
+      `La linea proposta collegherebbe ${resolved.canonicalName} alla radice ${parent.canonicalName}, ` +
+        `ma l’antenato più vicino già presente nell’albero è ${nearer.canonicalName ?? nearer.id}.`
+    );
+  }
 
   const now = new Date().toISOString();
   const openTreeSource: SourceRecord = {
@@ -257,18 +293,36 @@ export async function addResolvedTaxon(resolved: ResolvedTaxon): Promise<string>
   };
   const newNodes: ScientificNode[] = [];
   const newPlacements: Placement[] = [];
+  // Each new node goes after the children its parent already has.
+  const placeUnder = (parentId: string, node: ScientificNode, sourceIds: string[]) => {
+    newNodes.push(node);
+    newPlacements.push({
+      id: crypto.randomUUID(),
+      childId: node.id,
+      parentId,
+      order: nextChildOrder([...placements, ...newPlacements], parentId),
+      status: 'active',
+      sourceIds,
+      createdAt: now
+    });
+  };
+  // Derived from the source's spelling rather than from the Poster key, which
+  // on its own would lose `sourceRank`. Without a source rank, the key decides.
+  const rankFields = (item: { rank: string; sourceRank?: string | null }) => {
+    const { rank, kind, sourceRank } = normalizeRank(item.sourceRank ?? item.rank);
+    return { kind, rank, ...(sourceRank ? { sourceRank } : {}) };
+  };
   let currentParent = parent;
 
   for (const ancestor of lineage.slice(startIndex)) {
-    const already = byOtt.get(ancestor.ottId) ?? byName.get(normalizeSearch(ancestor.name));
+    const already = localMatch(ancestor);
     if (already) {
       currentParent = already;
       continue;
     }
     const node: ScientificNode = {
       id: crypto.randomUUID(),
-      kind: ancestor.rank ? 'taxon' : 'clade',
-      rank: ancestor.rank?.toLowerCase() ?? null,
+      ...rankFields(ancestor),
       canonicalName: ancestor.name,
       authorship: null,
       commonNames: [],
@@ -279,24 +333,14 @@ export async function addResolvedTaxon(resolved: ResolvedTaxon): Promise<string>
       createdAt: now,
       updatedAt: now
     };
-    newNodes.push(node);
-    newPlacements.push({
-      id: crypto.randomUUID(),
-      childId: node.id,
-      parentId: currentParent.id,
-      order: 999,
-      status: 'active',
-      sourceIds: [openTreeSource.id],
-      createdAt: now
-    });
+    placeUnder(currentParent.id, node, [openTreeSource.id]);
     currentParent = node;
     byOtt.set(ancestor.ottId, node);
   }
 
   const target: ScientificNode = {
     id: crypto.randomUUID(),
-    kind: 'taxon',
-    rank: resolved.rank,
+    ...rankFields(resolved),
     canonicalName: resolved.canonicalName,
     authorship: resolved.authorship,
     commonNames: [],
@@ -307,16 +351,15 @@ export async function addResolvedTaxon(resolved: ResolvedTaxon): Promise<string>
     createdAt: now,
     updatedAt: now
   };
-  newNodes.push(target);
-  newPlacements.push({
-    id: crypto.randomUUID(),
-    childId: target.id,
-    parentId: currentParent.id,
-    order: 999,
-    status: 'active',
-    sourceIds: [openTreeSource.id, colSource.id],
-    createdAt: now
-  });
+  placeUnder(currentParent.id, target, [openTreeSource.id, colSource.id]);
+
+  // As for a move in the Inspector, the addition is blamed only when the
+  // current tree can still be drawn.
+  const issue = posterLayoutIssue([...allNodes, ...newNodes], [...placements, ...newPlacements], seed.ranks);
+  if (issue && !posterLayoutIssue(allNodes, placements, seed.ranks)) {
+    const detail = issue.description.charAt(0).toLocaleLowerCase('it') + issue.description.slice(1);
+    throw new Error(`L’aggiunta di ${resolved.canonicalName} non si può disegnare nel Poster: ${detail}`);
+  }
 
   await db.transaction('rw', [db.nodes, db.placements, db.sources], async () => {
     await db.sources.bulkAdd([openTreeSource, colSource]);
@@ -371,9 +414,10 @@ export async function runScientificAudit(options: {
           ) {
             category = 'synonym';
             summary = resolved.conflict ?? `Nome accettato proposto: ${resolved.canonicalName}`;
-          } else if (resolved.rank && node.rank && resolved.rank !== node.rank.toLowerCase()) {
+          } else if (resolved.sourceRank && node.rank && resolved.rank !== normalizeRank(node.rank).rank) {
+            // Both sides in the Poster's vocabulary: GBIF's 'SPECIES' confirms a local 'specie'.
             category = 'rank_changed';
-            summary = `Rango locale “${node.rank}”, fonte “${resolved.rank}”.`;
+            summary = `Rango locale “${node.rank}”, fonte “${resolved.rank}” (${resolved.sourceRank}).`;
           } else {
             const parentNode = parent.has(node.id) ? nodeById.get(parent.get(node.id)!) : undefined;
             if (

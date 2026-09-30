@@ -149,7 +149,12 @@ export function AddTaxonDialog({ onClose, onAdded }: { onClose: () => void; onAd
               <dl className="detail-grid">
                 <div>
                   <dt>Rango</dt>
-                  <dd>{resolved.rank || 'non classificato'}</dd>
+                  <dd>
+                    {resolved.rank}
+                    {resolved.sourceRank && resolved.sourceRank !== resolved.rank && (
+                      <small className="detail-grid__source">fonte: {resolved.sourceRank}</small>
+                    )}
+                  </dd>
                 </div>
                 <div>
                   <dt>Stato</dt>
@@ -170,12 +175,12 @@ export function AddTaxonDialog({ onClose, onAdded }: { onClose: () => void; onAd
               <ol className="lineage-list">
                 {resolved.lineage.slice(-12).map((ancestor) => (
                   <li key={ancestor.ottId}>
-                    <span>{ancestor.rank || 'clade'}</span>
+                    <span>{ancestor.rank}</span>
                     <strong>{ancestor.name}</strong>
                   </li>
                 ))}
                 <li className="is-target">
-                  <span>{resolved.rank || 'taxon'}</span>
+                  <span>{resolved.rank}</span>
                   <strong>{resolved.canonicalName}</strong>
                 </li>
               </ol>

@@ -1,6 +1,6 @@
 import { exportDB, importInto, peakImportFile, type DexieExportJsonMeta } from 'dexie-export-import';
 import { z } from 'zod';
-import { DATABASE_VERSION, db } from './db';
+import { DATABASE_VERSION, db, normalizeStoredRanks } from './db';
 
 const metaSchema = z.object({
   formatName: z.literal('dexie'),
@@ -152,5 +152,7 @@ export async function restoreBackup(file: Blob): Promise<BackupSummary> {
     overwriteValues: true,
     noTransaction: false
   });
+  // A backup may predate rank normalisation; the Poster reads only its own keys.
+  await normalizeStoredRanks();
   return summary;
 }

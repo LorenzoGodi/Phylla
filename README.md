@@ -69,6 +69,17 @@ con **Ripristina collocazione importata**: il taxon torna alla collocazione
 importata e allo stato di verifica che aveva prima degli spostamenti, e riceve di
 nuovo questi aggiornamenti.
 
+Un taxon aggiunto con **Aggiungi taxon** riceve il rango nel vocabolario del
+Poster: `SPECIES` di GBIF diventa **specie**, `tribe` di Open Tree **tribù**,
+varietà e forme usano la colonna **SOTTOSPECIE**, mentre i gruppi senza una
+colonna propria (sottoclassi, ranghi assenti) diventano clade. Il rango scritto
+dalla fonte resta registrato sul taxon: l’anteprima lo indica sotto il rango e
+l’Inspector lo mostra come **Rango nella fonte**. Il nuovo taxon si aggancia
+all’antenato più vicino già presente nell’albero, dopo i fratelli esistenti, e
+l’aggiunta è rifiutata se il Poster non può disegnarla. I taxa aggiunti con
+versioni precedenti vengono riportati allo stesso vocabolario all’avvio e dopo
+un ripristino.
+
 Anche l’arricchimento curato è additivo sui database esistenti: i nomi comuni
 sono uniti senza duplicati e una nota viene sostituita soltanto se è ancora
 vuota o coincide con il valore di partenza. Una nota personale divergente resta

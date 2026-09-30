@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { importInto } from 'dexie-export-import';
 import { createBackup, inspectBackup, restoreBackup } from './backup';
 import { db, ensureSeeded, saveTaxonTagSelection, seed } from './db';
@@ -95,6 +95,34 @@ describe('backup Phylla', () => {
     expect(await db.placements.count()).toBe(seed.stats.placements);
     expect((await db.placements.get(placementOf(seed.placements, 'Pinaceae').id))?.parentId).toBe(idOf('Pinales'));
     expect((await db.layoutStates.get('poster'))?.collapsedIds).toEqual([]);
+  });
+
+  it('ripristina un backup con ranghi scritti come nella fonte nel vocabolario del Poster', async () => {
+    // A taxon added before ranks were normalised, saved in the backup as such.
+    const larch = seed.nodes.find((node) => node.canonicalName === 'Larix decidua')!;
+    await db.nodes.add({ ...larch, id: 'aggiunto-prima', canonicalName: 'Larix kaempferi', rank: 'species' });
+    await db.placements.add({
+      ...placementOf(seed.placements, 'Larix decidua'),
+      id: 'aggiunto-prima-sotto-larix',
+      childId: 'aggiunto-prima',
+      order: 1
+    });
+    const backup = await createBackup();
+
+    // restoreBackup first downloads a safety copy; jsdom cannot follow the link.
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await restoreBackup(backup);
+      expect(click).toHaveBeenCalledOnce();
+    } finally {
+      click.mockRestore();
+    }
+    expect(await db.nodes.get('aggiunto-prima')).toMatchObject({
+      kind: 'taxon',
+      rank: 'specie',
+      sourceRank: 'species'
+    });
+    expect(await db.nodes.count()).toBe(seed.stats.nodes + 1);
   });
 
   it('esegue un round-trip atomico conservando tutte le tabelle', async () => {

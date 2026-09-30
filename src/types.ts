@@ -1,3 +1,5 @@
+import type { PosterRankKey } from './ranks';
+
 export type ViewMode = 'overview' | 'poster' | 'focus';
 export type NodeAppearance = 'compact' | 'detailed';
 export type NodeKind = 'taxon' | 'clade' | 'branch';
@@ -9,7 +11,10 @@ export type AuditCategory = 'unchanged' | 'synonym' | 'rank_changed' | 'placemen
 export interface ScientificNode {
   id: string;
   kind: NodeKind;
+  /** A key of the Poster's rank vocabulary (`seed.ranks`), or null for anonymous junctions. */
   rank: string | null;
+  /** The rank as an external source spelled it (e.g. 'species', 'no rank'), when it is not a Poster key. */
+  sourceRank?: string;
   canonicalName: string | null;
   authorship: string | null;
   commonNames: string[];
@@ -223,14 +228,27 @@ export interface TaxonCandidate {
   ottId: string;
 }
 
+export interface ResolvedLineageItem {
+  name: string;
+  /** Poster rank key, as the added node would store it. */
+  rank: PosterRankKey;
+  /** Open Tree's rank in lower case, or null when it gives none. */
+  sourceRank: string | null;
+  ottId: string;
+}
+
 export interface ResolvedTaxon {
   candidate: TaxonCandidate;
   canonicalName: string;
   authorship: string | null;
-  rank: string | null;
+  /** Poster rank key, as the added node would store it. */
+  rank: PosterRankKey;
+  /** The sources' rank in lower case (GBIF first, then Open Tree), or null when neither gives one. */
+  sourceRank: string | null;
   accepted: boolean;
   ambiguous: boolean;
-  lineage: Array<{ name: string; rank: string | null; ottId: string }>;
+  /** Root first: the last item is the nearest ancestor. */
+  lineage: ResolvedLineageItem[];
   gbifPayload: unknown;
   openTreePayload: unknown;
   conflict: string | null;
