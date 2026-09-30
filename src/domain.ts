@@ -17,6 +17,28 @@ export function buildRelations(placements: Placement[]) {
   return { children, parent };
 }
 
+/**
+ * Descendants of `id`, each counted once even in corrupted data with a cycle.
+ * `counts` picks which ones, for example the cards and not anonymous junctions.
+ */
+export function countDescendants(
+  children: ReadonlyMap<string, readonly string[]>,
+  id: string,
+  counts: (id: string) => boolean = () => true
+): number {
+  const seen = new Set([id]);
+  const stack = [...(children.get(id) ?? [])];
+  let total = 0;
+  while (stack.length) {
+    const next = stack.pop()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    if (counts(next)) total += 1;
+    stack.push(...(children.get(next) ?? []));
+  }
+  return total;
+}
+
 /** Order that appends a new child after the active children of `parentId`. */
 export function nextChildOrder(placements: Placement[], parentId: string): number {
   const orders = activePlacements(placements)
@@ -69,6 +91,105 @@ export function visibleNodeIds(options: {
   }
 
   return visible;
+}
+
+/** The part of the tree the Poster draws, in the form `buildBinaryCladogram` and `describeFork` take it. */
+export function visibleTree(options: {
+  nodes: ScientificNode[];
+  placements: Placement[];
+  collapsedIds: string[];
+  rankFilter: string | null;
+}) {
+  const visible = visibleNodeIds(options);
+  const allActivePlacements = activePlacements(options.placements);
+  return {
+    nodes: options.nodes.filter((node) => visible.has(node.id)),
+    placements: allActivePlacements.filter(
+      (placement) => visible.has(placement.childId) && visible.has(placement.parentId)
+    ),
+    allActivePlacements
+  };
+}
+
+/** Each node's scientific parent: a local override wins over the placement it replaced. */
+export function scientificParents(placements: Placement[]): Map<string, string> {
+  const parentByChild = new Map<string, string>();
+  for (const placement of activePlacements(placements)) {
+    if (!parentByChild.has(placement.childId) || placement.status === 'local_override') {
+      parentByChild.set(placement.childId, placement.parentId);
+    }
+  }
+  return parentByChild;
+}
+
+export interface TaxonRelative {
+  node: ScientificNode;
+  /** For an anonymous clade, the named taxa it groups first (its nearest named descendants). */
+  members: ScientificNode[];
+}
+
+export interface TaxonRelations {
+  /** From the root down to the taxon itself. */
+  lineage: ScientificNode[];
+  parent: ScientificNode | null;
+  children: TaxonRelative[];
+  /** The parent's other children. */
+  sisters: TaxonRelative[];
+}
+
+/**
+ * Where a taxon sits in the scientific tree, local overrides included: its path
+ * from the root, its children and its parent's other children, in placement order.
+ */
+export function taxonRelations(nodeId: string, nodes: ScientificNode[], placements: Placement[]): TaxonRelations {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const parentByChild = scientificParents(placements);
+  const childIdsOf = new Map<string, string[]>();
+  for (const placement of activePlacements(placements).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
+    // Only the placement that holds: an overridden one no longer links its child here.
+    if (parentByChild.get(placement.childId) !== placement.parentId) continue;
+    const list = childIdsOf.get(placement.parentId) ?? [];
+    if (!list.includes(placement.childId)) list.push(placement.childId);
+    childIdsOf.set(placement.parentId, list);
+  }
+
+  const membersOf = (id: string): ScientificNode[] => {
+    const members: ScientificNode[] = [];
+    const seen = new Set([id]);
+    const queue = [...(childIdsOf.get(id) ?? [])];
+    while (queue.length) {
+      const next = queue.shift()!;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      const node = nodeById.get(next);
+      if (!node) continue;
+      if (node.kind === 'branch') queue.push(...(childIdsOf.get(next) ?? []));
+      else members.push(node);
+    }
+    return members;
+  };
+  const relativesOf = (ids: string[]): TaxonRelative[] =>
+    ids.flatMap((id) => {
+      const node = nodeById.get(id);
+      return node ? [{ node, members: node.kind === 'branch' ? membersOf(id) : [] }] : [];
+    });
+
+  const lineage: ScientificNode[] = [];
+  const visited = new Set<string>();
+  for (let cursor: string | undefined = nodeId; cursor && !visited.has(cursor); cursor = parentByChild.get(cursor)) {
+    visited.add(cursor);
+    const node = nodeById.get(cursor);
+    if (!node) break;
+    lineage.push(node);
+  }
+
+  const parentId = parentByChild.get(nodeId);
+  return {
+    lineage: lineage.reverse(),
+    parent: (parentId && nodeById.get(parentId)) || null,
+    children: relativesOf(childIdsOf.get(nodeId) ?? []),
+    sisters: relativesOf(parentId ? (childIdsOf.get(parentId) ?? []).filter((id) => id !== nodeId) : [])
+  };
 }
 
 /** The name a card shows. */

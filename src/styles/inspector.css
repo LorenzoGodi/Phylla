@@ -389,3 +389,63 @@ button.lineage-list__row:hover strong {
   background: var(--chip);
   vertical-align: 1px;
 }
+
+/* The facts of the fork below the taxon, one per line (see forkStatusLines). */
+.fork-status span {
+  display: block;
+}
+.fork-status span + span {
+  margin-top: 3px;
+}
+
+/* Children and sisters of the selected taxon: rows like the path's, without its
+   rail, with names in line with the values of the detail list above. */
+.taxon-links {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.taxon-links__row {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+}
+.taxon-links__row span {
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.taxon-links__row strong {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+.taxon-links__row small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-normal);
+}
+button.taxon-links__row {
+  cursor: pointer;
+  transition: background var(--dur) var(--ease);
+}
+button.taxon-links__row:hover {
+  background: var(--bg-inset);
+}
+button.taxon-links__row:hover strong {
+  color: var(--accent-text);
+}
+.taxon-links__more {
+  margin: 4px 0 0 8px;
+}

@@ -208,12 +208,97 @@ const syntheticPlacement = (
 
 function sameCanonicalNames(
   placements: Placement[],
-  nodeById: Map<string, ScientificNode>,
+  nodeById: ReadonlyMap<string, ScientificNode>,
   expected: readonly string[]
 ) {
   const actual = placements.map((placement) => nodeById.get(placement.childId)?.canonicalName ?? '').sort();
   const wanted = [...expected].sort();
   return actual.length === wanted.length && actual.every((name, index) => name === wanted[index]);
+}
+
+interface ForkRule {
+  sourceBacked: SourceBackedResolution | undefined;
+  resolution: VisualResolutionStatus | null;
+  completeness: VisualBranchCompleteness;
+  hiddenChildCount: number;
+}
+
+/**
+ * The one rule for how a parent's drawn children fork. A fork is complete only
+ * for an anonymous clade with exactly its two active children: a named fork
+ * stays partial until a source certifies its child set, even when OpenTree
+ * resolves it. OpenTree resolves only a fork that draws every active child.
+ */
+function classifyFork(
+  parent: ScientificNode,
+  childPlacements: Placement[],
+  activeChildIds: ReadonlySet<string> | undefined,
+  nodeById: ReadonlyMap<string, ScientificNode>
+): ForkRule {
+  const visibleChildIds = new Set(childPlacements.map((placement) => placement.childId));
+  const fullChildIds = activeChildIds ?? visibleChildIds;
+  const hasAllActiveChildren =
+    visibleChildIds.size === fullChildIds.size && [...visibleChildIds].every((childId) => fullChildIds.has(childId));
+  const sourceBacked = hasAllActiveChildren
+    ? SOURCE_BACKED_RESOLUTIONS.find(
+        (candidate) =>
+          candidate.parentCanonicalName === parent.canonicalName &&
+          sameCanonicalNames(childPlacements, nodeById, candidate.childCanonicalNames)
+      )
+    : undefined;
+  return {
+    sourceBacked,
+    resolution: sourceBacked ? 'source_backed' : childPlacements.length > 2 ? 'unresolved' : null,
+    completeness: hasAllActiveChildren && parent.kind === 'branch' && fullChildIds.size === 2 ? 'complete' : 'partial',
+    hiddenChildCount: [...fullChildIds].filter((childId) => !visibleChildIds.has(childId)).length
+  };
+}
+
+/** What the fork below a scientific node says, in the terms the canvas draws it with. */
+export interface ForkDescription {
+  /** Children drawn below the parent: two or more. */
+  childCount: number;
+  /** Active children the current view leaves out (a rank filter). */
+  hiddenChildCount: number;
+  resolution: VisualResolutionStatus | null;
+  completeness: VisualBranchCompleteness;
+  source: SourceBackedResolution['source'] | null;
+  supportingStudies: number | null;
+}
+
+/**
+ * Describes the fork `buildBinaryCladogram` draws below `parentId` from the same
+ * inputs (the visible nodes and placements, and every active placement), or
+ * returns null when fewer than two children are drawn there.
+ */
+export function describeFork(
+  parentId: string,
+  scientificNodes: ScientificNode[],
+  scientificPlacements: Placement[],
+  options: { allActivePlacements?: Placement[] } = {}
+): ForkDescription | null {
+  const nodeById = new Map(scientificNodes.map((node) => [node.id, node]));
+  const parent = nodeById.get(parentId);
+  if (!parent) return null;
+  const childPlacements = scientificPlacements.filter(
+    (placement) => placement.parentId === parentId && nodeById.has(placement.childId)
+  );
+  if (childPlacements.length < 2) return null;
+  const activeChildIds = new Set(
+    (options.allActivePlacements ?? scientificPlacements)
+      .filter((placement) => placement.parentId === parentId)
+      .map((placement) => placement.childId)
+  );
+  const fork = classifyFork(parent, childPlacements, activeChildIds, nodeById);
+  const source = fork.sourceBacked?.source ?? null;
+  return {
+    childCount: childPlacements.length,
+    hiddenChildCount: fork.hiddenChildCount,
+    resolution: fork.resolution,
+    completeness: fork.completeness,
+    source,
+    supportingStudies: source?.supportingStudies ?? null
+  };
 }
 
 /**
@@ -327,19 +412,11 @@ export function buildBinaryCladogram(
       connectLadder(next.id, remaining.slice(1), level + 1, branchCompleteness);
     };
 
-    const visibleChildIds = new Set(childPlacements.map((placement) => placement.childId));
-    const fullChildIds = allChildren.get(parent.id) ?? visibleChildIds;
-    const hasAllActiveChildren =
-      visibleChildIds.size === fullChildIds.size && [...visibleChildIds].every((childId) => fullChildIds.has(childId));
-    const sourceBacked = hasAllActiveChildren
-      ? SOURCE_BACKED_RESOLUTIONS.find(
-          (candidate) =>
-            candidate.parentCanonicalName === parent.canonicalName &&
-            sameCanonicalNames(childPlacements, nodeById, candidate.childCanonicalNames)
-        )
-      : undefined;
-    const branchCompleteness: VisualBranchCompleteness =
-      hasAllActiveChildren && parent.kind === 'branch' && fullChildIds.size === 2 ? 'complete' : 'partial';
+    const {
+      sourceBacked,
+      completeness: branchCompleteness,
+      resolution
+    } = classifyFork(parent, childPlacements, allChildren.get(parent.id), nodeById);
 
     const connectResolvedTree = (
       junctionId: string,
@@ -400,11 +477,17 @@ export function buildBinaryCladogram(
       continue;
     }
 
-    const isPolytomy = childPlacements.length > 2;
+    const isPolytomy = resolution === 'unresolved';
 
     if (parent.kind === 'branch') {
       const visualParent = visualNodeById.get(parent.id);
-      if (visualParent) visualParent.visualBranchCompleteness = branchCompleteness;
+      if (visualParent) {
+        visualParent.visualBranchCompleteness = branchCompleteness;
+        // An anonymous polytomy is itself a junction its children fork from, so
+        // it is marked, as an anonymous source-backed parent is the root of its
+        // resolution above.
+        if (isPolytomy) visualParent.visualResolutionStatus = 'unresolved';
+      }
       if (isPolytomy) {
         connectLadder(parent.id, childPlacements, 0, branchCompleteness);
       } else {

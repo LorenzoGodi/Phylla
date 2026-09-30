@@ -202,6 +202,15 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
   await waitForPoster(page);
 
   await expect(page.locator('.cladogram-legend')).toHaveText(/Ramo parziale · sono mostrati solo alcuni figli/);
+  // One key per encoding on the canvas: the seed has no local override. From
+  // afar, where dashes cannot be read, the key steps back but the text stays legible.
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend.getByRole('listitem')).toHaveText([
+    'Ramo parziale · sono mostrati solo alcuni figli o la copertura non è dimostrata'
+  ]);
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
+  await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '0.55');
+  await expect(legend).toHaveCSS('opacity', '1');
   const partialStaff = page.locator('g[data-branch-completeness="partial"]');
   const completeStaff = page.locator('g[data-branch-completeness="complete"]');
   await expect.poll(() => partialStaff.count()).toBeGreaterThan(0);
@@ -234,6 +243,51 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
       .locator('.react-flow__edge-path')
       .evaluate((path) => !(path as SVGPathElement).style.strokeDasharray)
   ).toBe(true);
+
+  // The key draws what it explains: a partial branch's dash, width, caps and colour.
+  const strokeOf = (element: Element) => {
+    const style = getComputedStyle(element);
+    return {
+      dash: style.strokeDasharray,
+      width: style.strokeWidth,
+      cap: style.strokeLinecap,
+      colour: style.stroke
+    };
+  };
+  const swatch = await legend.locator('.cladogram-legend__swatch line').evaluate(strokeOf);
+  // Near, with nothing selected, so the branches show their own colour.
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinopsida');
+  await page.getByRole('button', { name: /^Pinopsida classe/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'near');
+  await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '1');
+  await expect.poll(() => partialStaff.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(swatch);
+  expect(swatch.dash).not.toBe('none');
+});
+
+test('la legenda resta visibile con i colori forzati', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Solo Chromium emula forced-colors');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  const line = page.locator('.cladogram-legend__swatch line');
+  await expect(line).toHaveCount(1);
+  const { stroke, canvasText, box } = await line.evaluate((element) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'CanvasText';
+    document.body.append(probe);
+    const canvasText = getComputedStyle(probe).color;
+    probe.remove();
+    const { width, height } = element.getBoundingClientRect();
+    return { stroke: getComputedStyle(element).stroke, canvasText, box: { width, height } };
+  });
+  expect(stroke).toBe(canvasText);
+  expect(box.width).toBeGreaterThan(20);
 });
 
 /**
@@ -399,8 +453,20 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
       };
     });
 
+  // The legend keys the amber arms too, with a swatch in their colour.
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend.getByRole('listitem')).toHaveText([
+    /^Ramo parziale · /,
+    'Collocazione locale · override con fonte'
+  ]);
+
   // Far away, with nothing selected, an override keeps its own colour.
   const { tokens } = await strokes();
+  expect(
+    await legend
+      .locator('.cladogram-legend__override .cladogram-legend__swatch line')
+      .evaluate((line) => getComputedStyle(line).stroke)
+  ).toBe(tokens.override);
   expect(tokens.override).not.toBe(tokens.far);
   await expect.poll(strokes, { timeout: 10_000 }).toMatchObject({
     lod: 'far',
@@ -962,8 +1028,13 @@ test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async
 
   const family = page.locator('article[aria-label="Pinaceae"]');
   const before = await family.boundingBox();
+  // Each control names its taxon, and once collapsed, what it hides (Larix and Larix decidua).
+  await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toHaveAccessibleName('Comprimi ramo Pinaceae');
   await family.getByRole('button', { name: 'Comprimi ramo' }).click();
   await expect(family.getByRole('button', { name: 'Espandi ramo' })).toBeVisible();
+  await expect(family.getByRole('button', { name: 'Espandi ramo' })).toHaveAccessibleName(
+    'Espandi ramo Pinaceae, 2 taxa nascosti'
+  );
   await expect(page.locator('article[aria-label="Larix decidua"]')).toHaveCount(0);
   await page.waitForTimeout(800);
   const after = await family.boundingBox();
@@ -1049,6 +1120,120 @@ test('la ricerca si usa da tastiera e il percorso porta agli antenati', async ({
   await expect.poll(() => page.locator('.react-flow__edge.is-lineage').count()).toBeGreaterThan(3);
 });
 
+test('l’inspector descrive la diramazione e porta ai figli e agli altri figli', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // Branches and junctions carry how their fork is resolved, as hooks for styles and tests.
+  for (const resolution of ['unresolved', 'source_backed']) {
+    await expect
+      .poll(() => page.locator(`.react-flow__edge g[data-resolution="${resolution}"]`).count())
+      .toBeGreaterThan(0);
+    await expect.poll(() => page.locator(`.branch-node[data-resolution="${resolution}"]`).count()).toBeGreaterThan(0);
+  }
+
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinopsida');
+  await page.getByRole('button', { name: /^Pinopsida classe/ }).click();
+  const inspector = page.locator('.inspector');
+  await expect(inspector.getByRole('heading', { name: 'Pinopsida', exact: true })).toBeVisible();
+  const details = inspector.locator('.detail-list');
+  // OpenTree resolves the fork, which stays partial: nothing certifies its child set.
+  await expect(details).toContainText(
+    /Diramazione\s*Ramo parziale · copertura dei figli non dimostrata\s*Risoluzione OpenTree synth\s16\.1 · 6\sstudi/
+  );
+  await expect(details).toContainText(/Tipo\s*Taxon/);
+  await expect(inspector.locator('.lineage-list [aria-current="location"]')).toContainText('Pinopsida');
+  const children = inspector.getByRole('list', { name: 'Figli di Pinopsida nella collezione' });
+  await expect(children.getByRole('button')).toHaveText([/Pinales$/, /Araucariales$/, /Cupressales$/]);
+  const sisters = inspector.getByRole('list', { name: 'Altri figli di Gimnosperme' });
+  await expect(sisters.getByRole('button')).toHaveText([/Cycadopsida$/, /Ginkgoopsida$/, /Gnetopsida$/]);
+
+  // A child opens in the inspector and in the tree, as an ancestor of the path does.
+  await children.getByRole('button', { name: /Cupressales/ }).click();
+  await expect(inspector.getByRole('heading', { name: 'Cupressales', exact: true })).toBeVisible();
+  await expect(page.locator('.react-flow__node.is-focused article[aria-label="Cupressales"]')).toHaveCount(1);
+  // No-break spaces keep 'synth 16.1' and '5 studi' together.
+  await expect(details).toContainText(/Risoluzione OpenTree synth\u00a016\.1 · 5\u00a0studi/);
+
+  // Gimnosperme's four classes are an unresolved polytomy. The lines state the
+  // facts, exactly, and nothing about how the canvas draws the fork.
+  await inspector.getByRole('button', { name: /Gimnosperme/ }).click();
+  await expect(inspector.getByRole('heading', { name: 'Gimnosperme', exact: true })).toBeVisible();
+  await expect(details.locator('.fork-status > span')).toHaveText([
+    'Ramo parziale · copertura dei figli non dimostrata',
+    'Politomia irrisolta'
+  ]);
+  await expect(details).toContainText(/Tipo\s*Clade/);
+  await expect(
+    inspector.getByRole('list', { name: 'Figli di Gimnosperme nella collezione' }).getByRole('button')
+  ).toHaveCount(4);
+});
+
+test('l’inspector apre su richiesta un elenco lungo di figli', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // Ten more species under Larix, which then has eleven children.
+  await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('phylla');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = database.transaction(['nodes', 'placements'], 'readwrite');
+    const read = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve) => {
+        request.onsuccess = () => resolve(request.result);
+      });
+    const byName = transaction.objectStore('nodes').index('canonicalName');
+    const larix = await read<{ id: string }>(byName.get('Larix'));
+    const species = await read<Record<string, unknown>>(byName.get('Larix decidua'));
+    for (let index = 0; index < 10; index += 1) {
+      transaction
+        .objectStore('nodes')
+        .put({ ...species, id: `e2e-larice-${index}`, canonicalName: `Larix e2e${index}`, note: null });
+      transaction.objectStore('placements').put({
+        id: `e2e-larice-sotto-larix-${index}`,
+        childId: `e2e-larice-${index}`,
+        parentId: larix.id,
+        order: 10 + index,
+        status: 'active',
+        sourceIds: [],
+        createdAt: new Date().toISOString()
+      });
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    database.close();
+  });
+  await page.reload();
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix');
+  await page.getByRole('button', { name: /^Larix genere/ }).click();
+
+  const inspector = page.locator('.inspector');
+  const children = inspector.getByRole('list', { name: 'Figli di Larix nella collezione' });
+  await expect(inspector.getByRole('heading', { name: 'Figli nella collezione (11)' })).toBeVisible();
+  await expect(children.getByRole('button')).toHaveCount(8);
+  await inspector.getByRole('button', { name: 'Mostra tutti (11)' }).press('Enter');
+  await expect(children.getByRole('button')).toHaveCount(11);
+  await expect(inspector.getByRole('button', { name: /^Mostra tutti/ })).toHaveCount(0);
+  // The button is gone, and a keyboard user carries on from the first row it revealed.
+  await expect(children.getByRole('button').nth(8)).toBeFocused();
+
+  // Another taxon starts with its lists capped again.
+  await children.getByRole('button', { name: /Larix e2e9$/ }).click();
+  await expect(inspector.getByRole('heading', { name: 'Larix e2e9', exact: true })).toBeVisible();
+  await expect(inspector.getByRole('list', { name: 'Altri figli di Larix' }).getByRole('button')).toHaveCount(8);
+  await expect(inspector.getByRole('button', { name: 'Mostra tutti (10)' })).toBeVisible();
+});
+
 test('comprimere un clade sotto Angiosperme o filtrare i clade non blocca la tela', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
@@ -1105,7 +1290,7 @@ test('due comprimi nello stesso istante restano entrambi dopo il ricaricamento',
   for (const name of ['Pinaceae', 'Cupressales']) {
     await expect(page.locator(`article[aria-label="${name}"] .node-collapse`)).toHaveAttribute(
       'aria-label',
-      'Espandi ramo'
+      new RegExp(`^Espandi ramo ${name}, `)
     );
   }
   await expect.poll(() => savedCollapsedNames(page)).toEqual(['Cupressales', 'Pinaceae']);
@@ -1115,7 +1300,7 @@ test('due comprimi nello stesso istante restano entrambi dopo il ricaricamento',
   for (const name of ['Pinaceae', 'Cupressales']) {
     await expect(page.locator(`article[aria-label="${name}"] .node-collapse`)).toHaveAttribute(
       'aria-label',
-      'Espandi ramo'
+      new RegExp(`^Espandi ramo ${name}, `)
     );
   }
   await expect(page.locator('article[aria-label="Larix decidua"], article[aria-label="Cupressaceae"]')).toHaveCount(0);
@@ -1201,6 +1386,8 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect(inspector.getByText('Override locale con fonte')).toBeVisible();
   await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
   await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(1);
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend).toContainText('Collocazione locale');
 
   await restore.click();
   const confirm = page.getByRole('dialog', { name: 'Ripristinare la collocazione importata?' });
@@ -1211,6 +1398,8 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect(restore).toHaveCount(0);
   await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
   await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(0);
+  await expect(legend.getByRole('listitem')).toHaveCount(1);
+  await expect(legend).not.toContainText('Collocazione locale');
   await expect(page.getByRole('alert')).toHaveCount(0);
   await inspector.getByRole('button', { name: 'Fonti', exact: true }).click();
   await expect(inspector.getByRole('heading', { name: 'Spostamento di prova' })).toHaveCount(0);

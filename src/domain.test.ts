@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import curatedEnrichment from './data/curated-enrichment.json';
 import scientificReview from './data/scientific-review.json';
-import { activePlacements, cardAccessibleName, taxonDisplayName, visibleNodeIds } from './domain';
+import {
+  activePlacements,
+  buildRelations,
+  cardAccessibleName,
+  countDescendants,
+  scientificParents,
+  taxonDisplayName,
+  taxonRelations,
+  visibleNodeIds
+} from './domain';
 import { seed } from './db';
 
 describe('dataset migrato', () => {
@@ -159,5 +168,86 @@ describe('nomi delle schede', () => {
     expect(cardAccessibleName({ canonicalName: ' Larix ', rank: null })).toBe('Larix, clade');
     expect(taxonDisplayName({ canonicalName: '  ' })).toBe('Taxon senza nome');
     expect(cardAccessibleName({ canonicalName: null, rank: 'specie' })).toBe('Taxon senza nome, specie');
+  });
+});
+
+describe('parentele di un taxon', () => {
+  const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
+  const names = (nodes: { node: { canonicalName: string | null } }[]) => nodes.map(({ node }) => node.canonicalName);
+
+  it('conta i discendenti nell’albero intero, una volta sola anche su un ciclo', () => {
+    const { children } = buildRelations(seed.placements);
+    expect(countDescendants(children, byName('Gimnosperme').id)).toBe(25);
+    expect(countDescendants(children, byName('Pinaceae').id)).toBe(2);
+    expect(countDescendants(children, byName('Larix decidua').id)).toBe(0);
+
+    // Anonymous clades are junctions, not cards: a filter leaves them out.
+    const angiosperme = byName('Angiosperme').id;
+    const kind = new Map(seed.nodes.map((node) => [node.id, node.kind]));
+    const cards = countDescendants(children, angiosperme, (id) => kind.get(id) !== 'branch');
+    const anonymous = countDescendants(children, angiosperme, (id) => kind.get(id) === 'branch');
+    expect(anonymous).toBeGreaterThan(0);
+    expect(cards + anonymous).toBe(countDescendants(children, angiosperme));
+
+    const cycle = new Map([
+      ['a', ['b']],
+      ['b', ['c', 'a']],
+      ['c', ['b']]
+    ]);
+    expect(countDescendants(cycle, 'a')).toBe(2);
+  });
+
+  it('elenca percorso, figli e altri figli del genitore nell’ordine delle collocazioni', () => {
+    const pinopsida = taxonRelations(byName('Pinopsida').id, seed.nodes, seed.placements);
+    expect(pinopsida.parent?.canonicalName).toBe('Gimnosperme');
+    expect(names(pinopsida.children)).toEqual(['Pinales', 'Araucariales', 'Cupressales']);
+    expect(names(pinopsida.sisters)).toEqual(['Cycadopsida', 'Ginkgoopsida', 'Gnetopsida']);
+    expect(pinopsida.lineage[0].canonicalName).toBe('Eukaryota');
+    expect(pinopsida.lineage.at(-1)?.canonicalName).toBe('Pinopsida');
+
+    const root = taxonRelations(byName('Eukaryota').id, seed.nodes, seed.placements);
+    expect(root.parent).toBeNull();
+    expect(root.sisters).toEqual([]);
+    expect(taxonRelations(byName('Larix decidua').id, seed.nodes, seed.placements).children).toEqual([]);
+  });
+
+  it('nomina un clade anonimo con i taxa che raggruppa', () => {
+    const { children } = taxonRelations(byName('Angiosperme').id, seed.nodes, seed.placements);
+    expect(children.map(({ node }) => node.kind)).toEqual(['taxon', 'branch']);
+    expect(children[1].members.map((node) => node.canonicalName)).toEqual([
+      'Nymphaeales',
+      'Austrobaileyales',
+      'mesangiosperme'
+    ]);
+    // A named child is its own name.
+    expect(children[0].members).toEqual([]);
+  });
+
+  it('segue un override locale, che vince sulla collocazione importata', () => {
+    const larix = byName('Larix decidua');
+    const imported = seed.placements.find((placement) => placement.childId === larix.id)!;
+    const moved = [
+      ...seed.placements.map((placement) =>
+        placement.id === imported.id ? { ...placement, status: 'replaced' as const } : placement
+      ),
+      { ...imported, id: 'spostato', parentId: byName('Pinaceae').id, order: 9, status: 'local_override' as const }
+    ];
+    expect(scientificParents(moved).get(larix.id)).toBe(byName('Pinaceae').id);
+    const relations = taxonRelations(larix.id, seed.nodes, moved);
+    expect(relations.parent?.canonicalName).toBe('Pinaceae');
+    expect(names(relations.sisters)).toEqual(['Larix']);
+    expect(names(taxonRelations(byName('Pinaceae').id, seed.nodes, moved).children)).toEqual([
+      'Larix',
+      'Larix decidua'
+    ]);
+    expect(taxonRelations(byName('Larix').id, seed.nodes, moved).children).toEqual([]);
+
+    // Both placements still active (data the app never writes): the override holds.
+    const both = [
+      ...seed.placements,
+      { ...imported, id: 'doppio', parentId: byName('Pinaceae').id, status: 'local_override' as const }
+    ];
+    expect(taxonRelations(larix.id, seed.nodes, both).parent?.canonicalName).toBe('Pinaceae');
+    expect(taxonRelations(byName('Larix').id, seed.nodes, both).children).toEqual([]);
   });
 });

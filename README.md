@@ -106,3 +106,8 @@ Angiosperme) a **GENERE**; cladi e ranghi successivi restano su fondo neutro.
 Ricerca e inspector si aprono sopra la tela, mentre minimappa e controlli di
 zoom sono disponibili dalla toolbar flottante. Rotella e trackpad spostano la
 tela sui due assi e l'inspector mostra l'intero percorso dalla radice al taxon.
+L'inspector elenca anche i figli del taxon e gli altri figli del suo genitore, e
+descrive la diramazione così come è disegnata: parziale o completa, politomia
+irrisolta o risoluzione OpenTree con il numero di studi che la sostengono. La
+legenda spiega soltanto le codifiche presenti nella tela, rami parziali e
+collocazioni locali.

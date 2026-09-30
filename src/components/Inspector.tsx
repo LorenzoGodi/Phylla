@@ -15,7 +15,8 @@ import {
   Undo2,
   X
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { describeFork } from '../cladogram';
 import {
   applyPlacementProposal,
   db,
@@ -25,18 +26,30 @@ import {
   seed,
   validatePlacementChange
 } from '../db';
-import { normalizeSearch, taxonDisplayName } from '../domain';
+import {
+  normalizeSearch,
+  scientificParents,
+  taxonDisplayName,
+  taxonRelations,
+  visibleTree,
+  type TaxonRelative
+} from '../domain';
+import { forkStatusLines } from '../forkLabels';
 import { optimizePhoto } from '../photo';
 import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
-import type { PhotoAsset, Placement, ScientificNode, Specimen } from '../types';
+import type { NodeKind, PhotoAsset, Placement, ScientificNode, Specimen } from '../types';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Modal, ModalDismiss } from './Modal';
 import { TaxonTagEditorDialog, TaxonTagsSection } from './TaxonTags';
 
 const INSPECTOR_TABS = ['taxon', 'specimens', 'sources'] as const;
 const RANK_CHIPS = new Map(seed.ranks.map((rank) => [rank.key, rank.chip]));
+// An anonymous junction is never selected, so 'Snodo' only completes the record.
+const KIND_LABELS: Record<NodeKind, string> = { taxon: 'Taxon', clade: 'Clade', branch: 'Snodo' };
+// Longer lists of children or sisters open on request.
+const RELATIVES_SHOWN = 8;
 
 function statusLabel(status: ScientificNode['verificationStatus']) {
   return {
@@ -51,12 +64,7 @@ function statusLabel(status: ScientificNode['verificationStatus']) {
 function parentLabel(parent: ScientificNode, nodes: ScientificNode[], placements: Placement[]): string {
   if (parent.canonicalName) return parent.canonicalName;
   const nodeById = new Map(nodes.map((candidate) => [candidate.id, candidate]));
-  const parentByChild = new Map<string, string>();
-  for (const placement of placements) {
-    if (!parentByChild.has(placement.childId) || placement.status === 'local_override') {
-      parentByChild.set(placement.childId, placement.parentId);
-    }
-  }
+  const parentByChild = scientificParents(placements);
   const seen = new Set<string>();
   for (let cursor = parentByChild.get(parent.id); cursor && !seen.has(cursor); cursor = parentByChild.get(cursor)) {
     seen.add(cursor);
@@ -74,6 +82,86 @@ function PhotoThumb({ photo, alt }: { photo: PhotoAsset; alt: string }) {
     return () => URL.revokeObjectURL(objectUrl);
   }, [photo.thumbnail]);
   return url ? <img src={url} alt={alt} /> : <span />;
+}
+
+const LIST_FORMAT = new Intl.ListFormat('it', { type: 'conjunction' });
+
+/** Row of a child or sister. Anonymous clades are not cards, so they are named by the taxa they group. */
+function RelativeRow({ relative, onFocus }: { relative: TaxonRelative; onFocus: (id: string) => void }) {
+  const { node, members } = relative;
+  if (node.kind === 'branch') {
+    const names = members.map(taxonDisplayName);
+    const shown = names.length > 4 ? [...names.slice(0, 4), `altri ${names.length - 4}`] : names;
+    // Focusable from script only, for when 'Mostra tutti' reveals it first.
+    return (
+      <div className="taxon-links__row" tabIndex={-1}>
+        <span>snodo</span>
+        <strong>
+          Snodo anonimo
+          {shown.length > 0 && <small>con {LIST_FORMAT.format(shown)}</small>}
+        </strong>
+      </div>
+    );
+  }
+  return (
+    <button type="button" className="taxon-links__row" onClick={() => onFocus(node.id)} title="Mostra nell’albero">
+      <span>{node.rank || (node.kind === 'clade' ? 'clade' : 'taxon')}</span>
+      <strong>{taxonDisplayName(node)}</strong>
+    </button>
+  );
+}
+
+/** A taxon's children or sisters, as buttons that show each one in the tree. */
+function RelativesSection({
+  title,
+  label,
+  relatives,
+  expanded,
+  onExpand,
+  onFocus
+}: {
+  title: string;
+  label: string;
+  relatives: TaxonRelative[];
+  expanded: boolean;
+  onExpand: () => void;
+  onFocus: (id: string) => void;
+}) {
+  const shown = expanded ? relatives : relatives.slice(0, RELATIVES_SHOWN);
+  const listRef = useRef<HTMLUListElement>(null);
+  const revealing = useRef(false);
+  // 'Mostra tutti' goes away once pressed: focus moves on to the first row it revealed.
+  useEffect(() => {
+    if (!expanded || !revealing.current) return;
+    revealing.current = false;
+    listRef.current?.children[RELATIVES_SHOWN]?.querySelector<HTMLElement>('.taxon-links__row')?.focus();
+  }, [expanded]);
+  return (
+    <section className="inspector-section">
+      <h3>
+        {title} ({relatives.length})
+      </h3>
+      <ul ref={listRef} className="taxon-links" aria-label={label}>
+        {shown.map((relative) => (
+          <li key={relative.node.id}>
+            <RelativeRow relative={relative} onFocus={onFocus} />
+          </li>
+        ))}
+      </ul>
+      {shown.length < relatives.length && (
+        <button
+          type="button"
+          className="text-button taxon-links__more"
+          onClick={() => {
+            revealing.current = true;
+            onExpand();
+          }}
+        >
+          Mostra tutti ({relatives.length})
+        </button>
+      )}
+    </section>
+  );
 }
 
 function SpecimenDialog({
@@ -383,35 +471,28 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
   const [restoring, setRestoring] = useState(false);
   const [restoringBusy, setRestoringBusy] = useState(false);
   const importedPlacement = useLiveQuery(() => (nodeId ? importedPlacementFor(nodeId) : undefined), [nodeId]);
+  // What the canvas draws (collapsed branches, rank filter), so the fork is described as it is drawn.
+  const posterLayout = useLiveQuery(() => db.layoutStates.get('poster'), []);
+  const rankFilter = useUiStore((state) => state.rankFilter);
+  // Lists opened in full, as `${nodeId}:${list}`: another taxon starts with them capped.
+  const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(() => new Set());
   const assignedTags = useMemo(
     () => (nodeId ? (buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(nodeId) ?? []) : []),
     [nodeId, tagAssignments, tagDefinitions, tagThemes]
   );
-  const lineage = useMemo(() => {
-    if (!nodeId) return [];
-
-    const nodesById = new Map(allNodes.map((candidate) => [candidate.id, candidate]));
-    const parentByChild = new Map<string, string>();
-    for (const placement of placements) {
-      const current = parentByChild.get(placement.childId);
-      if (!current || placement.status === 'local_override') {
-        parentByChild.set(placement.childId, placement.parentId);
-      }
-    }
-
-    const path: ScientificNode[] = [];
-    const visited = new Set<string>();
-    let currentId: string | undefined = nodeId;
-    while (currentId && !visited.has(currentId)) {
-      visited.add(currentId);
-      const currentNode = nodesById.get(currentId);
-      if (!currentNode) break;
-      path.push(currentNode);
-      currentId = parentByChild.get(currentId);
-    }
-
-    return path.reverse();
-  }, [allNodes, placements, nodeId]);
+  const { lineage, children, sisters, fork } = useMemo(() => {
+    if (!nodeId) return { lineage: [], children: [], sisters: [], fork: null };
+    const view = visibleTree({
+      nodes: allNodes,
+      placements,
+      collapsedIds: posterLayout?.collapsedIds ?? [],
+      rankFilter
+    });
+    return {
+      ...taxonRelations(nodeId, allNodes, placements),
+      fork: describeFork(nodeId, view.nodes, view.placements, { allActivePlacements: view.allActivePlacements })
+    };
+  }, [allNodes, placements, nodeId, posterLayout, rankFilter]);
 
   if (!node) {
     return (
@@ -439,6 +520,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     placements.find((placement) => placement.childId === node.id && placement.status === 'local_override') ??
     placements.find((placement) => placement.childId === node.id && placement.status === 'active');
   const parent = allNodes.find((candidate) => candidate.id === activePlacement?.parentId);
+  const parentName = parent ? parentLabel(parent, allNodes, placements) : null;
   // A local move can be undone only when the placement it replaced is known.
   const importedParent =
     activePlacement?.status === 'local_override' && importedPlacement
@@ -509,11 +591,26 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
             <dl className="detail-list">
               <div>
                 <dt>Genitore attivo</dt>
-                <dd>{parent?.canonicalName || 'Radice'}</dd>
+                {/* Plain text: the path below already links to it. */}
+                <dd>
+                  {parentName
+                    ? parent?.canonicalName || parentName.charAt(0).toLocaleUpperCase('it') + parentName.slice(1)
+                    : 'Radice'}
+                </dd>
               </div>
+              {fork && (
+                <div>
+                  <dt>Diramazione</dt>
+                  <dd className="fork-status" data-resolution={fork.resolution ?? undefined}>
+                    {forkStatusLines(fork).map((line) => (
+                      <span key={line}>{line}</span>
+                    ))}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>Tipo</dt>
-                <dd>{node.kind}</dd>
+                <dd>{KIND_LABELS[node.kind]}</dd>
               </div>
               {node.sourceRank && (
                 <div>
@@ -530,6 +627,26 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                 </dd>
               </div>
             </dl>
+            {children.length > 0 && (
+              <RelativesSection
+                title="Figli nella collezione"
+                label={`Figli di ${taxonDisplayName(node)} nella collezione`}
+                relatives={children}
+                expanded={expandedLists.has(`${node.id}:children`)}
+                onExpand={() => setExpandedLists((lists) => new Set(lists).add(`${node.id}:children`))}
+                onFocus={requestFocus}
+              />
+            )}
+            {parentName && sisters.length > 0 && (
+              <RelativesSection
+                title={`Altri figli di ${parentName}`}
+                label={`Altri figli di ${parentName}`}
+                relatives={sisters}
+                expanded={expandedLists.has(`${node.id}:sisters`)}
+                onExpand={() => setExpandedLists((lists) => new Set(lists).add(`${node.id}:sisters`))}
+                onFocus={requestFocus}
+              />
+            )}
             <section className="inspector-section">
               <h3>Percorso nell’albero</h3>
               {lineage.length > 0 ? (
@@ -552,8 +669,13 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                       </>
                     );
                     const navigable = ancestor.id !== node.id && ancestor.kind !== 'branch';
+                    const target = ancestor.id === node.id;
                     return (
-                      <li key={ancestor.id} className={ancestor.id === node.id ? 'is-target' : undefined}>
+                      <li
+                        key={ancestor.id}
+                        className={target ? 'is-target' : undefined}
+                        aria-current={target ? 'location' : undefined}
+                      >
                         {navigable ? (
                           <button
                             type="button"

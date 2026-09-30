@@ -1,5 +1,6 @@
 import { ChevronRight, CircleAlert, Leaf } from 'lucide-react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import type { VisualResolutionStatus } from '../cladogram';
 import { RANK_WATERMARK_OFFSET, RANK_WATERMARK_PITCH } from '../constants';
 import { taxonDisplayName } from '../domain';
 import type { AssignedTaxonTag, NodeAppearance, RankDefinition, ScientificNode } from '../types';
@@ -14,6 +15,10 @@ export interface PhyllaNodeData extends Record<string, unknown> {
   tags: AssignedTaxonTag[];
   collapsed: boolean;
   hasChildren: boolean;
+  /** Taxa a collapsed branch hides (its descendants in the whole tree, cards only); 0 when expanded. */
+  hiddenCount: number;
+  /** For a junction: how the fork it draws is resolved. */
+  resolution?: VisualResolutionStatus;
   onToggleCollapse: (id: string) => void;
 }
 
@@ -32,7 +37,7 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
   const { node, rank, appearance } = data;
   if (node.kind === 'branch') {
     return (
-      <div className="branch-node" aria-hidden="true">
+      <div className="branch-node" aria-hidden="true" data-resolution={data.resolution}>
         {/* Handles only let React Flow measure the node; edges use the layout's anchors. */}
         <Handle type="target" position={Position.Left} isConnectable={false} />
         <Handle type="source" position={Position.Right} isConnectable={false} />
@@ -41,6 +46,11 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
   }
 
   const displayName = taxonDisplayName(node);
+  // Named after the taxon, so a list of buttons tells them apart, with what a
+  // collapsed branch hides. The verb stays first: it matches the visible text.
+  const collapseLabel = data.collapsed
+    ? `Espandi ramo ${displayName}, ${data.hiddenCount} ${data.hiddenCount === 1 ? 'taxon nascosto' : 'taxa nascosti'}`
+    : `Comprimi ramo ${displayName}`;
 
   return (
     <article
@@ -74,8 +84,9 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
                     event.stopPropagation();
                     data.onToggleCollapse(node.id);
                   }}
-                  aria-label={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                  aria-label={collapseLabel}
                   aria-expanded={!data.collapsed}
+                  // Icon only: the tooltip is its one visible hint.
                   title={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
                 >
                   <ChevronRight size={13} className={data.collapsed ? '' : 'is-open'} />
@@ -133,9 +144,8 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
                         event.stopPropagation();
                         data.onToggleCollapse(node.id);
                       }}
-                      aria-label={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
+                      aria-label={collapseLabel}
                       aria-expanded={!data.collapsed}
-                      title={data.collapsed ? 'Espandi ramo' : 'Comprimi ramo'}
                     >
                       <ChevronRight size={13} className={data.collapsed ? '' : 'is-open'} />
                       <span>{data.collapsed ? 'Espandi' : 'Comprimi'}</span>

@@ -17,11 +17,12 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { buildBinaryCladogram, cladogramAnchorBox, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
-import { RANK_WATERMARK_PITCH } from '../constants';
+import { PARTIAL_BRANCH_DASH, PARTIAL_BRANCH_DASHARRAY, RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
-import { activePlacements, buildRelations, cardAccessibleName, visibleNodeIds } from '../domain';
+import { buildRelations, cardAccessibleName, countDescendants, visibleTree } from '../domain';
 import { cladogramAnchors } from '../edgePath';
+import { OVERRIDE_BRANCH_LEGEND, PARTIAL_BRANCH_LEGEND } from '../forkLabels';
 import { calculateLayout } from '../layout';
 import {
   CONTENT_NODE_Z_INDEX,
@@ -103,6 +104,31 @@ function minimapNodeClass(node: Node) {
 /** Rank bands and junctions are scaffolding: the minimap draws the cards only. */
 function MinimapCard(props: MiniMapNodeProps) {
   return props.className === MINIMAP_HIDDEN_CLASS ? null : <MiniMapNode {...props} />;
+}
+
+// Branch widths at zoom 1, as canvas.css sets them (--edge-w): change both together.
+const EDGE_WIDTH = 1.5;
+const OVERRIDE_EDGE_WIDTH = 2.2;
+
+/**
+ * A legend key drawn with the branches' own stroke model at zoom 1: the partial
+ * dash three times, starting and ending on a dash, or a solid run as long. The
+ * round caps reach half a stroke past each end, inside the box.
+ */
+function LegendSwatch({ dashed, strokeWidth }: { dashed: boolean; strokeWidth: number }) {
+  const width = 3 * PARTIAL_BRANCH_DASH.on + 2 * PARTIAL_BRANCH_DASH.off + EDGE_WIDTH;
+  return (
+    <svg className="cladogram-legend__swatch" width={width} height={6} aria-hidden="true">
+      <line
+        x1={strokeWidth / 2}
+        y1={3}
+        x2={width - strokeWidth / 2}
+        y2={3}
+        strokeWidth={strokeWidth}
+        strokeDasharray={dashed ? PARTIAL_BRANCH_DASHARRAY : undefined}
+      />
+    </svg>
+  );
 }
 
 /** Part of the canvas not hidden behind the open drawer or inspector. */
@@ -329,20 +355,18 @@ export function TreeCanvas() {
     setLayoutPending(true);
     setLayoutError(null);
     if (structureChanged && !firstLayout) setMotion('fading');
-    const visible = visibleNodeIds({
-      nodes,
-      placements,
-      collapsedIds: layoutState.collapsedIds,
-      rankFilter
-    });
-    const visibleNodes = nodes.filter((node) => visible.has(node.id));
-    const allActivePlacements = activePlacements(placements);
-    const visiblePlacements = allActivePlacements.filter(
-      (placement) => visible.has(placement.childId) && visible.has(placement.parentId)
-    );
+    const {
+      nodes: visibleNodes,
+      placements: visiblePlacements,
+      allActivePlacements
+    } = visibleTree({ nodes, placements, collapsedIds: layoutState.collapsedIds, rankFilter });
     // Children in the full tree, not just the visible part: a collapsed branch
-    // hides all its descendants but must keep its button to be expanded again.
+    // hides all its descendants but must keep its button to be expanded again,
+    // and names how many taxa it hides.
     const { children } = buildRelations(allActivePlacements);
+    const collapsedIds = new Set(layoutState.collapsedIds);
+    const kindById = new Map(nodes.map((node) => [node.id, node.kind]));
+    const isCard = (id: string) => kindById.get(id) !== 'branch';
     const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements });
 
     void calculateLayout({
@@ -398,8 +422,10 @@ export function TreeCanvas() {
             cardWidth: nodeWidths[node.id] ?? metrics.cardWidth,
             specimenCount: specimenCounts.get(node.id) ?? 0,
             tags: assignedTagsByTaxon.get(node.id) ?? [],
-            collapsed: layoutState.collapsedIds.includes(node.id),
+            collapsed: collapsedIds.has(node.id),
             hasChildren: (children.get(node.id)?.length ?? 0) > 0,
+            hiddenCount: collapsedIds.has(node.id) ? countDescendants(children, node.id, isCard) : 0,
+            resolution: node.kind === 'branch' ? node.visualResolutionStatus : undefined,
             onToggleCollapse: toggleCollapse
           }
         }));
@@ -466,10 +492,12 @@ export function TreeCanvas() {
                 ...(parentBox && childBox ? cladogramAnchors(parentBox, childBox) : undefined),
                 fromJunction: visualNodeById.get(placement.parentId)?.kind === 'branch',
                 branchCompleteness: placement.visualBranchCompleteness,
+                resolution: placement.visualResolutionStatus,
                 override: placement.status === 'local_override'
               },
               style: {
-                strokeDasharray: placement.visualBranchCompleteness === 'partial' ? '5 4' : undefined,
+                strokeDasharray:
+                  placement.visualBranchCompleteness === 'partial' ? PARTIAL_BRANCH_DASHARRAY : undefined,
                 strokeLinecap: 'round',
                 strokeLinejoin: 'round',
                 vectorEffect: 'non-scaling-stroke'
@@ -647,11 +675,17 @@ export function TreeCanvas() {
     [stopAnimation]
   );
 
-  const hasPartialBranches = useMemo(
-    () =>
-      flowEdges.some((edge) => (edge.data as Partial<CladogramEdgeData> | undefined)?.branchCompleteness === 'partial'),
-    [flowEdges]
-  );
+  // The legend keys only the encodings the canvas draws right now.
+  const legend = useMemo(() => {
+    let partial = false;
+    let override = false;
+    for (const edge of flowEdges) {
+      const data = edge.data as Partial<CladogramEdgeData> | undefined;
+      partial ||= data?.branchCompleteness === 'partial';
+      override ||= Boolean(data?.override);
+    }
+    return { partial, override };
+  }, [flowEdges]);
 
   return (
     <section
@@ -717,11 +751,22 @@ export function TreeCanvas() {
         onFit={() => fitAll(FIT_MS)}
         onToggleMinimap={() => setMinimapOpen(!minimapOpen)}
       />
-      {hasPartialBranches && (
-        <div className="cladogram-legend" aria-label="Legenda del cladogramma">
-          <span aria-hidden="true" />
-          Ramo parziale · sono mostrati solo alcuni figli
-        </div>
+      {(legend.partial || legend.override) && (
+        // role="list" survives list-style: none in WebKit.
+        <ul className="cladogram-legend" role="list" aria-label="Legenda del cladogramma">
+          {legend.partial && (
+            <li>
+              <LegendSwatch dashed strokeWidth={EDGE_WIDTH} />
+              <span>{PARTIAL_BRANCH_LEGEND}</span>
+            </li>
+          )}
+          {legend.override && (
+            <li className="cladogram-legend__override">
+              <LegendSwatch dashed={false} strokeWidth={OVERRIDE_EDGE_WIDTH} />
+              <span>{OVERRIDE_BRANCH_LEGEND}</span>
+            </li>
+          )}
+        </ul>
       )}
       {layoutPending && (
         <div className="canvas-state" role="status">

@@ -6,16 +6,19 @@ import {
   CladogramLayoutError,
   cladogramNodeHeight,
   cladogramNodeWidth,
+  describeFork,
   describeLayoutIssue,
   estimateCanonicalNameCardWidth,
   posterLayoutIssue,
   TRAILING_RANK_KEY,
   type BinaryCladogram,
-  type CladogramGeometry
+  type CladogramGeometry,
+  type VisualPlacement
 } from './cladogram';
 import { seed } from './db';
-import { activePlacements, buildRelations, visibleNodeIds } from './domain';
+import { activePlacements, buildRelations, visibleNodeIds, visibleTree } from './domain';
 import { cladogramAnchors, type EdgeAnchors } from './edgePath';
+import { forkStatusLines } from './forkLabels';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
@@ -139,10 +142,15 @@ describe('cladogramma planare', () => {
     const sourceBackedNames = [...sourceBackedOrigins].map((id) => nodeById.get(id!)?.canonicalName).sort();
     expect(sourceBackedNames).toEqual(['Cupressales', 'Ericales', 'Pinopsida', 'Solanum']);
 
+    // A display junction stands for its origin; an anonymous polytomy is itself
+    // a junction its children fork from, so it is marked itself.
     const unresolvedOrigins = new Set(
-      binary.nodes.filter((node) => node.visualResolutionStatus === 'unresolved').map((node) => node.visualOriginId)
+      binary.nodes
+        .filter((node) => node.visualResolutionStatus === 'unresolved')
+        .map((node) => node.visualOriginId ?? node.id)
     );
     expect(unresolvedOrigins.size).toBe(14);
+    expect(nodeById.get('legacy-0357')?.visualResolutionStatus).toBe('unresolved');
     expect(
       binary.nodes
         .filter((node) => node.visualResolutionStatus === 'unresolved')
@@ -636,6 +644,123 @@ describe('cladogramma planare', () => {
       expectRightward(layout, visual, appearance);
       expectForksMeet(layout, visual, appearance);
     }
+  });
+});
+
+describe('diramazioni descritte', () => {
+  const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+  const fork = (id: string) => describeFork(id, seed.nodes, seed.placements);
+  // The labels keep counts and releases together with no-break spaces.
+  const lines = (status: Parameters<typeof forkStatusLines>[0]) =>
+    forkStatusLines(status).map((line) => line.replace(/\u00a0/g, ' '));
+
+  it('descrive risoluzione e completezza di una diramazione', () => {
+    expect(fork(idOf('Gimnosperme'))).toEqual({
+      childCount: 4,
+      hiddenChildCount: 0,
+      resolution: 'unresolved',
+      completeness: 'partial',
+      source: null,
+      supportingStudies: null
+    });
+    expect(fork(idOf('Pinopsida'))).toMatchObject({
+      childCount: 3,
+      resolution: 'source_backed',
+      completeness: 'partial',
+      source: { provider: 'OpenTree', datasetVersion: 'opentree16.1' },
+      supportingStudies: 6
+    });
+    // The anonymous five-child polytomy under the campanulids.
+    expect(fork('legacy-0357')).toMatchObject({ childCount: 5, resolution: 'unresolved', completeness: 'partial' });
+    // No fork: a single child, or none.
+    expect(fork(idOf('Pinales'))).toBeNull();
+    expect(fork(idOf('Larix decidua'))).toBeNull();
+  });
+
+  it('dice ciò che il canvas disegna, con ogni filtro di rango e ogni ramo compresso', () => {
+    const scientificParents = new Set(seed.placements.map((placement) => placement.parentId));
+    const views = [
+      { collapsedIds: [], rankFilter: null },
+      ...seed.ranks.map((rank) => ({ collapsedIds: [], rankFilter: rank.key })),
+      { collapsedIds: [idOf('Pinopsida'), idOf('Ericales')], rankFilter: null }
+    ];
+    let forks = 0;
+    for (const view of views) {
+      const visible = visibleTree({ nodes: seed.nodes, placements: seed.placements, ...view });
+      const drawn = buildBinaryCladogram(visible.nodes, visible.placements, visible);
+      const parentOfOriginal = new Map(visible.placements.map((placement) => [placement.id, placement.parentId]));
+      for (const parentId of scientificParents) {
+        const described = describeFork(parentId, visible.nodes, visible.placements, visible);
+        // The arms that reach the parent's children, whatever junctions lie between.
+        const arms = drawn.placements.filter(
+          (placement) =>
+            placement.originalPlacementId && parentOfOriginal.get(placement.originalPlacementId) === parentId
+        );
+        const label = `${view.rankFilter ?? 'tutti'} · ${parentId}`;
+        if (arms.length < 2) {
+          expect(described, label).toBeNull();
+          continue;
+        }
+        forks += 1;
+        expect(described?.childCount, label).toBe(arms.length);
+        for (const arm of arms) {
+          expect(arm.visualResolutionStatus ?? null, label).toBe(described?.resolution);
+          expect(arm.visualBranchCompleteness, label).toBe(described?.completeness);
+          expect(arm.resolutionSource ?? null, label).toEqual(described?.source);
+        }
+      }
+    }
+    expect(forks).toBeGreaterThan(80);
+  });
+
+  it('conta i figli che la vista lascia fuori, e allora non usa la risoluzione OpenTree', () => {
+    const solanum = idOf('Solanum');
+    const allActivePlacements = activePlacements(seed.placements);
+    const shown = allActivePlacements.filter((placement) => placement.parentId === solanum).slice(0, 2);
+    const ids = new Set([solanum, ...shown.map((placement) => placement.childId)]);
+    const filtered = describeFork(
+      solanum,
+      seed.nodes.filter((node) => ids.has(node.id)),
+      shown,
+      { allActivePlacements }
+    );
+    expect(filtered).toMatchObject({ childCount: 2, hiddenChildCount: 1, resolution: null, completeness: 'partial' });
+    expect(lines(filtered!)).toEqual(['Ramo parziale · 1 figlio nascosto dalla vista']);
+  });
+
+  it('compone il testo di ogni fatto invece di sceglierne uno', () => {
+    // Every arm of an unresolved polytomy is partial and unresolved: both are said.
+    const arm = (placement: VisualPlacement) =>
+      lines({
+        completeness: placement.visualBranchCompleteness,
+        resolution: placement.visualResolutionStatus,
+        source: placement.resolutionSource
+      });
+    const unresolvedArms = binary.placements.filter((placement) => placement.visualResolutionStatus === 'unresolved');
+    expect(unresolvedArms.length).toBeGreaterThan(0);
+    for (const placement of unresolvedArms) {
+      expect(arm(placement)).toEqual(['Ramo parziale', 'Politomia irrisolta']);
+    }
+    const openTreeArm = binary.placements.find((placement) => placement.visualResolutionStatus === 'source_backed')!;
+    expect(arm(openTreeArm)).toEqual([
+      'Ramo parziale',
+      expect.stringMatching(/^Risoluzione OpenTree synth 16\.1 · \d studi$/)
+    ]);
+
+    expect(lines(fork(idOf('Pinopsida'))!)).toEqual([
+      'Ramo parziale · copertura dei figli non dimostrata',
+      'Risoluzione OpenTree synth 16.1 · 6 studi'
+    ]);
+    // Nothing about how the polytomy is drawn: the words hold for any drawing of it.
+    expect(lines(fork(idOf('Gimnosperme'))!)).toEqual([
+      'Ramo parziale · copertura dei figli non dimostrata',
+      'Politomia irrisolta'
+    ]);
+    // A binary anonymous clade with both children drawn is the only complete fork.
+    const anonymousBinary = seed.nodes.find(
+      (node) => node.kind === 'branch' && fork(node.id)?.completeness === 'complete'
+    )!;
+    expect(lines(fork(anonymousBinary.id)!)).toEqual(['Ramo completo']);
   });
 });
 
