@@ -100,7 +100,8 @@
 
   /* Canvas / cladogram */
   --canvas-edge: #59635b;
-  /* The Inspector's override badge amber: at least 3:1 on the canvas and on every rank band. */
+  /* The Inspector's override badge amber: at least 3:1 on the canvas and on every rank
+     band, and dimmed too under increased contrast (below). */
   --canvas-edge-override: var(--amber);
   --minimap-node: #8aa093;
   --minimap-mask: rgba(232, 235, 230, 0.72);
@@ -109,6 +110,9 @@
   --rank-fallback-band: #eef0ec;
   --rank-fallback-chip: #7d867f;
   --canvas-edge-far: #a6afa7;
+  /* The share of its own colour a branch off the selection's path keeps (see canvas.css). */
+  --canvas-edge-dim-mix: 45%;
+  --canvas-edge-far-dim-mix: 55%;
   --canvas-vignette: #dde1da;
   --tile-strength: 70%;
 
@@ -132,6 +136,23 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   color-scheme: light;
+}
+
+/* Increased contrast, once per palette block with that block's selector, since a
+   bare :root would lose to the dark ones. Far branches keep the near colour, the
+   rank columns are tinted more, and every branch, plain or override, dimmed or
+   not, still reaches 3:1 on the strongest of them: the mixes, the band strength
+   and the amber are tuned together. The amber itself darkens, so the Inspector's
+   override badge keeps the branches' colour. */
+@media (prefers-contrast: more) {
+  :root {
+    --amber: #8c5526;
+    --canvas-edge-far: var(--canvas-edge);
+    --canvas-edge-dim-mix: 85%;
+    --canvas-edge-far-dim-mix: 85%;
+    --rank-band-strength: 18%;
+    --watermark-opacity: 0.12;
+  }
 }
 
 /* Dark palette — shared by the OS preference and the explicit override. */
@@ -182,6 +203,8 @@
     --rank-fallback-band: #1a1f1a;
     --rank-fallback-chip: #6f7a72;
     --canvas-edge-far: #4d574f;
+    --canvas-edge-dim-mix: 45%;
+    --canvas-edge-far-dim-mix: 55%;
     --canvas-vignette: #060806;
     --tile-strength: 80%;
 
@@ -195,6 +218,15 @@
     --kbd-bg: #232823;
     --kbd-border: #3a413a;
     --indicator-bg: #2b312b;
+  }
+}
+@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root:not([data-theme='light']) {
+    --canvas-edge-far: var(--canvas-edge);
+    --canvas-edge-dim-mix: 70%;
+    --canvas-edge-far-dim-mix: 70%;
+    --rank-band-strength: 12%;
+    --watermark-opacity: 0.14;
   }
 }
 
@@ -245,6 +277,8 @@
   --rank-fallback-band: #1a1f1a;
   --rank-fallback-chip: #6f7a72;
   --canvas-edge-far: #4d574f;
+  --canvas-edge-dim-mix: 45%;
+  --canvas-edge-far-dim-mix: 55%;
   --canvas-vignette: #060806;
   --tile-strength: 80%;
 
@@ -258,4 +292,14 @@
   --kbd-bg: #232823;
   --kbd-border: #3a413a;
   --indicator-bg: #2b312b;
+}
+/* After the block it raises, which would otherwise win in source order. */
+@media (prefers-contrast: more) {
+  :root[data-theme='dark'] {
+    --canvas-edge-far: var(--canvas-edge);
+    --canvas-edge-dim-mix: 70%;
+    --canvas-edge-far-dim-mix: 70%;
+    --rank-band-strength: 12%;
+    --watermark-opacity: 0.14;
+  }
 }

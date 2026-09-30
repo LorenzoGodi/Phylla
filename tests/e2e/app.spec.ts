@@ -59,6 +59,34 @@ async function savedCollapsedNames(page: import('@playwright/test').Page) {
   });
 }
 
+/** Turns the active placements of the named taxa into local overrides in IndexedDB, for a reload to draw. */
+async function markLocalOverrides(page: import('@playwright/test').Page, names: string[]) {
+  await page.evaluate(async (names) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('phylla');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = database.transaction(['nodes', 'placements'], 'readwrite');
+    const read = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve) => {
+        request.onsuccess = () => resolve(request.result);
+      });
+    for (const name of names) {
+      const node = await read<{ id: string }>(transaction.objectStore('nodes').index('canonicalName').get(name));
+      const placement = await read<Record<string, unknown>>(
+        transaction.objectStore('placements').index('[childId+status]').get([node.id, 'active'])
+      );
+      transaction.objectStore('placements').put({ ...placement, status: 'local_override' });
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    database.close();
+  }, names);
+}
+
 /**
  * Names of the cards whose title is cut short. It compares the laid-out text with
  * the title box, without tolerance, so a sub-pixel ellipsis counts too.
@@ -303,6 +331,272 @@ test('la legenda resta visibile con i colori forzati', async ({ page, browserNam
   expect(box.width).toBeGreaterThan(20);
 });
 
+test('con i colori forzati rami, percorso e selezione usano la tavolozza di sistema', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Solo Chromium emula forced-colors');
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  // A local override off the path selected below.
+  await markLocalOverrides(page, ['Cupressales']);
+  await page.reload();
+  await waitForPoster(page);
+
+  const colours = () =>
+    page.evaluate(() => {
+      // A colour as the page computes it. The probe opts out of forced colours, or
+      // the browser would repaint a mix; system colours survive either way.
+      const resolve = (value: string) => {
+        const probe = document.createElement('span');
+        probe.style.forcedColorAdjust = 'none';
+        probe.style.backgroundColor = value;
+        document.body.append(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      };
+      const pathStyle = (edge: Element) => getComputedStyle(edge.querySelector('.react-flow__edge-path')!);
+      const edges = [...document.querySelectorAll('.react-flow__edge')];
+      const kind = (edge: Element) =>
+        edge.classList.contains('is-lineage')
+          ? 'lineage'
+          : edge.classList.contains('cladogram-edge--override')
+            ? 'override'
+            : 'plain';
+      const summary = (name: string) => {
+        const list = edges.filter((edge) => kind(edge) === name);
+        return {
+          strokes: [...new Set(list.map((edge) => pathStyle(edge).stroke))],
+          widths: [...new Set(list.map((edge) => pathStyle(edge).strokeWidth))]
+        };
+      };
+      const card = (selector: string) => {
+        const element = document.querySelector(`${selector} .taxon-node`);
+        if (!element) return null;
+        const style = getComputedStyle(element);
+        return {
+          border: style.borderTopColor,
+          stripe: style.borderLeftColor,
+          outline: `${style.outlineStyle} ${style.outlineColor}`,
+          tile: getComputedStyle(element, '::after').backgroundColor
+        };
+      };
+      // The override's legend key, and whether its round caps stay inside the key's box.
+      const key = document.querySelector<SVGLineElement>('.cladogram-legend__override .cladogram-legend__swatch line');
+      const legend = key && {
+        stroke: getComputedStyle(key).stroke,
+        width: getComputedStyle(key).strokeWidth,
+        capsInside: (() => {
+          const cap = parseFloat(getComputedStyle(key).strokeWidth) / 2 - 0.01;
+          return key.x1.baseVal.value >= cap && key.x2.baseVal.value <= key.ownerSVGElement!.width.baseVal.value - cap;
+        })()
+      };
+      const target = document.querySelector('.lineage-list li.is-target');
+      const rung = document.querySelector('.lineage-list li:not(.is-target)');
+      return {
+        system: {
+          canvas: resolve('Canvas'),
+          text: resolve('CanvasText'),
+          highlight: resolve('Highlight'),
+          gray: resolve('GrayText'),
+          dimmed: resolve('color-mix(in srgb, CanvasText 50%, Canvas)'),
+          pathTile: resolve('color-mix(in srgb, Highlight 45%, Canvas)')
+        },
+        // Highlight made opaque, for the path's strokes (see canvas.css). It stays out
+        // of the distinct set above: a palette with an opaque Highlight gives the same.
+        pathStroke: resolve('rgb(from Highlight r g b / 1)'),
+        lod: document.querySelector<HTMLElement>('.tree-canvas')!.dataset.lod,
+        settling: edges.filter((edge) => edge.querySelector('.react-flow__edge-path')!.getAnimations().length).length,
+        lineage: summary('lineage'),
+        override: summary('override'),
+        plain: summary('plain'),
+        legend,
+        veil: getComputedStyle(document.querySelector('.canvas-veil')!).backgroundColor,
+        focused: card('.react-flow__node.is-focused'),
+        pathCard: card('.react-flow__node.is-lineage'),
+        plainCard: card('.react-flow__node-phylla:not(.is-lineage, .is-focused)'),
+        band: (() => {
+          const style = getComputedStyle(document.querySelector('.rank-band')!);
+          return `${style.outlineStyle} ${style.outlineColor}`;
+        })(),
+        rail: rung && getComputedStyle(rung, '::before').backgroundColor,
+        target: target && `${getComputedStyle(target).outlineStyle} ${getComputedStyle(target).outlineColor}`
+      };
+    });
+
+  // The browser keeps the branches' own strokes: they take the text colour, even
+  // from afar, and an override is heavier instead of amber, in its legend key too.
+  // The rank columns, all painted as the canvas, get a frame; the relayout veil,
+  // whose gradient the browser drops, is painted as the canvas.
+  const { system, pathStroke } = await colours();
+  expect(new Set(Object.values(system)).size).toBe(Object.keys(system).length);
+  await expect.poll(colours).toMatchObject({
+    lod: 'far',
+    settling: 0,
+    lineage: { strokes: [] },
+    plain: { strokes: [system.text], widths: ['1.5px'] },
+    override: { strokes: [system.text], widths: ['2.6px'] },
+    legend: { stroke: system.text, width: '2.6px', capsInside: true },
+    band: `solid ${system.gray}`,
+    veil: system.canvas
+  });
+
+  // A selection: its path in Highlight and heavier, the rest thinner and half-way
+  // to the canvas, the selected card ringed and the path's cards bordered in Highlight.
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix decidua');
+  await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
+  await expect(page.locator('.inspector').getByRole('heading', { name: 'Larix decidua', exact: true })).toBeVisible();
+  await expect.poll(colours).toMatchObject({
+    lod: 'near',
+    settling: 0,
+    lineage: { strokes: [pathStroke], widths: ['3px'] },
+    plain: { strokes: [system.dimmed], widths: ['1px'] },
+    focused: { border: system.highlight, outline: `solid ${system.highlight}` },
+    pathCard: { border: system.highlight, stripe: system.highlight },
+    plainCard: { border: system.text, outline: expect.stringMatching(/^none /) },
+    // The Inspector's path keeps its rail dots and marks where it ends.
+    rail: system.text,
+    target: `solid ${system.highlight}`
+  });
+
+  // From afar the tiles carry the selection instead of all turning into the canvas.
+  // A dimmed override stays heavier than the other dimmed branches.
+  await page.keyboard.press('f');
+  await expect.poll(colours).toMatchObject({
+    lod: 'far',
+    settling: 0,
+    lineage: { strokes: [pathStroke] },
+    plain: { strokes: [system.dimmed], widths: ['1px'] },
+    override: { strokes: [system.dimmed], widths: ['1.8px'] },
+    focused: { tile: system.highlight },
+    pathCard: { tile: system.pathTile },
+    plainCard: { tile: system.canvas }
+  });
+});
+
+test('con il contrasto aumentato i rami lontani e attenuati restano leggibili', async ({ page }) => {
+  await page.emulateMedia({ contrast: 'more' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  // A local override off the path selected below, next to it, so its amber is read too.
+  await markLocalOverrides(page, ['Cupressales']);
+  await page.reload();
+  await waitForPoster(page);
+
+  const branches = () =>
+    page.evaluate(() => {
+      const canvas = document.querySelector<HTMLElement>('.tree-canvas')!;
+      const resolve = (value: string) => {
+        const probe = document.createElement('span');
+        probe.style.color = value;
+        canvas.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      // WCAG contrast of two opaque colours, read through a 2D canvas, which also
+      // takes the oklab and color() forms computed styles use. A colour it cannot
+      // read would leave the one before in place: a sentinel makes that an error.
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      context.fillStyle = '#010203';
+      const sentinel = context.fillStyle;
+      const luminance = (color: string) => {
+        context.fillStyle = sentinel;
+        context.fillStyle = color;
+        if (context.fillStyle === sentinel) throw new Error(`The canvas cannot read the colour ${color}`);
+        context.clearRect(0, 0, 1, 1);
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)]
+          .map((channel) => channel / 255)
+          .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      };
+      const ratio = (a: string, b: string) => {
+        const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+        return (light + 0.05) / (dark + 0.05);
+      };
+      const edges = [...document.querySelectorAll('.react-flow__edge')].map((edge) => {
+        const path = edge.querySelector('.react-flow__edge-path')!;
+        const style = getComputedStyle(path);
+        return {
+          kind: edge.classList.contains('is-lineage')
+            ? 'lineage'
+            : edge.classList.contains('cladogram-edge--override')
+              ? 'override'
+              : 'plain',
+          moving: path.getAnimations().length > 0,
+          stroke: style.stroke,
+          width: style.strokeWidth
+        };
+      });
+      const strokes = (kind: string) => [
+        ...new Set(edges.filter((edge) => edge.kind === kind).map((edge) => edge.stroke))
+      ];
+      const [plain, override] = [strokes('plain'), strokes('override')];
+      // What the branches are drawn on: the canvas and every rank column.
+      const grounds = [
+        resolve('var(--bg-canvas)'),
+        ...[...document.querySelectorAll('.rank-band')].map((band) => getComputedStyle(band).backgroundColor)
+      ];
+      return {
+        lod: canvas.dataset.lod,
+        settling: edges.filter((edge) => edge.moving).length,
+        columns: grounds.length - 1,
+        near: resolve('var(--canvas-edge)'),
+        far: resolve('var(--canvas-edge-far)'),
+        amber: resolve('var(--canvas-edge-override)'),
+        plain,
+        override,
+        lineageWidths: [...new Set(edges.filter((edge) => edge.kind === 'lineage').map((edge) => edge.width))],
+        // The weakest branch off the path, plain or override, on any ground.
+        weakest: Math.min(
+          ...[...plain, ...override].flatMap((stroke) => grounds.map((ground) => ratio(stroke, ground)))
+        )
+      };
+    });
+  // Once the canvas settles with the override on screen, every branch off the path reads at 3:1.
+  const settled = async (expected: Record<string, unknown>) => {
+    await expect.poll(branches).toMatchObject({ ...expected, settling: 0, override: [expect.any(String)] });
+    const { near, far, weakest } = await branches();
+    expect(far).toBe(near);
+    expect(weakest).toBeGreaterThanOrEqual(3);
+  };
+
+  // Far away the branches keep their near colour, and they and the override read
+  // at 3:1 on the canvas and on every rank column.
+  const { near, amber } = await branches();
+  await expect.poll(branches).toMatchObject({ lod: 'far', settling: 0, plain: [near], override: [amber] });
+  await settled({ lod: 'far', columns: 7 });
+
+  // Around a selection the rest of the tree steps back, overrides too, but still
+  // reads at 3:1 there, near and far, in every palette block; the path is heavier.
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinales');
+  await page.getByRole('button', { name: /^Pinales ordine/ }).click();
+  await expect(page.locator('.inspector').getByRole('heading', { name: 'Pinales', exact: true })).toBeVisible();
+  await settled({ lod: 'near', lineageWidths: ['3px'] });
+  await page.keyboard.press('f');
+  const selectedFar = { lod: 'far', columns: 7, lineageWidths: ['3px'] };
+  await settled(selectedFar);
+  // The OS palette, then the explicit dark theme under a light and a dark OS, and
+  // the explicit light theme under a dark OS.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await settled(selectedFar);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.getByRole('button', { name: 'Tema: automatico' }).click();
+  await page.getByRole('button', { name: 'Tema: chiaro' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await settled(selectedFar);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await settled(selectedFar);
+  await page.getByRole('button', { name: 'Tema: scuro' }).click();
+  await page.getByRole('button', { name: 'Tema: automatico' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await settled(selectedFar);
+});
+
 /**
  * Edges whose start or end is not on a node's anchor, read from what is rendered:
  * node positions from React Flow's transforms, card sizes from the DOM, and path
@@ -456,30 +750,7 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
   await waitForPoster(page);
 
   // Two local overrides in place, one on Larix decidua's path and one off it.
-  await page.evaluate(async () => {
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('phylla');
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const transaction = database.transaction(['nodes', 'placements'], 'readwrite');
-    const read = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve) => {
-        request.onsuccess = () => resolve(request.result);
-      });
-    for (const name of ['Larix decidua', 'Cupressales']) {
-      const node = await read<{ id: string }>(transaction.objectStore('nodes').index('canonicalName').get(name));
-      const placement = await read<Record<string, unknown>>(
-        transaction.objectStore('placements').index('[childId+status]').get([node.id, 'active'])
-      );
-      transaction.objectStore('placements').put({ ...placement, status: 'local_override' });
-    }
-    await new Promise((resolve, reject) => {
-      transaction.oncomplete = resolve;
-      transaction.onerror = () => reject(transaction.error);
-    });
-    database.close();
-  });
+  await markLocalOverrides(page, ['Larix decidua', 'Cupressales']);
   await page.reload();
   await waitForPoster(page);
 

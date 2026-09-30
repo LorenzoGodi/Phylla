@@ -149,23 +149,34 @@ function MinimapCard(props: MiniMapNodeProps) {
   return props.className === MINIMAP_HIDDEN_CLASS ? null : <MiniMapNode {...props} />;
 }
 
-// Branch widths at zoom 1, as canvas.css sets them (--edge-w): change both together.
+// Branch widths at zoom 1, as canvas.css sets them (--edge-w), and the heavier
+// override its forced-colours block draws, legend key included: change them together.
 const EDGE_WIDTH = 1.5;
 const OVERRIDE_EDGE_WIDTH = 2.2;
+const FORCED_OVERRIDE_EDGE_WIDTH = 2.6;
 
 /**
  * A legend key drawn with the branches' own stroke model at zoom 1: the partial
  * dash three times, starting and ending on a dash, or a solid run as long. The
- * round caps reach half a stroke past each end, inside the box.
+ * round caps reach half a stroke past each end, inside the box, up to the
+ * heaviest stroke the key is drawn at (`capWidth`).
  */
-function LegendSwatch({ dashed, strokeWidth }: { dashed: boolean; strokeWidth: number }) {
+function LegendSwatch({
+  dashed,
+  strokeWidth,
+  capWidth = strokeWidth
+}: {
+  dashed: boolean;
+  strokeWidth: number;
+  capWidth?: number;
+}) {
   const width = 3 * PARTIAL_BRANCH_DASH.on + 2 * PARTIAL_BRANCH_DASH.off + EDGE_WIDTH;
   return (
     <svg className="cladogram-legend__swatch" width={width} height={6} aria-hidden="true">
       <line
-        x1={strokeWidth / 2}
+        x1={capWidth / 2}
         y1={3}
-        x2={width - strokeWidth / 2}
+        x2={width - capWidth / 2}
         y2={3}
         strokeWidth={strokeWidth}
         strokeDasharray={dashed ? PARTIAL_BRANCH_DASHARRAY : undefined}
@@ -1043,7 +1054,7 @@ export function TreeCanvas() {
           )}
           {legend.override && (
             <li className="cladogram-legend__override">
-              <LegendSwatch dashed={false} strokeWidth={OVERRIDE_EDGE_WIDTH} />
+              <LegendSwatch dashed={false} strokeWidth={OVERRIDE_EDGE_WIDTH} capWidth={FORCED_OVERRIDE_EDGE_WIDTH} />
               <span>{OVERRIDE_BRANCH_LEGEND}</span>
             </li>
           )}

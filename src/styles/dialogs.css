@@ -283,6 +283,19 @@
 .lineage-list li.is-target strong {
   color: var(--accent-text);
 }
+/* Forced colours: the browser would paint the rank dots as the canvas, cutting the
+   rail, and drop the target's tint. These rules live here, not in canvas.css's
+   forced-colours block: that sheet loads before this one, so at equal specificity
+   they would lose to the rules above. */
+@media (forced-colors: active) {
+  .lineage-list li::before {
+    background: CanvasText;
+  }
+  .lineage-list li.is-target {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 
 /* Forms */
 .form-grid {
