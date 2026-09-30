@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Golden test: the committed recording replays to the committed files, and the committed runtime file matches the
-// expected results of the spec (§12.3, Appendix A and Appendix B) for opentree16.1 / ott3.7draft3.
+// expected results for opentree16.1 / ott3.7draft3: the counts, the plan of every parent and the verdict of every
+// anonymous clade.
 import {
   copyFileSync,
   existsSync,
@@ -48,8 +49,9 @@ const tree = buildLocalTree(repoJson('src/data/seed.json'));
 const names = [...tree.nodeById.keys()].map((id) => displayName(tree, id));
 const nameOf = (id) => displayName(tree, id);
 
-// Appendix A of the spec (probe order of arms; compared independently of arm order).
-const APPENDIX_A = `
+// Expected plan of every parent, in the notation of `renderPlan` (arms in probe order; compared independently of
+// arm order).
+const EXPECTED_PLANS = `
 Spermatophyta = (Gimnosperme, Angiosperme)[given]
 Gimnosperme = ((Pinopsida^, Gnetopsida)~[supported], (Cycadopsida, Ginkgoopsida)[supported])[given]
 Pinopsida = ((Araucariales, Cupressales)[supported], Pinales)[given]
@@ -57,11 +59,11 @@ Araucariales = (Araucariaceae, Podocarpaceae)[given]
 Cupressales = ((Cupressaceae, Taxaceae)[supported], Sciadopityaceae)[given]
 Cupressaceae = (Cupressus, Juniperus)[given]
 Angiosperme = (Amborellales, #0035)[given]
-#0035 = (Nymphaeales, #0037)~[contested: pg_1242]
+#0035 = (Nymphaeales, #0037)[contested: pg_1242]
 #0037 = (Austrobaileyales, mesangiosperme)[supported]
-mesangiosperme = ((((Chloranthales, magnoliidi)~[contested: ot_2116 ot_311 pg_225], monocotiledoni)~[contested: ot_2116 ot_311 ot_502 ot_859 pg_225 pg_2539 pg_2820], Ceratophyllales)~[contested: ot_2116 ot_2304 ot_311 ot_502 ot_859 pg_2539 pg_2820], eudicotiledoni)[given]
+mesangiosperme = ((((Chloranthales, magnoliidi)[contested: ot_2116 ot_311 pg_225], monocotiledoni)~[contested: ot_2116 ot_311 ot_502 ot_859 pg_225 pg_2539 pg_2820], Ceratophyllales)~[contested: ot_2116 ot_2304 ot_311 ot_502 ot_859 pg_2539 pg_2820], eudicotiledoni)[given]
 magnoliidi = (#0042, #0045)[given]
-#0042 = (Canellales, Piperales)~[contested: ot_311 pg_225]
+#0042 = (Canellales, Piperales)[contested: ot_311 pg_225]
 #0045 = (Laurales, Magnoliales)[supported]
 monocotiledoni = (Acorales, #0053)[given]
 #0053 = (Alismatales, #0072)[supported]
@@ -69,13 +71,13 @@ Araceae = ((Aroideae, Zamioculcadoideae)[supported], Monsteroideae)[given]
 Monsteroideae = (Spathiphylleae, Monstereae)[given]
 Monstereae = (Monstera, Epipremnum)[given]
 #0072 = (Petrosaviales, #0074)[supported]
-#0074 = (#0075, #0078)~[contested: ot_2304]
+#0074 = (#0075, #0078)[contested: ot_2304]
 #0075 = (Dioscoreales, Pandanales)[supported]
 #0078 = (Liliales, #0080^)~[contested: pg_2820]
 #0080 = (Asparagales, commelinidi)~[contradicted]
-Asparagales = ((((Amaryllidaceae, Asparagaceae)[supported], Asphodelaceae)[supported], Iridaceae)~[contested: ot_1624], Orchidaceae)[given]
+Asparagales = ((((Amaryllidaceae, Asparagaceae)[supported], Asphodelaceae)[supported], Iridaceae)[contested: ot_1624], Orchidaceae)[given]
 Allium = (Allium sativum, Allium cepa)[given]
-Asparagaceae = ((Asparagoideae, Nolinoideae)~[contested: ot_502], Agavoideae)[given]
+Asparagaceae = ((Asparagoideae, Nolinoideae)[contested: ot_502], Agavoideae)[given]
 Agavoideae = (Agave, Chlorophytum)[given]
 commelinidi = (Arecales, #0119)[given]
 #0119 = (Poales, #0130)~[contested: ot_2304 ot_311 ot_502 pg_2539 pg_588]
@@ -83,7 +85,7 @@ Poales = (Poaceae, Bromeliaceae)[given]
 #0130 = (Commelinales, Zingiberales)[supported]
 Zingiberales = (Musaceae, Strelitziaceae)[given]
 eudicotiledoni = (Ranunculales, #0148)[given]
-#0148 = (Proteales, #0150)~[contested: ot_311]
+#0148 = (Proteales, #0150)[contested: ot_311]
 #0150 = (Trochodendrales, #0152^)~[contested: ot_311]
 #0152 = (Buxales, eudicotiledoni centrali)~[contradicted]
 eudicotiledoni centrali = (Gunnerales, Pentapetalae^)~[given]
@@ -95,7 +97,7 @@ Crassula = {Crassula ovata, Crassula arborescens, Crassula undulatifolia?}[given
 rosidi = (Vitales, #0174)[given]
 #0174 = (eurosidi I (fabidi)^, eurosidi II (malvidi)^)~[contested: ot_1417 ot_1489 ot_311]
 eurosidi I (fabidi) = (Zygophyllales, #0177)[given]
-#0177 = (clade COM, clade azotofissatore)~[contested: ot_2116]
+#0177 = (clade COM, clade azotofissatore)[contested: ot_2116]
 clade COM = (Celastrales, #0180^)~[given]
 #0180 = (Oxalidales, Malpighiales)~[contradicted]
 clade azotofissatore = (Fabales, #0202^)~[given]
@@ -113,10 +115,10 @@ Fagales = (Juglandaceae, Betulaceae)[given]
 eurosidi II (malvidi) = (Geraniales, #0251^)~[given]
 #0251 = (Myrtales, #0253^)~[contradicted]
 #0253 = (Crossosomatales, #0255)~[contradicted]
-#0255 = (Picramniales, #0257)~[contested: ot_1417 ot_311]
+#0255 = (Picramniales, #0257)[contested: ot_1417 ot_311]
 #0257 = (Sapindales, #0261^)~[contested: ot_1417]
 #0261 = (Huerteales, #0263)~[contradicted]
-#0263 = (Brassicales, Malvales)~[contested: ot_1417 ot_311]
+#0263 = (Brassicales, Malvales)[contested: ot_1417 ot_311]
 Brassicales = (Brassicaceae, Caricaceae)[given]
 Brassica = (Brassica oleracea, Brassica rapa)[given]
 Malvaceae = ((Malvoideae, Bombacoideae)[supported], Byttnerioideae)[given]
@@ -126,10 +128,10 @@ superasteridi = (Berberidopsidales, #0285^)~[given]
 #0287 = (Caryophyllales, asteridi)~[contradicted]
 asteridi = (Cornales, #0298^)~[given]
 #0298 = (Ericales, #0313)~[contradicted]
-Ericales = ((Primulaceae, Ebenaceae)~[contested: ot_311], (Theaceae, Actinidiaceae)~[contested: ot_311])[given]
+Ericales = ((Primulaceae, Ebenaceae)[contested: ot_311], (Theaceae, Actinidiaceae)[contested: ot_311])[given]
 Diospyros = (Diospyros mespiliformis, Diospyros kaki)[given]
 #0313 = (euasteridi I (lamiidi)^, euasteridi II (campanulidi)^)~[supported]
-euasteridi I (lamiidi) = (((Icacinales, (((Boraginales, Gentianales)~[contested: ot_1417 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], (Vahliales, Solanales)~[contested: ot_2304 ot_311 ot_502 pg_2539])~[contested: ot_1417 ot_2304 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], Lamiales)[supported])~[contested: ot_2304 ot_311], Garryales)~[contested: ot_311], Metteniusales)[given]
+euasteridi I (lamiidi) = (((Icacinales, (((Boraginales, Gentianales)~[contested: ot_1417 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], (Vahliales, Solanales)~[contested: ot_2304 ot_311 ot_502 pg_2539])~[contested: ot_1417 ot_2304 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], Lamiales)[supported])[contested: ot_2304 ot_311], Garryales)~[contested: ot_311], Metteniusales)[given]
 Lamiales = (Lamiaceae, Oleaceae)[given]
 Solanaceae = (Solanoideae, Nicotianoideae)[given]
 Solanum = ((Solanum lycopersicum, Solanum tuberosum)[supported], Solanum melongena)[given]
@@ -138,8 +140,9 @@ euasteridi II (campanulidi) = (Aquifoliales, #0351)[given]
 #0357 = ((((Escalloniales, Paracryphiales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Dipsacales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Apiales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Bruniales)~[contradicted]
 `;
 
-// Appendix B of the spec.
-const APPENDIX_B = `
+// Expected verdict of every anonymous clade: status, then the contesting studies, the number of supporting studies
+// or the groupings the synth proposes instead.
+const EXPECTED_CLADES = `
 | legacy-0035 | Angiosperme | Nymphaeales, Austrobaileyales, mesangiosperme | contested | pg_1242 |
 | legacy-0037 | Angiosperme | Austrobaileyales, mesangiosperme | supported | 8 studies |
 | legacy-0042 | magnoliidi | Canellales, Piperales | contested | ot_311, pg_225 |
@@ -312,12 +315,12 @@ describe('replica della registrazione', () => {
   }, 60_000);
 });
 
-describe('risultati attesi per opentree16.1 (§12.3)', () => {
+describe('risultati attesi per opentree16.1', () => {
   it('conteggi', () => {
     expect(runtime.counts).toEqual({
       parents: 86,
       clades: 32,
-      junctions: { total: 115, solid: 64, dashed: 51, rakes: 2 },
+      junctions: { total: 115, solid: 77, dashed: 38, rakes: 2 },
       innerJunctionStatuses: { contested: 17, supported: 12 },
       cladeStatuses: { contested: 12, contradicted: 12, supported: 8 },
       children: { coherent: 180, entangled_nested: 20, entangled_unresolved: 1, unplaced: 2 }
@@ -359,10 +362,11 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
       ['Primulaceae', 'Ebenaceae'],
       ['Theaceae', 'Actinidiaceae']
     ]);
+    // Contested by Zanne et al. 2013 alone against four supporting studies: solid.
     for (const junction of ericales) {
       expect(junction).toMatchObject({
         status: 'contested',
-        stroke: 'dashed',
+        stroke: 'solid',
         supporting: ['ot_2304', 'ot_502', 'pg_2539', 'pg_2661'],
         contesting: ['ot_311@tree1']
       });
@@ -382,7 +386,7 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
     expect(runtime.studies.ot_1003.shortLabel).toBe('Särkinen et al. 2013');
   });
 
-  it('l’esempio Ericales jac7ec8f9 del §7.1', () => {
+  it('l’evidenza completa dello snodo Ericales jac7ec8f9', () => {
     const junction = runtime.parents['legacy-0299'].root.arms.find((arm) => arm.id === 'jac7ec8f9');
     expect(junction.evidence).toEqual({
       synthNodeIds: ['mrcaott650ott1254', 'mrcaott650ott8984'],
@@ -405,7 +409,7 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
     });
   });
 
-  it('lamiidi: Metteniusales | (Garryales | (Icacinales | lamiidi principali)), forcelle interne tratteggiate', () => {
+  it('lamiidi: Metteniusales | (Garryales | (Icacinales | lamiidi principali)), tratto a maggioranza', () => {
     const record = runtime.parents['legacy-0314'];
     const [icacinales, metteniusales, garryales, vahliales] = [
       'legacy-0315',
@@ -426,6 +430,7 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
     });
     expect(record.root.arms.map((arm) => arm.childId ?? 'junction')).toEqual(['junction', metteniusales]);
     const [withGarryales] = record.root.arms;
+    // One supporting study (ot_2304) against one contesting study (ot_311): dashed.
     expect(withGarryales).toMatchObject({ status: 'contested', stroke: 'dashed', shape: 'fork' });
     expect(withGarryales.arms.map((arm) => arm.childId ?? 'junction')).toEqual(['junction', garryales]);
     expect(withGarryales.evidence.supportingStudies).toEqual(['ot_2304']);
@@ -433,9 +438,11 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
       expect.objectContaining({ tree: 'ot_311@tree1', excluded: [garryales], tier2: 'done' })
     ]);
     const [withIcacinales] = withGarryales.arms;
-    expect(withIcacinales).toMatchObject({ status: 'contested', stroke: 'dashed', shape: 'fork' });
+    // Five supporting studies against two contesting ones (ot_2304 sits on both sides, through different trees): solid.
+    expect(withIcacinales).toMatchObject({ status: 'contested', stroke: 'solid', shape: 'fork' });
     expect(withIcacinales.arms[0]).toEqual({ childId: icacinales });
     expect(withIcacinales.evidence.contestingStudies).toEqual(['ot_2304', 'ot_311']);
+    expect(withIcacinales.evidence.supportingStudies).toHaveLength(5);
     const rakes = [];
     const walk = (junction) => {
       if (junction.shape === 'rake') rakes.push(junction.id);
@@ -457,7 +464,9 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
         tier2: 'done'
       }
     ]);
-    expect(runtime.parents['legacy-0177'].root).toMatchObject({ status: 'contested', stroke: 'dashed' });
+    // Eight supporting studies against that one: the root of #0177 stays solid.
+    expect(runtime.parents['legacy-0177'].root).toMatchObject({ status: 'contested', stroke: 'solid' });
+    expect(verdict.evidence.supportingStudies).toHaveLength(8);
     // Malpighiales, broken in the synth and topmost in its unit, is anchored at its majority core as well as at its
     // named descendants (Euphorbieae and below), so a Populus tip counts for it.
     expect(runtime.parents['legacy-0180'].children['legacy-0185']).toMatchObject({
@@ -469,7 +478,9 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
 
   it('Asparagales: il gruppo senza Orchidaceae è contestato da ot_1624, che unisce Iridaceae alle orchidee', () => {
     const junction = runtime.parents['legacy-0081'].root.arms.find((arm) => arm.id === 'j1ff4ea29');
-    expect(junction).toMatchObject({ status: 'contested', stroke: 'dashed' });
+    // Seven supporting studies against ot_1624 alone: solid.
+    expect(junction).toMatchObject({ status: 'contested', stroke: 'solid' });
+    expect(junction.evidence.supportingStudies).toHaveLength(7);
     expect(junction.evidence.contestingTrees).toEqual([
       {
         tree: 'ot_1624@Tr85668',
@@ -496,9 +507,9 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
     expect(audit.parents[record.parentId].units[monstereae].setAside).toEqual(['ott61088']);
   });
 
-  it('ogni piano coincide con l’appendice A (a meno dell’ordine dei bracci)', () => {
+  it('ogni piano coincide con quello atteso (a meno dell’ordine dei bracci)', () => {
     const expected = new Map(
-      APPENDIX_A.trim()
+      EXPECTED_PLANS.trim()
         .split('\n')
         .map((line) => [line.slice(0, line.indexOf(' = ')), line.slice(line.indexOf(' = ') + 3)])
     );
@@ -513,8 +524,8 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
     }
   });
 
-  it('ogni verdetto di clade anonimo coincide con l’appendice B', () => {
-    const rows = APPENDIX_B.trim()
+  it('ogni verdetto di clade anonimo coincide con quello atteso', () => {
+    const rows = EXPECTED_CLADES.trim()
       .split('\n')
       .map((line) =>
         line
@@ -565,7 +576,7 @@ describe('risultati attesi per opentree16.1 (§12.3)', () => {
 });
 
 describe('argomenti della riga di comando', () => {
-  it('legge le opzioni del §8 e ignora il separatore `--` inoltrato da pnpm', () => {
+  it('legge le opzioni della riga di comando e ignora il separatore `--` inoltrato da pnpm', () => {
     expect(parseArgs(['--', '--synth=opentree16.2', '--no-resume', '--concurrency=3', '--tier2=off'])).toEqual({
       synth: 'opentree16.2',
       resume: false,

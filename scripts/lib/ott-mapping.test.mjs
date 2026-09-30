@@ -60,7 +60,7 @@ describe('mappatura nome → OTT', () => {
     expect(resolveName('Rubus fruticosus')).toEqual({ skip: 'name_ambiguous' });
   });
 
-  it('conteggi attesi del §4.2', () => {
+  it('conteggi attesi delle mappature dei nomi passati a TNRS', () => {
     const counts = {};
     for (const name of tnrs.names) {
       const result = resolveName(name);

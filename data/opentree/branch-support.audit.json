@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "phylla-branch-support-audit",
   "generator": "scripts/review-branch-support.mjs",
-  "algorithmVersion": "phylla-branch-support-3",
+  "algorithmVersion": "phylla-branch-support-4",
   "provider": {
     "synthId": "opentree16.1",
     "taxonomyVersion": "ott3.7draft3",
@@ -25,7 +25,7 @@
     "syntheticTreeMetadataHash": "14266aa18503c408442c7cc8cdc62b4844c69df9c7abb5dcf4d6a49a0f1d6c73",
     "taxonomyMetadataHash": "84168258f67cee6531d79421e65f9ca35f9f13963ac2d9f8c4aa8f79d290c048"
   },
-  "runtimeContentSha256": "5603ffae6efb27a52ba8da238c26d0d5f1cc073a9cceb4dc4f9bc1ef4d5fd9bc",
+  "runtimeContentSha256": "1a18a133684b1002c4dc68527b0026fe7798c0ebe9dde5286de7739a62e09832",
   "warnings": [],
   "mappings": [
     {

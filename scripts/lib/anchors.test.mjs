@@ -5,6 +5,7 @@ import {
   classifySynth,
   computeCore,
   isInformative,
+  majorityShare,
   majoritySpine,
   typeFamilyOf,
   unitAnchors
@@ -57,7 +58,7 @@ describe('stato nel sintetico', () => {
     ).toEqual({ anchor: { node: 'ott1', kind: 'taxon' } });
   });
 
-  it('applica la tabella del §4.4', () => {
+  it('applica la tabella delle ancore: ragioni di scarto, taxon, nucleo maggioritario', () => {
     const leaf = { rank: 'ordine' };
     const mapping = { ottId: 7, via: 'external_id' };
     expect(anchorOf(leaf, null, null, true, () => null)).toEqual({ skip: 'no_ott_mapping' });
@@ -210,6 +211,24 @@ describe('nucleo maggioritario', () => {
     const g = computeCore({ members: grafted, inducedTree: tree('(((A,B)x,F)y,C)r;'), foreign: new Set(['F']) });
     expect(g).toMatchObject({ kind: 'core', node: 'x', share: 1, grafted: 1 });
     expect(computeCore({ members: members.slice(0, 1), inducedTree: null }).kind).toBe('scattered');
+  });
+
+  it('la quota di un nucleo maggioritario non scende a 0,5 né sale a 1 se lascia fuori qualcosa', () => {
+    expect(majorityShare(10001, 20001)).toBe(0.5001);
+    expect(majorityShare(20000, 20001)).toBe(0.9999);
+    expect(majorityShare(3, 5)).toBe(0.6);
+    expect(majorityShare(7, 7)).toBe(1);
+    expect(() => majorityShare(5, 10)).toThrow(/maggioranza stretta/);
+    // 10001 of 20001 tips below a clade without foreign anchors, the MRCA holding one: exactly at the boundary.
+    const member = (name, weight) => ({ name, node: name.toUpperCase(), weight, informative: true });
+    const core = computeCore({
+      members: [member('a', 10001), member('b', 10000)],
+      inducedTree: parseNewick('((A)ka,(B,F)kb)r;'),
+      foreign: new Set(['F'])
+    });
+    expect(core).toMatchObject({ kind: 'core', node: 'A', outliers: ['b(10000)'] });
+    expect(core.share).toBe(0.5001);
+    expect(core.share).toBeGreaterThan(0.5);
   });
 
   it('l’insieme di ancore di un’unità riunisce i proprietari di uno stesso nodo e le ragioni degli scarti', () => {

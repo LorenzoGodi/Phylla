@@ -1,4 +1,4 @@
-// Stages S0–S12 of the branch-support pipeline (§4). All decisions are made by the pure modules; this file only
+// Stages S0–S12 of the branch-support pipeline. All decisions are made by the pure modules; this file only
 // sequences them and talks to the Open Tree client (live or replay).
 import {
   anchorOf,
@@ -29,7 +29,7 @@ import {
   HttpStatusError,
   NetworkError
 } from './http.mjs';
-import { buildLocalTree, isNamed } from './local-tree.mjs';
+import { buildLocalTree, displayName, isNamed } from './local-tree.mjs';
 import { indexTree, parseNewick } from './newick.mjs';
 import { compareNodeIds } from './opentree-client.mjs';
 import { mapFromLocal, resolveTnrs } from './ott-mapping.mjs';
@@ -344,7 +344,8 @@ export async function runPipeline({
   );
 
   // ---------- S5.2: unit anchor sets ----------
-  // A(u) is needed for every child of a multi-child parent and every frontier unit (§4.5.2).
+  // A(u), the anchors of unit u's named subtree, is needed for every child of a multi-child parent and every frontier
+  // unit.
   const unitCache = new Map();
   for (const u of unitIds) {
     unitCache.set(
@@ -578,6 +579,7 @@ export async function runPipeline({
     claim.evidence = evidenceOf(claim);
   }
   log(`S11 esiti: ${countBy([...claims.values()], (claim) => claim.status)}`);
+  warnings.push(...unavailableTreeWarnings(sourceTrees, claims, tree));
 
   // ---------- S12: citations and re-pin ----------
   // Without Tier 2 the run is diagnostic only (nothing is written), so no citation is looked up.
@@ -652,7 +654,7 @@ export async function runPipeline({
 }
 
 /**
- * Majority core of one broken taxon (§4.5.1): its members, the `induced_subtree` over them and `extraIds`, the synth
+ * Majority core of one broken taxon: its members, the `induced_subtree` over them and `extraIds`, the synth
  * tip counts of the majority spine (one `node_info` call) and the core itself.
  */
 export async function coreOfTaxon(client, ottId, extraIds, foreign) {
@@ -667,8 +669,9 @@ export async function coreOfTaxon(client, ottId, extraIds, foreign) {
 }
 
 /**
- * Members of a broken taxon (§4.5.1 step 2) and the `induced_subtree` over their distinct nodes plus `extraIds`
- * (the anchors of the seed, so the core can avoid the other taxa) (step 5).
+ * Members of a broken taxon (its taxonomic descendants placed in the synth, through at most CORE_MAX_DEPTH levels of
+ * broken ones) and the `induced_subtree` over their distinct nodes plus `extraIds` (the anchors of the seed, so the
+ * core can avoid the other taxa).
  * Members keep the traversal order of `taxon_info` children.
  */
 export async function collectCoreInputs(client, ottId, extraIds = []) {
@@ -714,7 +717,7 @@ export async function collectCoreInputs(client, ottId, extraIds = []) {
   return { members, dropped, inducedNewick };
 }
 
-/** Tier 2 source-tree projection in record mode (§4.10 a–e). */
+/** Tier 2 source-tree projection in record mode: files, unreliable copies, tip mapping and collapse onto G. */
 export async function projectSourceTree(client, treeRef, G, anchorSetSha256, log = () => {}) {
   const prepared = await prepareSourceTree(client, treeRef, G, log);
   const base = { tree: treeRef, anchorSetSha256 };
@@ -802,6 +805,34 @@ export async function prepareSourceTree(client, treeRef, G, log = () => {}) {
   }
   const lowestOfTip = (ott) => lowest.get(tipSynthNode(ott, broken)) ?? null;
   return { exemplifiedText, cleanedText, snapshotText, snapshotSha256, replaced, unreliable, exemplified, lowestOfTip };
+}
+
+/**
+ * One warning per source tree that the synthesis cites (it is a candidate of some claim) but whose files are gone
+ * (404): it names the tree and every claim that loses its re-test. Such a tree still contests a claim where Open Tree
+ * reports it in conflict (unverified), and no longer supports the others.
+ */
+export function unavailableTreeWarnings(sourceTrees, claims, tree) {
+  const name = (id) => displayName(tree, id);
+  const warnings = [];
+  for (const treeRef of [...sourceTrees.keys()].sort(compareCodeUnits)) {
+    if (!sourceTrees.get(treeRef).unavailable) continue;
+    const lost = [...claims.values()]
+      .filter((claim) => claim.candidates.includes(treeRef))
+      .sort((a, b) => compareCodeUnits(a.id, b.id))
+      .map(
+        (claim) =>
+          `${name(claim.contextId)} (${claim.contextId}) {${claim.X.map(name).join(', ')}}: ${
+            claim.tier1.C1.has(treeRef) ? 'contestante non verificato' : 'sostegno perso'
+          }`
+      );
+    const count = lost.length === 1 ? '1 affermazione' : `${lost.length} affermazioni`;
+    warnings.push(
+      `L’albero sorgente ${treeRef}, citato dalla sintesi, non è disponibile su files.opentreeoflife.org (404); ` +
+        `perdono la sua verifica ${count}: ${lost.join('; ')}`
+    );
+  }
+  return warnings;
 }
 
 function evidenceOf(claim) {

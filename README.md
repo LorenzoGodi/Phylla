@@ -125,20 +125,27 @@ conta per il figlio che ne contiene il nodo, con due precisazioni:
 Sono scartate anche le copie di un taxon ripetuto che non formano un clade
 nell'albero originale, perché la loro posizione è arbitraria (tipicamente
 negli alberi di famiglie geniche, come Qi et al. 2013, `ot_2089`, con 58 taxa
-ripetuti). Open Tree le conta invece come conflitti: contandole, tre
-raggruppamenti oggi continui (Cycadopsida + Ginkgoopsida e due di
-Asparagales) diventerebbero tratteggiati per `ot_2089`.
+ripetuti). Open Tree le conta invece come conflitti. Rifacendo la verifica
+senza scartarle, `ot_2089` contesterebbe tre raggruppamenti che oggi nessuno
+studio contraddice (Cycadopsida + Ginkgoopsida e, in Asparagales,
+Amaryllidaceae + Asparagaceae e il gruppo che aggiunge Asphodelaceae), ma
+resterebbero continui, perché li sostengono da 4 a 8 studi. Anche prendendo
+alla lettera le annotazioni di Open Tree, che segnano `ot_2089` in conflitto
+con 43 delle 44 affermazioni che tocca, dieci raggruppamenti oggi continui e
+senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
 
-- **Biforcazione continua**: il raggruppamento è sostenuto da almeno uno
-  studio, nessuno studio lo contraddice, gli studi che lo sostengono
-  campionano insieme tutti i figli collocati, e nessun figlio è annidato in un
-  fratello nel sintetico. La radice di un taxon nominato è data per assunta e
-  segue la stessa regola sull'annidamento.
-- **Biforcazione tratteggiata**: il raggruppamento è incerto, perché uno studio
-  lo contraddice, lo sostiene solo la tassonomia, nessuno studio lo mette alla
-  prova o nessuno che lo sostiene campiona uno dei figli, è un raggruppamento
-  locale che il sintetico non conferma, oppure un figlio non è monofiletico
-  rispetto a un fratello nel sintetico (annidato in esso, segnato `^`).
+- **Biforcazione continua**: nessun figlio è annidato in un fratello nel
+  sintetico e il raggruppamento è sostenuto da almeno uno studio: o nessuno
+  studio lo contraddice e quelli che lo sostengono campionano insieme tutti i
+  figli collocati (`supported`), o qualcuno lo contraddice ma gli studi a
+  favore sono di più (`contested` a maggioranza). La radice di un taxon
+  nominato è data per assunta e segue la stessa regola sull'annidamento.
+- **Biforcazione tratteggiata**: il raggruppamento è incerto, perché gli studi
+  che lo contraddicono sono almeno quanti quelli che lo sostengono, lo sostiene
+  solo la tassonomia, nessuno studio lo mette alla prova o nessuno che lo
+  sostiene campiona uno dei figli, è un raggruppamento locale che il sintetico
+  non conferma, oppure un figlio non è monofiletico rispetto a un fratello nel
+  sintetico (annidato in esso, segnato `^`).
 - **Pettine**: l'ordine di divergenza non è noto (il sintetico lascia i figli
   irrisolti o un figlio non è collocabile); tutti i rami partono dalla stessa
   barra e nessun annidamento viene inventato. Un figlio non collocabile
@@ -148,9 +155,23 @@ Asparagales) diventerebbero tratteggiati per `ot_2089`.
   una politomia del sintetico insieme a un fratello (Crassula accanto a
   Kalanchoe dentro Crassulaceae): non inventa un ordine e non tratteggia.
 
-Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato e dai
-figli annidati, `shape` soltanto dal numero di bracci (pettine da tre in su),
-quindi un pettine può essere tratteggiato se il suo stato non è continuo.
+La soglia è la maggioranza degli studi distinti (più alberi dello stesso studio
+contano una volta): se bastasse un solo studio contrario, relazioni da manuale
+risulterebbero incerte per un dissenso isolato contro molti studi concordi (le
+Amborellales prime fra le angiosperme, `pg_1242` contro 8 studi; le
+Orchidaceae prime fra le Asparagales, `ot_1624` contro 7; le due coppie delle
+Ericales, `ot_311` contro 4). Con opentree16.1 restano così continue 13
+biforcazioni contestate, da 9 contro 1 a 5 contro 3; restano tratteggiate
+quelle a parità o in minoranza (Garryales accanto alle lamiidi, 1 contro 1) e
+le quattro con un figlio annidato anche se a maggioranza (#0078, #0150, #0174 e
+#0257). Delle 113 biforcazioni ne restano tratteggiate 38 (erano 51); i due
+pettini sono continui. Stato ed evidenze restano quelli verificati: la soglia
+decide soltanto il tratto.
+
+Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato, dai
+figli annidati e, per un raggruppamento contestato, dal conto degli studi;
+`shape` soltanto dal numero di bracci (pettine da tre in su), quindi un pettine
+può essere tratteggiato se il suo stato non è continuo.
 
 La copertura del child-set (`branchCoverage` nella revisione scientifica) resta
 un'informazione separata e non entra in questo file; `children[*].anchoring`
@@ -174,9 +195,17 @@ richiesta); a freddo fa circa 1.700 richieste e scarica circa 100 MB in una deci
 minuti, soprattutto per i nuclei dei taxa rotti. Le
 risposte accettate restano in `.cache/opentree/` (esclusa da git) per
 riprendere un'esecuzione interrotta: una risposta non valida (una pagina HTML
-con stato 200, una forma inattesa) non entra mai nella cache, e una voce non
-valida lasciata da una versione precedente viene riscaricata; `--no-resume`
-riscarica tutto e sostituisce la cache. Il secondo comando ripete la pipeline
+con stato 200, o una forma a cui manca un campo che la pipeline legge) non
+entra mai nella cache, e una voce non valida lasciata da una versione
+precedente viene riscaricata; `--no-resume` riscarica tutto e sostituisce la
+cache. Un albero sorgente citato dalla sintesi che files.opentreeoflife.org
+non restituisce più (404) non entra nella cache nemmeno lui, quindi una
+ripresa lo richiede; l'esecuzione continua ma stampa un `Avviso:` con
+l'albero e le affermazioni che ne perdono la verifica, riportato anche in
+`warnings` dell'audit. Dove Open Tree lo indica in conflitto l'albero conta
+ancora come contrario, non verificato (`tier2: "unavailable"`); dove lo indica
+a sostegno, il sostegno si perde. Con opentree16.1 tutti i 55 alberi citati
+sono disponibili. Il secondo comando ripete la pipeline
 sulla sola registrazione e fallisce con un diff per genitore se i file salvati
 non coincidono. La registrazione conserva le risposte dell'API come proiezioni
 e gli alberi sorgente del Tier 2 già proiettati sulle ancore (`sourceTrees`:
@@ -199,6 +228,27 @@ release: con una nuova sintesi si esegue prima `pnpm review:scientific`, poi
 runtime, audit e nuova registrazione. `--synth=<id>` dichiara soltanto la
 release attesa: se non coincide con quella della revisione il comando esce con
 3 prima di ogni richiesta.
+
+Codici di uscita di `scripts/review-branch-support.mjs`:
+
+- `0`: esecuzione riuscita (file scritti, controllo superato o diagnostica con
+  `--tier2=off`);
+- `1`: controllo fallito (i file salvati differiscono dal ricalcolo), file
+  generato non valido, risposta HTTP inattesa o con una forma sbagliata, id
+  rifiutati da `induced_subtree`, registrazione di formato sconosciuto, errore
+  interno;
+- `2`: argomenti non validi (anche `--tier2=off` insieme a `--check`);
+- `3`: release diversa da quella attesa all'avvio (`--synth`, le risposte di
+  `/about` o l'intestazione della registrazione);
+- `4`: la release cambia durante l'esecuzione, o una risposta porta un'altra
+  sintesi o tassonomia;
+- `5`: errore di rete dopo i tentativi (timeout, 429, 408, 5xx);
+- `6`: superato il limite di richieste o di byte (`--max-requests`,
+  `--max-bytes`);
+- `7`: replica di una richiesta assente dalla registrazione, o registrazione
+  mancante;
+- `8`: la topologia del seed non coincide con quella della revisione
+  scientifica (rigenerare prima `pnpm review:scientific`).
 
 ## Interfaccia Poster
 

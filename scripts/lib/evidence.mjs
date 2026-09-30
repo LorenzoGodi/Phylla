@@ -1,5 +1,5 @@
-// Tier 1 (node_info along the path) and Tier 2 (unit-level re-test on the synthesis input) evidence (§4.9–§4.11).
-// Pure.
+// Tier 1 (node_info along the path) and Tier 2 (unit-level re-test on the synthesis input) evidence, and the status
+// of a claim. Pure.
 import { compareCodeUnits } from './canonical-json.mjs';
 import { preorderOf } from './newick.mjs';
 import { TAXONOMY_KEY } from './policy.mjs';
@@ -75,7 +75,7 @@ export function buildAnchorIndex(gIndex, G, ownersOf, memberOwnersOf = () => [])
 }
 
 /**
- * Anchor → unit assignment for one context (§4.10 f.1).
+ * Anchor → unit assignment for one context: the unit a tip of a source tree counts for in Tier 2.
  * `anchorIndex`: `{ancestors(a) → G anchors strictly above a, low → high; owners(a) → local ids;
  *   memberOwners(a) → local ids whose impure core has a as a member; anchorsBelow(a) → G anchors below a}`.
  * `unitOf(localId)`: the unit of the context that contains a local node, or null.
@@ -133,7 +133,7 @@ export const parseCollapsedLabel = (label) => {
 };
 
 /**
- * Unit-level verdict of one projected source tree on claim X in context units U (§4.10 f).
+ * Unit-level verdict of one projected source tree on claim X in context units U (Tier 2).
  * `projectedTree`: parsed collapsed newick; `assign(label)` → unit or null; `unitIds`: U in local order.
  */
 export function unitVerdict(projectedTree, assign, unitIds, X, { rogueTips = 'keep' } = {}) {
@@ -260,9 +260,9 @@ export function dropRogueTips(nodes, unitOfLeaf) {
 }
 
 /**
- * Status of a claim (§4.11). `verdicts`: `[{tree, verdict, presentX, presentO}]` where verdict is
- * `contradicts | supports | silent | uninformative | unavailable`. `placedUnits`: the context's placed units;
- * a claim is `supported` only when its supporting trees, together, sample every one of them.
+ * Status of a claim from Tier 1 and the Tier 2 verdicts. `verdicts`: `[{tree, verdict, presentX, presentO}]` where
+ * verdict is `contradicts | supports | silent | uninformative | unavailable`. `placedUnits`: the context's placed
+ * units; a claim is `supported` only when its supporting trees, together, sample every one of them.
  */
 export function claimStatus(t1, verdicts, placedUnits = []) {
   const contradicts = verdicts.some(

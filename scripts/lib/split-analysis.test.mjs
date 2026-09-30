@@ -195,7 +195,7 @@ describe('analisi dei figli', () => {
     expect(shape(buildSplitTree(analysis, ['u1', 'u2', 'u3']))).toEqual(['u1', 'u2', 'u3']);
   });
 
-  it('Lemma 1: i cluster completi sono laminari (proprietà su famiglie casuali)', () => {
+  it('i cluster completi sono laminari (proprietà su famiglie casuali)', () => {
     let seed = 7;
     const random = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;

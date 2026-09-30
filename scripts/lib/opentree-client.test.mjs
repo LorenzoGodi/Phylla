@@ -259,14 +259,17 @@ describe('client Open Tree', () => {
     await expect(client.nodeInfo(['ott1'])).rejects.toBeInstanceOf(HttpStatusError);
     expect(await client.exemplifiedTree('ot_9@tree1')).toBeNull();
     await client.nodeInfo(['ott2']);
-    expect(readdirSync(cache.dir)).toHaveLength(2);
-    // The 403 was not cached: a resumed run asks again; the 404 of a file and the 200 are served from the cache.
-    const second = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
+    expect(readdirSync(cache.dir)).toHaveLength(1);
+    // Neither the 403 nor the 404 of a cited tree was cached: a resumed run asks again; the 200 comes from the cache.
+    const second = fakeTransport([
+      { status: 200, body: [nodeInfoElement('ott1')] },
+      { status: 200, body: '((a_ott1,b_ott2)node1,c_ott3)node0;\n' }
+    ]);
     const resumed = makeClient(second, { cache });
     await resumed.nodeInfo(['ott1']);
-    expect(await resumed.exemplifiedTree('ot_9@tree1')).toBeNull();
+    expect(await resumed.exemplifiedTree('ot_9@tree1')).toMatch(/^\(\(a_ott1/);
     await resumed.nodeInfo(['ott2']);
-    expect(second.calls).toHaveLength(1);
+    expect(second.calls).toHaveLength(2);
     // Without resume every answer is fetched again and replaces the stored one.
     const fresh = fakeTransport([{ status: 200, body: [nodeInfoElement('ott2', { num_tips: 9 })] }]);
     await makeClient(fresh, { cache: createDevCache(cache.dir, { read: false }) }).nodeInfo(['ott2']);
@@ -298,6 +301,109 @@ describe('client Open Tree', () => {
     const second = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
     await makeClient(second, { cache }).nodeInfo(['ott1']);
     expect(second.calls).toHaveLength(1);
+  });
+
+  // [endpoint, call, answer lacking what the projection reads, good answer, check of the good projection]
+  const ABOUT = {
+    synth_id: 'opentree16.1',
+    taxonomy_version: '3.7draft3',
+    date_created: '2025-12-20 00:55:58',
+    filtered_flags: [],
+    num_source_trees: 1,
+    num_source_studies: 1
+  };
+  const SHAPES = [
+    [
+      'tree_of_life/about',
+      (client) => client.about(),
+      { synth_id: 'opentree16.1', date_created: '2025-12-20 00:55:58' },
+      ABOUT,
+      (about) => expect(about).toMatchObject({ synthId: 'opentree16.1', taxonomyVersion: '3.7draft3' })
+    ],
+    [
+      'taxonomy/about',
+      (client) => client.taxonomyAbout(),
+      { source: 37, version: '3.7draft3' },
+      { source: 'ott3.7draft3', version: '3.7draft3' },
+      (about) => expect(about.source).toBe('ott3.7draft3')
+    ],
+    [
+      'tnrs/match_names',
+      (client) => client.matchNames(['Pinus'], 'Land plants'),
+      { results: [{ name: 'Pinus', matches: [{ score: 1, taxon: { ott_id: '1', name: 'Pinus' } }] }] },
+      { results: [{ name: 'Pinus', matches: [{ score: 1, taxon: { ott_id: 1, name: 'Pinus' } }] }] },
+      (results) => expect(results.get('Pinus').matches[0].ott_id).toBe(1)
+    ],
+    [
+      'tree_of_life/node_info (elemento)',
+      (client) => client.nodeInfo(['ott1']),
+      [{ num_tips: 3, synth_id: 'opentree16.1' }],
+      [nodeInfoElement('ott1')],
+      (infos) => expect(infos.get('ott1').num_tips).toBe(3)
+    ],
+    [
+      'tree_of_life/node_info (stato dei membri)',
+      (client) => client.nodeStatus(['ott1']),
+      [null],
+      [nodeInfoElement('ott1')],
+      (infos) => expect(infos.get('ott1').informative).toBe(true)
+    ],
+    [
+      'taxonomy/taxon_info',
+      (client) => client.taxonInfo(1, { children: true }),
+      { ott_id: 1, children: [{ name: 'Pinus sylvestris' }] },
+      { ott_id: 1, children: [{ ott_id: 2, name: 'Pinus sylvestris' }] },
+      (taxon) => expect(taxon.children.map((child) => child.ott_id)).toEqual([2])
+    ],
+    [
+      'tree_of_life/induced_subtree',
+      (client) => client.inducedSubtree(['ott1', 'ott2']),
+      { newick: '(ott1,ott2)mrcaott1ott2' },
+      { newick: '(ott1,ott2)mrcaott1ott2;', broken: {} },
+      (induced) => expect(induced.newick).toMatch(/;$/)
+    ],
+    [
+      'studies/find_studies',
+      (client) => client.findStudy('ot_1'),
+      { matched_studies: { 'ot:studyId': 'ot_1' } },
+      { matched_studies: [{ 'ot:studyPublicationReference': 'Rossi, A. 2020. Titolo.', 'ot:studyYear': 2020 }] },
+      (ref) => expect(ref).toMatchObject({ reference: 'Rossi, A. 2020. Titolo.', year: 2020 })
+    ],
+    [
+      'study/meta',
+      (client) => client.studyMeta('ot_1'),
+      [{ '^ot:studyYear': 2020 }],
+      { nexml: { '^ot:studyPublicationReference': 'Rossi, A. 2020. Titolo.', '^ot:studyYear': 2020 } },
+      (ref) => expect(ref).toMatchObject({ reference: 'Rossi, A. 2020. Titolo.', year: 2020 })
+    ]
+  ];
+  it.each(SHAPES)(
+    '%s: una risposta 200 con la forma sbagliata non entra nella cache: la ripresa riprova e riesce',
+    async (endpoint, call, bad, good, check) => {
+      const cache = tempCache();
+      const first = fakeTransport([{ status: 200, body: bad }]);
+      const error = await call(makeClient(first, { cache })).catch((e) => e);
+      expect(error).toBeInstanceOf(HttpStatusError);
+      expect(error.message).toMatch(/ha risposto 200: .*forma inattesa/);
+      expect(readdirSync(cache.dir)).toEqual([]);
+      const second = fakeTransport([{ status: 200, body: good }]);
+      check(await call(makeClient(second, { cache })));
+      expect(second.calls).toHaveLength(1);
+    }
+  );
+
+  it('le forme accettano un albero indotto di una sola punta e i campi facoltativi assenti', async () => {
+    const transport = fakeTransport([
+      { status: 200, body: { newick: 'ott1;' } },
+      { status: 200, body: { ott_id: 1 } },
+      { status: 200, body: {} },
+      { status: 200, body: { synth_id: 'opentree16.1', taxonomy_version: '3.7draft3', date_created: 'x' } }
+    ]);
+    const client = makeClient(transport);
+    expect(await client.inducedSubtree(['ott1'])).toEqual({ newick: 'ott1;', broken: {} });
+    expect(await client.taxonInfo(1)).toMatchObject({ ott_id: 1, flags: [], children: [] });
+    expect(await client.findStudy('ot_1')).toBeNull();
+    expect(await client.about()).toMatchObject({ filteredFlags: [], numSourceTrees: undefined });
   });
 
   it('una voce di cache non valida lasciata da una versione precedente viene riscaricata e sostituita', async () => {
@@ -345,6 +451,22 @@ describe('client Open Tree', () => {
       .catch((e) => e);
     expect(offline).toBeInstanceOf(NetworkError);
     expect(offline.message).toMatch(/fetch failed \(ENOTFOUND\)/);
+  });
+
+  it('un 404 di un albero citato non entra nella cache; uno già in cache si richiede', async () => {
+    const cache = tempCache();
+    const first = fakeTransport([{ status: 404, body: 'not found' }]);
+    expect(await makeClient(first, { cache }).cleanedLog('ot_9@tree1')).toBeNull();
+    expect(readdirSync(cache.dir)).toEqual([]);
+    const url = 'https://files.opentreeoflife.org/synthesis/opentree16.1/output/cleaned_phylo/tree_ot_9@tree1.json';
+    const key = requestKey({ method: 'GET', url, body: null });
+    cache.put(key, { key, method: 'GET', url, status: 404, text: 'not found', body: null });
+    const lines = [];
+    const second = fakeTransport([{ status: 200, body: { replaced_by_arbitrary_node: { nodes: [] } } }]);
+    const text = await makeClient(second, { cache, log: (line) => lines.push(line) }).cleanedLog('ot_9@tree1');
+    expect(JSON.parse(text)).toEqual({ replaced_by_arbitrary_node: { nodes: [] } });
+    expect(second.calls).toHaveLength(1);
+    expect(lines.join('\n')).toMatch(/risposta in cache non valida/);
   });
 
   it('restituisce null per un albero sorgente assente (404)', async () => {

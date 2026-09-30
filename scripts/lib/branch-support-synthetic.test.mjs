@@ -2,7 +2,11 @@
 // End-to-end on a small synthetic world: the real client (fake transport), the real pipeline and the real output
 // builders produce the statuses the committed data never reaches (taxonomy_only, no_direct_support,
 // unresolved_in_synth, untestable), and every one of them is drawn dashed.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../review-branch-support.mjs';
 import {
   buildRecording,
   buildRuntime,
@@ -18,6 +22,10 @@ import { runPipeline } from './stages.mjs';
 import { disableNetwork } from './test-support.mjs';
 
 beforeAll(disableNetwork);
+const roots = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
 
 // ---------- local tree ----------
 // Radice ─┬─ #b1 ─ Aales, Bales                 (the synth leaves A and B unresolved: unresolved_in_synth)
@@ -258,6 +266,32 @@ describe('mondo sintetico dal vivo', () => {
     ]);
     expect(result.sourceTrees.get('ot_3@tree1')).toMatchObject({ unavailable: true });
     expect(runtime.studies.ot_3).toMatchObject({ shortLabel: 'Rossi et al. 2020' });
+  });
+
+  it('un albero citato ma assente (404) non passa in silenzio: avviso e voce in audit.warnings', async () => {
+    const lost =
+      'L’albero sorgente ot_3@tree1, citato dalla sintesi, non è disponibile su files.opentreeoflife.org (404); ' +
+      'perdono la sua verifica 1 affermazione: Tales (t) {Taaceae, Tbaceae}: contestante non verificato';
+    expect(result.warnings).toContain(lost);
+    const root = mkdtempSync(join(tmpdir(), 'phylla-branch-support-synthetic-'));
+    roots.push(root);
+    for (const [path, value] of [
+      ['src/data/seed.json', seed],
+      ['src/data/scientific-review.json', review]
+    ]) {
+      mkdirSync(resolve(root, path, '..'), { recursive: true });
+      writeFileSync(resolve(root, path), JSON.stringify(value));
+    }
+    const lines = [];
+    const run = await main({ mode: 'record', root, transport, log: (line) => lines.push(line) });
+    expect(run.exitCode).toBe(0);
+    expect(lines).toContain(`Avviso: ${lost}`);
+    const audit = JSON.parse(readFileSync(resolve(root, 'data/opentree/branch-support.audit.json'), 'utf8'));
+    expect(audit.warnings).toContain(lost);
+    // The replay of the recording raises the same warning from the recorded unavailable tree.
+    const replayed = await main({ mode: 'replay', check: true, root, log: (line) => lines.push(line) });
+    expect(replayed.exitCode).toBe(0);
+    expect(replayed.audit.warnings).toEqual(audit.warnings);
   });
 
   it('un figlio che il sintetico colloca fuori dal genitore non è collocato (outside_parent)', () => {

@@ -1,4 +1,4 @@
-// Children-mode and frontier-mode analysis of a set of units against the synthetic tree (§4.6–§4.8). Pure.
+// Children-mode and frontier-mode analysis of a set of units against the synthetic tree. Pure.
 import { compareCodeUnits, sha256 } from './canonical-json.mjs';
 import { toNewick } from './newick.mjs';
 
@@ -51,7 +51,7 @@ export function restrict(gIndex, anchorLabels) {
 export const junctionId = (leafIds) => `j${sha256([...leafIds].sort(compareCodeUnits).join('|')).slice(0, 8)}`;
 
 /**
- * Anchors of each unit whose synth node strictly contains an anchor of another unit (§4.6). Such an anchor stands
+ * Anchors of each unit whose synth node strictly contains an anchor of another unit. Such an anchor stands
  * for a group that, in the synth, also holds that other unit: typically an OTT taxon whose circumscription differs
  * from the local one (OTT's Monstereae ott61088 includes Spathiphyllum, which the seed keeps in Spathiphylleae), or
  * a majority core around a sibling. Returns `Map<unitId, label[]>` over the units' current anchors.
@@ -72,7 +72,8 @@ export function swallowingAnchors(gIndex, effective) {
 }
 
 /**
- * Children-mode analysis (§4.7 steps 1–6) of `units` = `[{id, anchors: synthNode[]}]` in local order.
+ * Children-mode analysis of `units` = `[{id, anchors: synthNode[]}]` in local order: effective anchors, the
+ * restriction R of Γ to them, the complete clusters of R and the integrity of every placed unit.
  * `parentAnchor` (a synth node of kind `taxon`) enables the membership check.
  *
  * An anchor that swallows another unit's anchor is set aside while its unit keeps at least one other anchor: the
@@ -181,7 +182,7 @@ export function analyzeUnits(gIndex, units, { parentAnchor = null } = {}) {
   return { ...base, restricted: R, owners, sharedAnchors: [...shared].sort(compareCodeUnits) };
 }
 
-/** Lemma 1: complete clusters are nested or disjoint. */
+/** Complete clusters are nested or disjoint (laminar); anything else is a bug. */
 export function assertLaminar(list) {
   for (let i = 0; i < list.length; i++) {
     const a = new Set(list[i].units);
@@ -201,7 +202,7 @@ export const properClusters = (analysis) =>
   );
 
 /**
- * Split tree of a parent (§4.7 steps 7–9), without statuses.
+ * Split tree of a parent from the proper clusters of its analysis, without statuses.
  * Returns `{id, leafIds, arms, clusterKey?}` where arms are `{childId}` or nested junctions.
  */
 export function buildSplitTree(analysis, localOrder) {
@@ -276,7 +277,8 @@ export function checkSplitTree(root, localOrder) {
 }
 
 /**
- * Frontier-mode verdicts (§4.8 step 2) for the local clusters `[{id, units}]` of one context.
+ * Frontier-mode verdicts (cluster, untestable, unresolved or contradicted) for the local clusters `[{id, units}]` of
+ * one context.
  * Returns `Map<branchId, {kind, key?, unplacedUnits?, alternatives?}>`; alternatives are
  * `{units, pathNodes, key}` sorted by size and then by ids.
  */

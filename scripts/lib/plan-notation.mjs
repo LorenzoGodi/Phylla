@@ -1,4 +1,4 @@
-// Parser for the plan notation of the spec's Appendix A (`renderPlan` output), used to compare plans
+// Parser for the plan notation (`renderPlan` output), used to compare plans
 // independently of arm order. Pure.
 //   ( , ) fork · { , , } rake · trailing ~ dashed · [status: contesting studies]
 //   leaf marks: ^ entangled_nested · ° entangled_unresolved · ? unplaced

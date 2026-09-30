@@ -10,6 +10,7 @@ import {
   serializeRecording,
   validateRuntime
 } from './branch-support-output.mjs';
+import { majorityShare } from './anchors.mjs';
 import { buildLocalTree, displayName } from './local-tree.mjs';
 import { canonicalPlan, parsePlan } from './plan-notation.mjs';
 import { shapeOf, strokeOf } from './policy.mjs';
@@ -22,12 +23,25 @@ const tree = buildLocalTree(repoJson('src/data/seed.json'));
 const clone = () => structuredClone(runtime);
 const pinopsida = 'legacy-0015';
 
-describe('regola del tratto e della forma (§1.3)', () => {
+/** Evidence with `supporting` and `contesting` distinct studies (one tree each unless `trees` says otherwise). */
+const evidenceOf = (supporting, contesting, trees = 1) => {
+  const studies = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}_${i + 1}`);
+  const treesOf = (ids) => ids.flatMap((id) => Array.from({ length: trees }, (_, k) => `${id}@tree${k + 1}`));
+  const supportingStudies = studies('sup', supporting);
+  const contestingStudies = studies('con', contesting);
+  return {
+    supportingTrees: treesOf(supportingStudies),
+    contestingTrees: treesOf(contestingStudies).map((tree) => ({ tree })),
+    supportingStudies,
+    contestingStudies
+  };
+};
+
+describe('regola del tratto e della forma', () => {
   // Hard-coded on purpose: the rule is the user's, not whatever strokeOf happens to return.
   const EXPECTED = [
     ['given', 'solid', 'dashed'],
     ['supported', 'solid', 'dashed'],
-    ['contested', 'dashed', 'dashed'],
     ['taxonomy_only', 'dashed', 'dashed'],
     ['no_direct_support', 'dashed', 'dashed'],
     ['contradicted', 'dashed', 'dashed'],
@@ -35,8 +49,31 @@ describe('regola del tratto e della forma (§1.3)', () => {
     ['untestable', 'dashed', 'dashed']
   ];
   it.each(EXPECTED)('%s: %s senza figli annidati, %s con un figlio annidato', (status, plain, nested) => {
-    expect(strokeOf(status, [])).toBe(plain);
-    expect(strokeOf(status, ['legacy-0015'])).toBe(nested);
+    expect(strokeOf(status, [], evidenceOf(8, 1))).toBe(plain);
+    expect(strokeOf(status, ['legacy-0015'], evidenceOf(8, 1))).toBe(nested);
+  });
+
+  // [supporting studies, contesting studies, stroke]: dashed unless the supporting studies outnumber the contesting.
+  const CONTESTED = [
+    [8, 1, 'solid'],
+    [2, 1, 'solid'],
+    [1, 1, 'dashed'],
+    [2, 2, 'dashed'],
+    [1, 7, 'dashed'],
+    [0, 1, 'dashed']
+  ];
+  it.each(CONTESTED)('contested, %i studi a favore e %i contro: %s', (supporting, contesting, stroke) => {
+    expect(strokeOf('contested', [], evidenceOf(supporting, contesting))).toBe(stroke);
+    expect(strokeOf('contested', ['legacy-0015'], evidenceOf(supporting, contesting))).toBe('dashed');
+  });
+
+  it('contano gli studi distinti, non gli alberi, e senza evidenze un contested è tratteggiato', () => {
+    // One study with three supporting trees against one contesting study is one against one.
+    expect(strokeOf('contested', [], evidenceOf(1, 1, 3))).toBe('dashed');
+    expect(strokeOf('contested', [], { ...evidenceOf(2, 1), supportingStudies: ['sup_1', 'sup_1'] })).toBe('dashed');
+    expect(strokeOf('contested', [])).toBe('dashed');
+    expect(strokeOf('supported', ['legacy-0015'], evidenceOf(9, 0))).toBe('dashed');
+    expect(strokeOf('contradicted', [], evidenceOf(9, 0))).toBe('dashed');
   });
 
   it('due bracci fanno una biforcazione, tre o più un pettine', () => {
@@ -47,21 +84,43 @@ describe('regola del tratto e della forma (§1.3)', () => {
 });
 
 describe('file di runtime', () => {
-  it('rispetta lo schema zod e tutti i controlli del §12.2', () => {
+  it('rispetta lo schema zod e tutti i controlli di coerenza', () => {
     expect(runtimeSchema.safeParse(runtime).success).toBe(true);
     expect(validateRuntime(runtime, tree)).toEqual([]);
   });
 
-  it('il tratto e la forma seguono la regola del §1.3 in ogni snodo', () => {
+  it('il tratto e la forma seguono la regola in ogni snodo', () => {
     let junctions = 0;
+    let majority = 0;
     const visit = (junction) => {
       junctions++;
       expect(junction.shape).toBe(shapeOf(junction.arms.length));
-      expect(junction.stroke).toBe(strokeOf(junction.status, junction.nestedMembers));
+      expect(junction.stroke).toBe(strokeOf(junction.status, junction.nestedMembers, junction.evidence));
+      const { supportingStudies = [], contestingStudies = [] } = junction.evidence ?? {};
+      if (junction.status === 'contested' && junction.stroke === 'solid') {
+        majority++;
+        expect(supportingStudies.length).toBeGreaterThan(contestingStudies.length);
+      }
       junction.arms.filter((arm) => !arm.childId).forEach(visit);
     };
     for (const record of Object.values(runtime.parents)) visit(record.root);
     expect(junctions).toBe(115);
+    expect(majority).toBe(13);
+  });
+
+  it('lo schema accetta la quota di un nucleo al limite della maggioranza stretta e rifiuta 0,5', () => {
+    const withCore = (share) => {
+      const file = clone();
+      const [record, childId] = Object.values(file.parents).flatMap((parent) =>
+        Object.entries(parent.children)
+          .filter(([, child]) => child.cores)
+          .map(([id]) => [parent, id])
+      )[0];
+      record.children[childId].cores[0].share = share;
+      return file;
+    };
+    expect(runtimeSchema.safeParse(withCore(majorityShare(10001, 20001))).success).toBe(true);
+    expect(runtimeSchema.safeParse(withCore(0.5)).success).toBe(false);
   });
 
   it('contentSha256 esclude recordedOn ma copre tutto il resto', () => {
@@ -100,6 +159,22 @@ describe('file di runtime', () => {
     stroke.parents[pinopsida].root.arms[1].stroke = 'dashed';
     stroke.contentSha256 = contentHashOf(stroke);
     expect(validateRuntime(stroke, tree).join('\n')).toMatch(/tratto errato/);
+
+    // #0177 is contested by one study against eight: dashing it breaks the rule, and so does a root that drops a
+    // supporting study of its clade (its stroke would follow evidence the clade verdict does not have).
+    const majority = clone();
+    majority.parents['legacy-0177'].root.stroke = 'dashed';
+    majority.counts = countsOf(majority.parents, majority.clades);
+    majority.contentSha256 = contentHashOf(majority);
+    expect(validateRuntime(majority, tree).join('\n')).toMatch(/legacy-0177\/root: tratto errato/);
+    const rootEvidence = clone();
+    const evidence = rootEvidence.parents['legacy-0177'].root.evidence;
+    rootEvidence.parents['legacy-0177'].root.evidence = {
+      ...evidence,
+      supportingStudies: evidence.supportingStudies.slice(1)
+    };
+    rootEvidence.contentSha256 = contentHashOf(rootEvidence);
+    expect(validateRuntime(rootEvidence, tree).join('\n')).toMatch(/legacy-0177: evidenze della radice diverse/);
 
     const study = clone();
     delete study.studies.ot_3073;
@@ -153,7 +228,7 @@ describe('file di runtime', () => {
     expect(diffOutputs(runtime, clone(), tree)).toEqual([]);
   });
 
-  it('renderPlan usa la notazione dell’appendice A', () => {
+  it('renderPlan usa la notazione dei piani', () => {
     expect(renderPlan(runtime.parents[pinopsida], tree, runtime.clades)).toBe(
       'Pinopsida = (Pinales, (Araucariales, Cupressales)[supported])[given]'
     );

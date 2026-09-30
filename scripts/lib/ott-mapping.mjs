@@ -1,4 +1,4 @@
-// Name → OTT id mapping (§4.2). Pure.
+// Name → OTT id mapping. Pure.
 import { TIP_RANKS } from './policy.mjs';
 
 /** Same normalization as `review-scientific-data.mjs`. */

@@ -2,11 +2,11 @@
   "schemaVersion": 1,
   "kind": "phylla-branch-support",
   "generator": "scripts/review-branch-support.mjs",
-  "algorithmVersion": "phylla-branch-support-3",
+  "algorithmVersion": "phylla-branch-support-4",
   "policy": {
-    "id": "unit-majority-3",
+    "id": "unit-majority-4",
     "tier2": "on",
-    "sha256": "29a1dc9b115c3d5e2ef2e8494d76324a860e6d2a7ad78a189db5e3f741ca5159"
+    "sha256": "a031cb369624be33c670bb1db58cde8a7d05d30d67f1a8ac29136abf313ac961"
   },
   "input": {
     "seedDatasetVersion": "scientific-review-2026-07-19-col26.6-ott3.7+curated-enrichment-2026-07-19-v1",
@@ -28,8 +28,8 @@
     "clades": 32,
     "junctions": {
       "total": 115,
-      "solid": 64,
-      "dashed": 51,
+      "solid": 77,
+      "dashed": 38,
       "rakes": 2
     },
     "innerJunctionStatuses": {
@@ -2337,7 +2337,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -3604,7 +3604,7 @@
                     "nestedMembers": [],
                     "unresolvedMembers": [],
                     "unplacedMembers": [],
-                    "stroke": "dashed",
+                    "stroke": "solid",
                     "shape": "fork",
                     "evidence": {
                       "synthNodeIds": [
@@ -4083,7 +4083,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -5307,7 +5307,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -6107,7 +6107,7 @@
             "nestedMembers": [],
             "unresolvedMembers": [],
             "unplacedMembers": [],
-            "stroke": "dashed",
+            "stroke": "solid",
             "shape": "fork",
             "evidence": {
               "synthNodeIds": [
@@ -6337,7 +6337,7 @@
             "nestedMembers": [],
             "unresolvedMembers": [],
             "unplacedMembers": [],
-            "stroke": "dashed",
+            "stroke": "solid",
             "shape": "fork",
             "evidence": {
               "synthNodeIds": [
@@ -7815,7 +7815,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -11290,7 +11290,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -13537,7 +13537,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -14003,7 +14003,7 @@
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "evidence": {
           "synthNodeIds": [
@@ -15471,7 +15471,7 @@
             "nestedMembers": [],
             "unresolvedMembers": [],
             "unplacedMembers": [],
-            "stroke": "dashed",
+            "stroke": "solid",
             "shape": "fork",
             "evidence": {
               "synthNodeIds": [
@@ -15534,7 +15534,7 @@
             "nestedMembers": [],
             "unresolvedMembers": [],
             "unplacedMembers": [],
-            "stroke": "dashed",
+            "stroke": "solid",
             "shape": "fork",
             "evidence": {
               "synthNodeIds": [
@@ -16538,7 +16538,7 @@
                 "nestedMembers": [],
                 "unresolvedMembers": [],
                 "unplacedMembers": [],
-                "stroke": "dashed",
+                "stroke": "solid",
                 "shape": "fork",
                 "evidence": {
                   "synthNodeIds": [
@@ -19561,5 +19561,5 @@
       "url": "https://tree.opentreeoflife.org/curator/study/view/pg_926"
     }
   },
-  "contentSha256": "5603ffae6efb27a52ba8da238c26d0d5f1cc073a9cceb4dc4f9bc1ef4d5fd9bc"
+  "contentSha256": "1a18a133684b1002c4dc68527b0026fe7798c0ebe9dde5286de7739a62e09832"
 }

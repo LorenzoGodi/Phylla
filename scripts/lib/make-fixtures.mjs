@@ -58,7 +58,7 @@ const memberOwnersObject = Object.fromEntries(
   [...result.memberOwners.keys()].sort(compareCodeUnits).map((label) => [label, result.memberOwners.get(label)])
 );
 
-// ---------- TNRS (the 51 names of §4.2) ----------
+// ---------- TNRS (the 51 names mapped neither by the seed nor by the scientific review) ----------
 const tnrsEntries = recording.entries.filter((entry) => entry.url.endsWith('/tnrs/match_names'));
 const tnrsEntry = tnrsEntries.reduce((a, b) => (b.body.names.length > a.body.names.length ? b : a));
 write('tnrs-names.json', { names: tnrsEntry.body.names, projection: tnrsEntry.projection });

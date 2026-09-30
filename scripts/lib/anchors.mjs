@@ -1,4 +1,4 @@
-// Synth status, anchors, majority cores and unit anchor sets (§4.3–§4.5). Pure.
+// Synth status, anchors, majority cores and unit anchor sets. Pure.
 import { compareCodeUnits } from './canonical-json.mjs';
 import { preorderOf } from './newick.mjs';
 import { TAXONOMY_KEY, TIP_RANKS } from './policy.mjs';
@@ -44,7 +44,7 @@ export function typeFamilyOf(node, isLeaf, synth, flags) {
 }
 
 /**
- * Anchor of one named node (§4.4). `mapping` is `{ottId, via}` or `{skip}`; `synth` is `classifySynth(...)`;
+ * Anchor of one named node. `mapping` is `{ottId, via}` or `{skip}`; `synth` is `classifySynth(...)`;
  * `coreOf(ottId)` returns the computed core (`{kind:'core'|'scattered', …}`) of a broken node, or undefined when
  * none was computed. `typeFamily` (`{name, ottId, node}`, a synth node with tips) replaces a barren order pruned
  * from the synth. A broken node, leaf or internal, is anchored at its majority core.
@@ -67,6 +67,17 @@ export function anchorOf(node, mapping, synth, isLeaf, coreOf, { tipRanks = TIP_
 }
 
 const round = (value, digits) => Number(value.toFixed(digits));
+
+/**
+ * Share of a majority core: `weight` of `total`, rounded to 4 digits without crossing the bounds that carry meaning.
+ * A strict majority never reads 0.5 (10001 of 20001 would round to it, and the runtime file requires > 0.5), and a
+ * core that leaves some weight out never reads 1.
+ */
+export function majorityShare(weight, total) {
+  if (!(2 * weight > total && weight <= total)) throw new Error(`Nucleo senza maggioranza stretta: ${weight}/${total}`);
+  if (weight === total) return 1;
+  return Math.min(Math.max(round(weight / total, 4), 0.5001), 0.9999);
+}
 
 /**
  * The walk shared by `majoritySpine` and `computeCore`: member weights, foreign anchors below every node, the MRCA
@@ -142,7 +153,7 @@ export function majoritySpine({ members, inducedTree, foreign = new Set() }) {
 }
 
 /**
- * Majority core of a broken taxon (§4.5.1): the clade of the synth that stands for the taxon.
+ * Majority core of a broken taxon: the clade of the synth that stands for the taxon.
  * `members`: `[{name, node, weight, informative}]` (in a deterministic order), weight = synth tips;
  * `inducedTree`: parsed `induced_subtree` over the distinct member nodes and the anchors of the seed, or null when
  * there are fewer than two distinct member nodes; `foreign`: the anchors of the seed's other taxa (neither inside
@@ -187,7 +198,7 @@ export function computeCore({ members, inducedTree, foreign = new Set(), numTips
   return {
     kind: 'core',
     node: current.label,
-    share: round((weightBelow(current) - (current === root ? graftedWeight : 0)) / total, 4),
+    share: majorityShare(weightBelow(current) - (current === root ? graftedWeight : 0), total),
     outliers,
     grafted,
     members: members.length,
@@ -198,7 +209,7 @@ export function computeCore({ members, inducedTree, foreign = new Set(), numTips
 }
 
 /**
- * Anchor set of a unit (§4.5.2). `named` is the unit's named subtree in pre-order (`[{id}]`), `anchorFor(id)` the
+ * Anchor set A(u) of a unit. `named` is the unit's named subtree in pre-order (`[{id}]`), `anchorFor(id)` the
  * anchor result of a named node. Returns `{anchors: Map<synthNode, localId[]>, used, skipped}`.
  */
 export function unitAnchors(named, anchorFor) {

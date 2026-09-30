@@ -1,4 +1,4 @@
-// Output builders (§7), validation (§12.2) and diffs for the branch-support pipeline. Pure.
+// Output builders (runtime file, audit, recording), validation and diffs for the branch-support pipeline. Pure.
 import { z } from 'zod';
 import { canonicalJson, compareCodeUnits, sha256, sha256Canonical, sortedUnique } from './canonical-json.mjs';
 import { displayName } from './local-tree.mjs';
@@ -164,7 +164,7 @@ function decorateJunction(skeleton, context) {
     nestedMembers,
     unresolvedMembers,
     unplacedMembers,
-    stroke: strokeOf(status, nestedMembers),
+    stroke: strokeOf(status, nestedMembers, evidence),
     shape: shapeOf(arms.length)
   };
   if (evidence) junction.evidence = evidence;
@@ -716,7 +716,8 @@ export const runtimeSchema = z
   .strict();
 
 /**
- * Validates a runtime file: zod schema plus the §12.2 self-checks against the local tree it was built from.
+ * Validates a runtime file: zod schema plus the numbered self-consistency checks below, against the local tree it
+ * was built from.
  * Returns a list of problems (empty when valid).
  */
 export function validateRuntime(file, tree) {
@@ -795,10 +796,18 @@ export function validateRuntime(file, tree) {
       if (isRoot && node.kind === 'branch' && junction.status !== file.clades[parentId]?.status) {
         problems.push(`${parentId}: stato della radice diverso dal verdetto del clade`);
       }
+      // The stroke of an anonymous clade's root is decided by the clade's own evidence.
+      if (
+        isRoot &&
+        node.kind === 'branch' &&
+        canonicalJson(junction.evidence ?? null) !== canonicalJson(file.clades[parentId]?.evidence ?? null)
+      ) {
+        problems.push(`${parentId}: evidenze della radice diverse da quelle del clade`);
+      }
       // 4. shape and stroke
       if (junction.shape !== shapeOf(junction.arms.length)) problems.push(`${parentId}/${junction.id}: forma errata`);
       const nested = junction.nestedMembers.filter((id) => rootOrArm(junction, id));
-      if (junction.stroke !== strokeOf(junction.status, nested))
+      if (junction.stroke !== strokeOf(junction.status, nested, junction.evidence))
         problems.push(`${parentId}/${junction.id}: tratto errato`);
       if (!isRoot && junction.unplacedMembers.length)
         problems.push(`${parentId}/${junction.id}: unplacedMembers fuori dalla radice`);
@@ -832,7 +841,7 @@ const rootOrArm = (junction, id) => junction.arms.some((arm) => arm.childId === 
 
 // ---------- rendering and diffs ----------
 
-/** Renders a parent plan in the notation of the spec's Appendix A. */
+/** Renders a parent plan in the plan notation (parsed back by `plan-notation.mjs`). */
 export function renderPlan(record, tree, clades) {
   const children = record.children;
   const name = (id) => displayName(tree, id);

@@ -1,4 +1,4 @@
-// Synthesis-input source trees for Tier 2 (§4.10 a–e): parsing, unreliable copies, tip chains, projection. Pure.
+// Synthesis-input source trees for Tier 2: parsing, unreliable copies, tip chains, projection. Pure.
 import { compareCodeUnits } from './canonical-json.mjs';
 import { parseNewick, preorderOf, toNewick } from './newick.mjs';
 
@@ -24,7 +24,7 @@ export function parseExemplified(text) {
 }
 
 /**
- * Per-taxon duplicate rule (§4.10 c) on the synthesis-time NexSON snapshot of tree `treeId`:
+ * Per-taxon duplicate rule on the synthesis-time NexSON snapshot of tree `treeId`:
  * a taxon with ≥ 2 copies whose MRCA holds a tip of another taxon is non-monophyletic, and all of its copies
  * (NexSON node ids, which are the exemplified `srcId`s) are unreliable.
  */
@@ -138,8 +138,8 @@ export function tipChains(mappingNewick, anchorSet) {
 export const tipSynthNode = (ott, broken) => broken?.[`ott${ott}`] ?? `ott${ott}`;
 
 /**
- * Projection (§4.10 e): drop unreliable tips and tips without a chain, label the others with their lowest anchor,
- * collapse single-label subtrees into `anchor*count` leaves, drop empty nodes, contract unary nodes
+ * Projection onto the anchors: drop unreliable tips and tips without a chain, label the others with their lowest
+ * anchor, collapse single-label subtrees into `anchor*count` leaves, drop empty nodes, contract unary nodes
  * (keeping the lower node's `srcId`).
  */
 export function collapse(tree, lowestAnchorOfTip, unreliable) {
