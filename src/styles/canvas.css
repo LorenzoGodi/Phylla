@@ -200,9 +200,9 @@
   color: var(--canvas-edge);
   transition: opacity var(--dur-slow) var(--ease);
 }
-/* From afar the dashes they explain cannot be told apart: the keys step back.
-   The legend stays, since the fitted overview is the landing view, and its text
-   keeps its contrast. */
+/* From afar the branches are finer than the keys and most arms hold a single
+   dash period: the keys step back. The legend stays, since the fitted overview
+   is the landing view, and its text keeps its contrast. */
 .tree-canvas[data-lod='far'] .cladogram-legend__swatch {
   opacity: 0.55;
 }
@@ -280,36 +280,55 @@
    state only sets custom properties on the edge group, at one specificity, so
    later states win in source order: far LOD, then local override, then the
    selection's path. The path reads the result. The legend swatches repeat the
-   plain and override widths (EDGE_WIDTH and OVERRIDE_EDGE_WIDTH in TreeCanvas). */
+   plain and override widths (EDGE_WIDTH and OVERRIDE_EDGE_WIDTH in TreeCanvas).
+   A width (--edge-w) is in on-screen px at zoom 1, and unitless: a dashed arm
+   derives its cap-compensated dash from it (branchDasharray). The zoom scales
+   the whole viewport, so TreeCanvas sets --edge-k on the edge layer to hold that
+   weight at every zoom band (edgeScaleFor). */
+@property --edge-w {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1.5;
+}
 .react-flow__edge.cladogram-edge {
   --edge-stroke: var(--canvas-edge);
-  --edge-w: 1.5px;
+  --edge-w: 1.5;
   --edge-dim-mix: var(--canvas-edge-dim-mix);
 }
+/* Afar, the plain branches draw a finer line in a colour of their own. */
 .tree-canvas[data-lod='far'] .react-flow__edge.cladogram-edge {
   --edge-stroke: var(--canvas-edge-far);
+  --edge-w: 1;
   --edge-dim-mix: var(--canvas-edge-far-dim-mix);
 }
 .tree-canvas .react-flow__edge.cladogram-edge.cladogram-edge--override {
   --edge-stroke: var(--canvas-edge-override);
-  --edge-w: 2.2px;
+  --edge-w: 2.2;
 }
 .tree-canvas .react-flow__edge.cladogram-edge.is-lineage {
   --edge-stroke: var(--accent);
-  --edge-w: 2.6px;
+  --edge-w: 2.6;
+}
+/* A change of state eases the colour and the width, and a dash follows its
+   width. A new zoom band (--edge-k) takes effect at once: easing it would
+   animate every branch each time a band is crossed. */
+.tree-canvas .react-flow__edge.cladogram-edge {
+  transition:
+    opacity var(--dur-slow) var(--ease-out),
+    --edge-w var(--dur) var(--ease);
 }
 .react-flow__edge.cladogram-edge .react-flow__edge-path {
-  transition:
-    stroke var(--dur) var(--ease),
-    stroke-width var(--dur) var(--ease);
+  transition: stroke var(--dur) var(--ease);
 }
 /* At (0,4,0) and after React Flow's own sheet, this outranks its grey for a
    focused or selected edge, should a branch ever become one (they are inert, see
-   TreeCanvas). The transition stays in the rule above, where data-animating can
-   still switch it off. */
+   TreeCanvas). The transitions stay in the rules above, where data-animating
+   can still switch them off. */
 .tree-canvas .react-flow__edge.cladogram-edge .react-flow__edge-path {
   stroke: var(--edge-stroke);
-  stroke-width: var(--edge-w);
+  stroke-width: calc(var(--edge-w) * var(--edge-k, 1) * 1px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 /* The rest of the tree steps back around a selection. The mix is opaque: with
    opacity, the arms and trunk that share a fork point would composite into a
@@ -813,7 +832,7 @@
    columns (tokens.css); the selection's path gets a heavier stroke. */
 @media (prefers-contrast: more) {
   .tree-canvas .react-flow__edge.cladogram-edge.is-lineage {
-    --edge-w: 3px;
+    --edge-w: 3;
   }
 }
 
@@ -831,11 +850,11 @@
   }
   .tree-canvas .react-flow__edge.cladogram-edge.cladogram-edge--override {
     --edge-stroke: CanvasText;
-    --edge-w: 2.6px;
+    --edge-w: 2.6;
   }
   .tree-canvas .react-flow__edge.cladogram-edge.is-lineage {
     --edge-stroke: Highlight;
-    --edge-w: 3px;
+    --edge-w: 3;
   }
   /* Chromium gives Highlight some transparency: where the path's trunk and arm
      overlap at a fork, it would composite into a stronger dot. Opaque where the
@@ -849,14 +868,14 @@
      and still opaque. GrayText would not step back: high-contrast palettes make it
      as strong as the text, and the path would get lost among the dimmed branches. */
   .tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .react-flow__edge-path {
-    --edge-w: 1px;
+    --edge-w: 1;
     stroke: color-mix(in srgb, CanvasText 50%, Canvas);
   }
   /* An override's weight is all that marks it here: dimmed, it stays the heavier. */
   .tree-canvas[data-focus]
     .react-flow__edge.cladogram-edge.cladogram-edge--override:not(.is-lineage)
     .react-flow__edge-path {
-    --edge-w: 1.8px;
+    --edge-w: 1.8;
   }
   /* The selection's path and the selected card, whose accent border and ring the
      browser would drop. An outline is drawn outside the border box, and the card

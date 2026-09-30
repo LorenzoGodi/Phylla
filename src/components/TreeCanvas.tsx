@@ -18,9 +18,10 @@ import {
 } from '@xyflow/react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildBinaryCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
-import { PARTIAL_BRANCH_DASH, PARTIAL_BRANCH_DASHARRAY, RANK_WATERMARK_PITCH } from '../constants';
+import { BRANCH_DASH, capCompensatedDash, isDashedBranch } from '../branchStroke';
+import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
 import {
@@ -60,6 +61,7 @@ import {
   anchorWorldPoint,
   boundsOf,
   easeInOutCubic,
+  edgeScaleFor,
   fitBounds,
   positionsMoved,
   viewportPath,
@@ -149,17 +151,19 @@ function MinimapCard(props: MiniMapNodeProps) {
   return props.className === MINIMAP_HIDDEN_CLASS ? null : <MiniMapNode {...props} />;
 }
 
-// Branch widths at zoom 1, as canvas.css sets them (--edge-w), and the heavier
-// override its forced-colours block draws, legend key included: change them together.
+// Branch widths in on-screen px at zoom 1, as canvas.css sets them (--edge-w), and
+// the heavier override its forced-colours block draws, legend key included: change
+// them together.
 const EDGE_WIDTH = 1.5;
 const OVERRIDE_EDGE_WIDTH = 2.2;
 const FORCED_OVERRIDE_EDGE_WIDTH = 2.6;
 
 /**
- * A legend key drawn with the branches' own stroke model at zoom 1: the partial
- * dash three times, starting and ending on a dash, or a solid run as long. The
- * round caps reach half a stroke past each end, inside the box, up to the
- * heaviest stroke the key is drawn at (`capWidth`).
+ * A legend key drawn with the branches' own stroke model at zoom 1: three
+ * visible dashes of a dashed branch, with round caps and the cap-compensated
+ * dash of its width, or a solid run as long. The caps reach half a stroke past
+ * each end, inside the box, up to the heaviest stroke the key is drawn at
+ * (`capWidth`).
  */
 function LegendSwatch({
   dashed,
@@ -170,7 +174,8 @@ function LegendSwatch({
   strokeWidth: number;
   capWidth?: number;
 }) {
-  const width = 3 * PARTIAL_BRANCH_DASH.on + 2 * PARTIAL_BRANCH_DASH.off + EDGE_WIDTH;
+  const width = 3 * BRANCH_DASH.on + 2 * BRANCH_DASH.off;
+  const dash = capCompensatedDash(strokeWidth);
   return (
     <svg className="cladogram-legend__swatch" width={width} height={6} aria-hidden="true">
       <line
@@ -179,7 +184,7 @@ function LegendSwatch({
         x2={width - capWidth / 2}
         y2={3}
         strokeWidth={strokeWidth}
-        strokeDasharray={dashed ? PARTIAL_BRANCH_DASHARRAY : undefined}
+        strokeDasharray={dashed ? `${dash.on} ${dash.off}` : undefined}
       />
     </svg>
   );
@@ -259,6 +264,8 @@ export function TreeCanvas() {
   const layoutStateRef = useRef<LayoutState | null>(null);
   const visualParentsRef = useRef(new Map<string, VisualParent>());
   const canvasRef = useRef<HTMLElement>(null);
+  // React Flow's edge layer, where the branch weight factor is set (see syncEdgeScale).
+  const edgeLayerRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef(viewport);
   const geometryRef = useRef<NodeGeometry | null>(null);
   // Where the last layout drew each branch, for the next one to tell those it moves.
@@ -304,10 +311,30 @@ export function TreeCanvas() {
       });
   }, []);
 
+  // Gives the branches their on-screen weight for `zoom` (see edgeScaleFor). The
+  // factor changes only when a zoom band is crossed, so it is written only then,
+  // and only on the edge layer: on the canvas it would restyle every card. React
+  // Flow owns that element, so it is looked up again if it was replaced.
+  const syncEdgeScale = useCallback((zoom: number) => {
+    let layer = edgeLayerRef.current;
+    if (!layer?.isConnected) {
+      layer = canvasRef.current?.querySelector<HTMLElement>('.react-flow__edges') ?? null;
+      edgeLayerRef.current = layer;
+    }
+    const scale = String(edgeScaleFor(zoom));
+    if (layer && layer.style.getPropertyValue('--edge-k') !== scale) layer.style.setProperty('--edge-k', scale);
+  }, []);
+
+  // Every flight, gesture and controlled sync of the view passes here.
   const applyViewport = useCallback((next: Viewport) => {
     viewportRef.current = next;
     setViewport(next);
   }, []);
+  // The weight follows each committed view, and an edge layer mounted (or
+  // replaced) since. It is written with the commit, not from the gesture: a
+  // restyle of the edge layer ahead of it made WebKit ease every card into the new
+  // level of detail, stalling a zoom across it for seconds.
+  useLayoutEffect(() => syncEdgeScale(viewport.zoom), [flowEdges, viewport.zoom, syncEdgeScale]);
 
   // While the viewport flies, cards and edges skip their own transitions, so each
   // frame only moves the viewport.
@@ -735,16 +762,10 @@ export function TreeCanvas() {
               data: {
                 ...branch?.anchors,
                 fromJunction: branch?.fromJunction ?? false,
+                dashed: isDashedBranch(placement),
                 branchCompleteness: placement.visualBranchCompleteness,
                 resolution: placement.visualResolutionStatus,
                 override: placement.status === 'local_override'
-              },
-              style: {
-                strokeDasharray:
-                  placement.visualBranchCompleteness === 'partial' ? PARTIAL_BRANCH_DASHARRAY : undefined,
-                strokeLinecap: 'round',
-                strokeLinejoin: 'round',
-                vectorEffect: 'non-scaling-stroke'
               },
               animated: false
             };
@@ -964,14 +985,14 @@ export function TreeCanvas() {
 
   // The legend keys only the encodings the canvas draws right now.
   const legend = useMemo(() => {
-    let partial = false;
+    let dashed = false;
     let override = false;
     for (const edge of flowEdges) {
       const data = edge.data as Partial<CladogramEdgeData> | undefined;
-      partial ||= data?.branchCompleteness === 'partial';
+      dashed ||= Boolean(data?.dashed);
       override ||= Boolean(data?.override);
     }
-    return { partial, override };
+    return { dashed, override };
   }, [flowEdges]);
 
   return (
@@ -1042,10 +1063,10 @@ export function TreeCanvas() {
         onFit={() => fitView(FIT_MS)}
         onToggleMinimap={() => setMinimapOpen(!minimapOpen)}
       />
-      {(legend.partial || legend.override) && (
+      {(legend.dashed || legend.override) && (
         // role="list" survives list-style: none in WebKit.
         <ul className="cladogram-legend" role="list" aria-label="Legenda del cladogramma">
-          {legend.partial && (
+          {legend.dashed && (
             <li>
               <LegendSwatch dashed strokeWidth={EDGE_WIDTH} />
               <span>{PARTIAL_BRANCH_LEGEND}</span>

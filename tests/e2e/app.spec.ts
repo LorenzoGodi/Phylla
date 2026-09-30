@@ -285,12 +285,19 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
       .evaluate((path) => !(path as SVGPathElement).style.strokeDasharray)
   ).toBe(true);
 
-  // The key draws what it explains: a partial branch's dash, width, caps and colour.
+  // The key draws what it explains: a partial branch's width, caps, colour and
+  // rhythm. A branch's width is read at zoom 1 (see edgeScaleFor), and its dash
+  // is fitted to its length, so only the ratio of dash to gap is compared.
   const strokeOf = (element: Element) => {
     const style = getComputedStyle(element);
+    const layer = element.closest('.react-flow__edges');
+    const scale = layer ? parseFloat(getComputedStyle(layer).getPropertyValue('--edge-k')) : 1;
+    const dash = style.strokeDasharray.split(/[ ,]+/).map(parseFloat);
+    // A branch draws half a dash at each end of a period (see branchDasharray).
+    const [on, off] = dash.length === 4 ? [dash[0] + dash[2], dash[1]] : dash;
     return {
-      dash: style.strokeDasharray,
-      width: style.strokeWidth,
+      ratio: +(on / off).toFixed(3),
+      width: +(parseFloat(style.strokeWidth) / scale).toFixed(3),
       cap: style.strokeLinecap,
       colour: style.stroke
     };
@@ -306,7 +313,84 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'near');
   await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '1');
   await expect.poll(() => partialStaff.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(swatch);
-  expect(swatch.dash).not.toBe('none');
+  expect(swatch).toMatchObject({ ratio: +(3.5 / 5.5).toFixed(3), width: 1.5 });
+});
+
+test('i rami tengono il loro peso a ogni zoom e i tratteggi finiscono su un trattino', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // The plain branches' width on screen (computed width × zoom), and the dashed
+  // arms whose pattern is out of phase: an arm must start on half a dash, which
+  // its sibling arm completes at the fork, and hold a whole number of periods, so
+  // that it ends on half a dash at the card too.
+  const branches = () =>
+    page.evaluate(() => {
+      const viewport = document.querySelector('.react-flow__viewport')!;
+      const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).m11;
+      const canvas = document.querySelector<HTMLElement>('.tree-canvas')!;
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--canvas-edge-far)';
+      canvas.append(probe);
+      const far = getComputedStyle(probe).color;
+      probe.remove();
+      const paths = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')];
+      const plain = paths.filter((path) => !path.closest('.is-lineage, .cladogram-edge--override'));
+      const dashed = paths.filter((path) => path.style.strokeDasharray);
+      const outOfPhase = dashed.filter((path) => {
+        const style = getComputedStyle(path);
+        const [head, gap, tail, joint] = style.strokeDasharray.split(/[ ,]+/).map(parseFloat);
+        const periods = path.getTotalLength() / (head + gap + tail + joint);
+        return !(
+          head > 0 &&
+          Math.abs(tail - head) < 1e-3 &&
+          joint === 0 &&
+          parseFloat(style.strokeDashoffset) === 0 &&
+          periods > 0.99 &&
+          Math.abs(periods - Math.round(periods)) < 0.01
+        );
+      });
+      return {
+        lod: canvas.dataset.lod,
+        far,
+        strokes: [...new Set(plain.map((path) => getComputedStyle(path).stroke))],
+        widths: [...new Set(plain.map((path) => +(parseFloat(getComputedStyle(path).strokeWidth) * zoom).toFixed(2)))],
+        worldWidths: [...new Set(plain.map((path) => +parseFloat(getComputedStyle(path).strokeWidth).toFixed(2)))],
+        dashed: dashed.length,
+        outOfPhase: outOfPhase.length
+      };
+    });
+
+  // The landing fit: the plain branches are a fine line of about 1 px, in a far
+  // colour that reads at 3:1, and every dashed arm is in phase.
+  const fit = await branches();
+  expect(fit).toMatchObject({ lod: 'far', strokes: [fit.far], outOfPhase: 0 });
+  expect(fit.far).toBe('rgb(114, 124, 117)');
+  expect(fit.dashed).toBeGreaterThan(100);
+  expect(fit.widths).toHaveLength(1);
+  expect(fit.widths[0]).toBeGreaterThan(0.75);
+  expect(fit.widths[0]).toBeLessThan(1.25);
+
+  // Close up, the weight grows as the square root of the zoom: 1.5 px at zoom 1.
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinopsida');
+  await page.getByRole('button', { name: /^Pinopsida classe/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  const near = await branches();
+  expect(near).toMatchObject({ lod: 'near', outOfPhase: 0 });
+  expect(near.widths).toHaveLength(1);
+  expect(Math.abs(near.widths[0] / (1.5 * Math.sqrt(1.35)) - 1)).toBeLessThan(0.1);
+
+  // The detailed overview fits so far out that the weight stops at a floor in
+  // world px, where the closest lanes stay apart; the dashes stay in phase.
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await page.getByRole('button', { name: 'Dettagliati', exact: true }).click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => page.locator('.taxon-node--detailed').count(), { timeout: 20_000 }).toBeGreaterThan(200);
+  await page.keyboard.press('f');
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeLessThan(0.05);
+  await expect.poll(branches).toMatchObject({ lod: 'far', worldWidths: [12], outOfPhase: 0 });
 });
 
 test('la legenda resta visibile con i colori forzati', async ({ page, browserName }) => {
@@ -356,6 +440,11 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
         return color;
       };
       const pathStyle = (edge: Element) => getComputedStyle(edge.querySelector('.react-flow__edge-path')!);
+      // A branch's width at zoom 1: the zoom band's factor (see edgeScaleFor) taken out.
+      const scale = parseFloat(
+        getComputedStyle(document.querySelector('.react-flow__edges')!).getPropertyValue('--edge-k')
+      );
+      const designWidth = (edge: Element) => +(parseFloat(pathStyle(edge).strokeWidth) / scale).toFixed(2);
       const edges = [...document.querySelectorAll('.react-flow__edge')];
       const kind = (edge: Element) =>
         edge.classList.contains('is-lineage')
@@ -367,7 +456,7 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
         const list = edges.filter((edge) => kind(edge) === name);
         return {
           strokes: [...new Set(list.map((edge) => pathStyle(edge).stroke))],
-          widths: [...new Set(list.map((edge) => pathStyle(edge).strokeWidth))]
+          widths: [...new Set(list.map(designWidth))]
         };
       };
       const card = (selector: string) => {
@@ -425,7 +514,8 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
     });
 
   // The browser keeps the branches' own strokes: they take the text colour, even
-  // from afar, and an override is heavier instead of amber, in its legend key too.
+  // from afar, where the plain ones are finer, and an override is heavier instead
+  // of amber, in its legend key too.
   // The rank columns, all painted as the canvas, get a frame; the relayout veil,
   // whose gradient the browser drops, is painted as the canvas.
   const { system, pathStroke } = await colours();
@@ -434,8 +524,8 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
     lod: 'far',
     settling: 0,
     lineage: { strokes: [] },
-    plain: { strokes: [system.text], widths: ['1.5px'] },
-    override: { strokes: [system.text], widths: ['2.6px'] },
+    plain: { strokes: [system.text], widths: [1] },
+    override: { strokes: [system.text], widths: [2.6] },
     legend: { stroke: system.text, width: '2.6px', capsInside: true },
     band: `solid ${system.gray}`,
     veil: system.canvas
@@ -450,8 +540,8 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
   await expect.poll(colours).toMatchObject({
     lod: 'near',
     settling: 0,
-    lineage: { strokes: [pathStroke], widths: ['3px'] },
-    plain: { strokes: [system.dimmed], widths: ['1px'] },
+    lineage: { strokes: [pathStroke], widths: [3] },
+    plain: { strokes: [system.dimmed], widths: [1] },
     focused: { border: system.highlight, outline: `solid ${system.highlight}` },
     pathCard: { border: system.highlight, stripe: system.highlight },
     plainCard: { border: system.text, outline: expect.stringMatching(/^none /) },
@@ -467,8 +557,8 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
     lod: 'far',
     settling: 0,
     lineage: { strokes: [pathStroke] },
-    plain: { strokes: [system.dimmed], widths: ['1px'] },
-    override: { strokes: [system.dimmed], widths: ['1.8px'] },
+    plain: { strokes: [system.dimmed], widths: [1] },
+    override: { strokes: [system.dimmed], widths: [1.8] },
     focused: { tile: system.highlight },
     pathCard: { tile: system.pathTile },
     plainCard: { tile: system.canvas }
@@ -517,6 +607,10 @@ test('con il contrasto aumentato i rami lontani e attenuati restano leggibili', 
         const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
         return (light + 0.05) / (dark + 0.05);
       };
+      // A branch's width at zoom 1: the zoom band's factor (see edgeScaleFor) taken out.
+      const scale = parseFloat(
+        getComputedStyle(document.querySelector('.react-flow__edges')!).getPropertyValue('--edge-k')
+      );
       const edges = [...document.querySelectorAll('.react-flow__edge')].map((edge) => {
         const path = edge.querySelector('.react-flow__edge-path')!;
         const style = getComputedStyle(path);
@@ -528,7 +622,7 @@ test('con il contrasto aumentato i rami lontani e attenuati restano leggibili', 
               : 'plain',
           moving: path.getAnimations().length > 0,
           stroke: style.stroke,
-          width: style.strokeWidth
+          width: +(parseFloat(style.strokeWidth) / scale).toFixed(2)
         };
       });
       const strokes = (kind: string) => [
@@ -576,9 +670,9 @@ test('con il contrasto aumentato i rami lontani e attenuati restano leggibili', 
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinales');
   await page.getByRole('button', { name: /^Pinales ordine/ }).click();
   await expect(page.locator('.inspector').getByRole('heading', { name: 'Pinales', exact: true })).toBeVisible();
-  await settled({ lod: 'near', lineageWidths: ['3px'] });
+  await settled({ lod: 'near', lineageWidths: [3] });
   await page.keyboard.press('f');
-  const selectedFar = { lod: 'far', columns: 7, lineageWidths: ['3px'] };
+  const selectedFar = { lod: 'far', columns: 7, lineageWidths: [3] };
   await settled(selectedFar);
   // The OS palette, then the explicit dark theme under a light and a dark OS, and
   // the explicit light theme under a dark OS.

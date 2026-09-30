@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { cladogramAnchors, cladogramEdgePath, roundedPath, type AnchorBox } from './edgePath';
+import {
+  cladogramAnchors,
+  cladogramEdgeLength,
+  cladogramEdgePath,
+  roundedPath,
+  roundedPathLength,
+  type AnchorBox
+} from './edgePath';
 import {
   CONTENT_NODE_Z_INDEX,
   edgeClass,
@@ -111,5 +118,42 @@ describe('connettori', () => {
     expect(stepped.startsWith('M 0 0')).toBe(true);
     expect(stepped.endsWith('L 100 80')).toBe(true);
     expect(stepped.match(/Q/g)).toHaveLength(2);
+  });
+
+  it('misura la lunghezza dei rami che traccia', () => {
+    // A rounded corner is a quadratic curve: measured here along 10 000 chords.
+    const curve = (start: [number, number], control: [number, number], end: [number, number]) => {
+      let length = 0;
+      let [x, y] = start;
+      for (let step = 1; step <= 10_000; step += 1) {
+        const t = step / 10_000;
+        const nx = (1 - t) ** 2 * start[0] + 2 * (1 - t) * t * control[0] + t ** 2 * end[0];
+        const ny = (1 - t) ** 2 * start[1] + 2 * (1 - t) * t * control[1] + t ** 2 * end[1];
+        length += Math.hypot(nx - x, ny - y);
+        [x, y] = [nx, ny];
+      }
+      return length;
+    };
+    expect(cladogramEdgeLength(0, 20, 100, 20, false)).toBeCloseTo(100, 9);
+    // An arm from a fork: down 90, the corner, then 40 across.
+    expect(cladogramEdgeLength(0, 0, 50, 100, true)).toBeCloseTo(90 + curve([0, 90], [0, 100], [10, 100]) + 40, 6);
+    // Upwards, and with a corner cut to half its short leg.
+    expect(cladogramEdgeLength(0, 100, 50, 0, true)).toBeCloseTo(cladogramEdgeLength(0, 0, 50, 100, true), 9);
+    expect(cladogramEdgeLength(0, 0, 40, 6, true)).toBeCloseTo(3 + curve([0, 3], [0, 6], [3, 6]) + 37, 6);
+    // Two corners between cards, and a corner too tight to round.
+    expect(cladogramEdgeLength(0, 0, 100, 80, false)).toBeCloseTo(
+      40 + 2 * curve([40, 0], [50, 0], [50, 10]) + 60 + 40,
+      6
+    );
+    expect(
+      roundedPathLength(
+        [
+          [0, 0],
+          [0, 0.6],
+          [40, 0.6]
+        ],
+        10
+      )
+    ).toBeCloseTo(40.6, 9);
   });
 });

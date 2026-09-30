@@ -109,7 +109,8 @@
   --watermark-opacity: 0.06;
   --rank-fallback-band: #eef0ec;
   --rank-fallback-chip: #7d867f;
-  --canvas-edge-far: #a6afa7;
+  /* The overview's finer branches: at least 3:1 on the canvas and on every rank band. */
+  --canvas-edge-far: #727c75;
   /* The share of its own colour a branch off the selection's path keeps (see canvas.css). */
   --canvas-edge-dim-mix: 45%;
   --canvas-edge-far-dim-mix: 55%;
@@ -202,7 +203,7 @@
     --watermark-opacity: 0.08;
     --rank-fallback-band: #1a1f1a;
     --rank-fallback-chip: #6f7a72;
-    --canvas-edge-far: #4d574f;
+    --canvas-edge-far: #66716a;
     --canvas-edge-dim-mix: 45%;
     --canvas-edge-far-dim-mix: 55%;
     --canvas-vignette: #060806;
@@ -276,7 +277,7 @@
   --watermark-opacity: 0.08;
   --rank-fallback-band: #1a1f1a;
   --rank-fallback-chip: #6f7a72;
-  --canvas-edge-far: #4d574f;
+  --canvas-edge-far: #66716a;
   --canvas-edge-dim-mix: 45%;
   --canvas-edge-far-dim-mix: 55%;
   --canvas-vignette: #060806;

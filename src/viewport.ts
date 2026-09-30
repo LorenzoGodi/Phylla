@@ -76,6 +76,31 @@ export function anchorWorldPoint(
   return { zoom: viewport.zoom, x: screenX - world.x * viewport.zoom, y: screenY - world.y * viewport.zoom };
 }
 
+/** Zoom ratio between two branch-weight bands: one step of the zoom buttons. */
+export const EDGE_SCALE_BAND = 1.4;
+
+/**
+ * Farthest zoom whose branch weight is held on screen. Past it the branches thin
+ * out with the canvas again: a 1 px far stroke is then at most 12 world px wide,
+ * 0.4 × the 30 world px between the closest parallel lanes, so neighbouring lanes
+ * never merge into bars (the detailed overview fits at about zoom 0.035).
+ */
+export const EDGE_SCALE_FLOOR_ZOOM = 1 / 12;
+
+/**
+ * Factor on the branches' stroke widths and dashes (world units, since the zoom
+ * scales the whole viewport) that gives them a designed on-screen weight: the
+ * same as at zoom 1 when zoomed out, and growing as √zoom when zoomed in, so they
+ * stay in proportion with the cards. The zoom is snapped to bands one zoom step
+ * wide, so the factor only changes when a band is crossed, a few times per
+ * flight; within a band the weight drifts by up to ±18%.
+ */
+export function edgeScaleFor(zoom: number): number {
+  const band = Math.round(Math.log(zoom) / Math.log(EDGE_SCALE_BAND));
+  const bandZoom = Math.max(EDGE_SCALE_FLOOR_ZOOM, EDGE_SCALE_BAND ** band);
+  return bandZoom <= 1 ? 1 / bandZoom : 1 / Math.sqrt(bandZoom);
+}
+
 export function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 }
