@@ -1,5 +1,37 @@
 type Point = [number, number];
 
+/** World box of a laid-out node: a card's outer border box, or a junction's 1 px point. */
+export interface AnchorBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  junction: boolean;
+}
+
+/** World endpoints of a cladogram edge. */
+export interface EdgeAnchors {
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+}
+
+/**
+ * Where an edge leaves its parent and reaches its child. A trunk starts on the
+ * parent card's right border and an arm ends on the child card's left border (the
+ * rank stripe). A junction is a single point, its lane point: the edge into it ends
+ * where its arms start, computed by the same expression, so a fork meets exactly.
+ */
+export function cladogramAnchors(parent: AnchorBox, child: AnchorBox): EdgeAnchors {
+  return {
+    sx: parent.x + parent.width,
+    sy: parent.y + parent.height / 2,
+    tx: child.junction ? child.x + child.width : child.x,
+    ty: child.y + child.height / 2
+  };
+}
+
 /** SVG path through `points` with each corner rounded by up to `radius` (never more than half a segment). */
 export function roundedPath(points: Point[], radius: number): string {
   const [first, ...rest] = points;

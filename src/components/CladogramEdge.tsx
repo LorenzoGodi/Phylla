@@ -1,7 +1,7 @@
 import { BaseEdge, type Edge, type EdgeProps } from '@xyflow/react';
-import { cladogramEdgePath } from '../edgePath';
+import { cladogramEdgePath, type EdgeAnchors } from '../edgePath';
 
-export interface CladogramEdgeData extends Record<string, unknown> {
+export interface CladogramEdgeData extends Partial<EdgeAnchors>, Record<string, unknown> {
   fromJunction: boolean;
   branchCompleteness?: 'complete' | 'partial';
   unresolved: boolean;
@@ -12,7 +12,15 @@ export interface CladogramEdgeData extends Record<string, unknown> {
 export type CladogramFlowEdge = Edge<CladogramEdgeData, 'cladogram'>;
 
 export function CladogramEdge({ id, sourceX, sourceY, targetX, targetY, data, style }: EdgeProps<CladogramFlowEdge>) {
-  const path = cladogramEdgePath(sourceX, sourceY, targetX, targetY, Boolean(data?.fromJunction));
+  // The layout's own anchors (see cladogramAnchors) make every fork meet exactly;
+  // React Flow's handle coordinates are only a fallback.
+  const path = cladogramEdgePath(
+    data?.sx ?? sourceX,
+    data?.sy ?? sourceY,
+    data?.tx ?? targetX,
+    data?.ty ?? targetY,
+    Boolean(data?.fromJunction)
+  );
 
   const partial = data?.branchCompleteness === 'partial';
   const accessibleLabel = partial

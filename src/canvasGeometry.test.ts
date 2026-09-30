@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { cladogramEdgePath, roundedPath } from './edgePath';
-import { edgeClass, nodeLineageClass, traceLineage, type VisualParent } from './lineage';
+import { cladogramAnchors, cladogramEdgePath, roundedPath, type AnchorBox } from './edgePath';
+import {
+  CONTENT_NODE_Z_INDEX,
+  edgeClass,
+  edgeZIndex,
+  nodeLineageClass,
+  RANK_BAND_Z_INDEX,
+  traceLineage,
+  type VisualParent
+} from './lineage';
 
 describe('percorso evolutivo', () => {
   const parents = new Map<string, VisualParent>([
@@ -31,6 +39,43 @@ describe('percorso evolutivo', () => {
     expect(nodeLineageClass('other', 'species', lineage)).toBeUndefined();
     expect(edgeClass(true, true)).toBe('cladogram-edge cladogram-edge--override is-lineage');
     expect(edgeClass(false, false)).toBe('cladogram-edge');
+  });
+
+  it('dipinge il percorso sopra i fratelli attenuati e le schede sopra ogni ramo', () => {
+    expect(edgeZIndex(true)).toBe(1);
+    expect(edgeZIndex(false)).toBe(0);
+    expect(CONTENT_NODE_Z_INDEX).toBeGreaterThan(edgeZIndex(true));
+    expect(RANK_BAND_Z_INDEX).toBeLessThan(edgeZIndex(false));
+  });
+});
+
+describe('ancoraggi dei rami', () => {
+  const card = (x: number, y: number, width = 148): AnchorBox => ({ x, y, width, height: 36, junction: false });
+  const junction = (laneX: number, centerY: number): AnchorBox => ({
+    x: laneX - 1,
+    y: centerY - 0.5,
+    width: 1,
+    height: 1,
+    junction: true
+  });
+
+  it('collega due schede dal bordo destro al bordo sinistro, a metà altezza', () => {
+    expect(cladogramAnchors(card(100, 200, 180), card(400, 200))).toEqual({ sx: 280, sy: 218, tx: 400, ty: 218 });
+  });
+
+  it('porta il tronco di una scheda fino al punto di corsia della biforcazione', () => {
+    expect(cladogramAnchors(card(100, 200), junction(330, 218))).toEqual({ sx: 248, sy: 218, tx: 330, ty: 218 });
+  });
+
+  it('fa partire le braccia dallo stesso punto in cui arriva il tronco', () => {
+    const fork = junction(330, 218);
+    const trunk = cladogramAnchors(card(100, 200), fork);
+    for (const child of [card(400, 150), card(400, 250), junction(360, 300)]) {
+      const arm = cladogramAnchors(fork, child);
+      expect([arm.sx, arm.sy]).toEqual([trunk.tx, trunk.ty]);
+    }
+    expect(cladogramAnchors(fork, card(400, 150))).toEqual({ sx: 330, sy: 218, tx: 400, ty: 168 });
+    expect(cladogramAnchors(fork, junction(360, 300))).toEqual({ sx: 330, sy: 218, tx: 360, ty: 300 });
   });
 });
 

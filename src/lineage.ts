@@ -37,3 +37,16 @@ export function edgeClass(override: boolean, onLineage: boolean): string {
     .filter(Boolean)
     .join(' ');
 }
+
+/**
+ * Paint order of the canvas: rank bands, then branches, with the selection's path
+ * above the dimmed siblings it shares a fork point with, then cards and junctions,
+ * which cover every branch end cap. Stacking by z-index instead of reordering the
+ * edges keeps their DOM nodes in place, so selection transitions are not cancelled.
+ */
+export const RANK_BAND_Z_INDEX = -10;
+export const CONTENT_NODE_Z_INDEX = 2;
+
+export function edgeZIndex(onLineage: boolean): number {
+  return onLineage ? 1 : 0;
+}

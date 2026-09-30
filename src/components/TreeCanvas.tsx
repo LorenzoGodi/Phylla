@@ -13,13 +13,22 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildBinaryCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
+import { buildBinaryCladogram, cladogramAnchorBox, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
 import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
 import { activePlacements, buildRelations, visibleNodeIds } from '../domain';
+import { cladogramAnchors } from '../edgePath';
 import { calculateLayout } from '../layout';
-import { edgeClass, nodeLineageClass, traceLineage, type VisualParent } from '../lineage';
+import {
+  CONTENT_NODE_Z_INDEX,
+  edgeClass,
+  edgeZIndex,
+  nodeLineageClass,
+  RANK_BAND_Z_INDEX,
+  traceLineage,
+  type VisualParent
+} from '../lineage';
 import { prefersReducedMotion } from '../motion';
 import { useUiStore, type ActiveOverlay } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
@@ -341,6 +350,7 @@ export function TreeCanvas() {
           draggable: false,
           selectable: node.kind !== 'branch',
           focusable: node.kind !== 'branch',
+          zIndex: CONTENT_NODE_Z_INDEX,
           style:
             node.kind === 'branch'
               ? undefined
@@ -375,7 +385,7 @@ export function TreeCanvas() {
               draggable: false,
               selectable: false,
               focusable: false,
-              zIndex: -10,
+              zIndex: RANK_BAND_Z_INDEX,
               style: { width: band.width, height: bandHeight },
               data: {
                 label: band.label,
@@ -388,31 +398,42 @@ export function TreeCanvas() {
         }
         setFlowNodes([...bandNodes, ...contentNodes]);
         const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+        const anchorBoxOf = (id: string) => {
+          const node = visualNodeById.get(id);
+          return node && positions[id] ? cladogramAnchorBox(node, positions[id], metrics, nodeWidths) : undefined;
+        };
         setFlowEdges(
-          visual.placements.map((placement): Edge<CladogramEdgeData> => ({
-            id: placement.id,
-            source: placement.parentId,
-            target: placement.childId,
-            type: 'cladogram',
-            // Colour and weight come from CSS classes so selection can restyle them.
-            className: edgeClass(placement.status === 'local_override', lineage.edges.has(placement.id)),
-            data: {
-              fromJunction: visualNodeById.get(placement.parentId)?.kind === 'branch',
-              branchCompleteness: placement.visualBranchCompleteness,
-              unresolved: placement.visualResolutionStatus === 'unresolved',
-              override: placement.status === 'local_override',
-              sourceLabel: placement.resolutionSource
-                ? `Risoluzione ${placement.resolutionSource.provider} ${placement.resolutionSource.datasetVersion}`
-                : undefined
-            },
-            style: {
-              strokeDasharray: placement.visualBranchCompleteness === 'partial' ? '5 4' : undefined,
-              strokeLinecap: 'round',
-              strokeLinejoin: 'round',
-              vectorEffect: 'non-scaling-stroke'
-            },
-            animated: false
-          }))
+          visual.placements.map((placement): Edge<CladogramEdgeData> => {
+            const onLineage = lineage.edges.has(placement.id);
+            const parentBox = anchorBoxOf(placement.parentId);
+            const childBox = anchorBoxOf(placement.childId);
+            return {
+              id: placement.id,
+              source: placement.parentId,
+              target: placement.childId,
+              type: 'cladogram',
+              // Colour and weight come from CSS classes so selection can restyle them.
+              className: edgeClass(placement.status === 'local_override', onLineage),
+              zIndex: edgeZIndex(onLineage),
+              data: {
+                ...(parentBox && childBox ? cladogramAnchors(parentBox, childBox) : undefined),
+                fromJunction: visualNodeById.get(placement.parentId)?.kind === 'branch',
+                branchCompleteness: placement.visualBranchCompleteness,
+                unresolved: placement.visualResolutionStatus === 'unresolved',
+                override: placement.status === 'local_override',
+                sourceLabel: placement.resolutionSource
+                  ? `Risoluzione ${placement.resolutionSource.provider} ${placement.resolutionSource.datasetVersion}`
+                  : undefined
+              },
+              style: {
+                strokeDasharray: placement.visualBranchCompleteness === 'partial' ? '5 4' : undefined,
+                strokeLinecap: 'round',
+                strokeLinejoin: 'round',
+                vectorEffect: 'non-scaling-stroke'
+              },
+              animated: false
+            };
+          })
         );
         setLayoutPending(false);
         setJunctionCorridorCount(junctionCorridors.length);
@@ -498,8 +519,10 @@ export function TreeCanvas() {
     setFlowEdges((current) =>
       current.map((edge) => {
         const override = Boolean((edge.data as Partial<CladogramEdgeData> | undefined)?.override);
-        const className = edgeClass(override, lineage.edges.has(edge.id));
-        return edge.className === className ? edge : { ...edge, className };
+        const onLineage = lineage.edges.has(edge.id);
+        const className = edgeClass(override, onLineage);
+        const zIndex = edgeZIndex(onLineage);
+        return edge.className === className && edge.zIndex === zIndex ? edge : { ...edge, className, zIndex };
       })
     );
   }, [selectedNodeId, setFlowEdges, setFlowNodes]);
@@ -601,7 +624,8 @@ export function TreeCanvas() {
         preventScrolling
         nodesConnectable={false}
         deleteKeyCode={null}
-        elevateNodesOnSelect
+        // Cards keep one stacking level (see CONTENT_NODE_Z_INDEX) whatever React Flow selects.
+        elevateNodesOnSelect={false}
         onlyRenderVisibleElements
         proOptions={{ hideAttribution: true }}
       >

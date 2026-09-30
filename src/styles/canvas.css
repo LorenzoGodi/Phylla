@@ -230,38 +230,56 @@
   outline-offset: 2px;
 }
 
-/* Edges: colour and weight live here so that selection can restyle them. */
+/* Edges: colour and weight live here so that selection can restyle them. Each
+   state only sets custom properties on the edge group, at one specificity, so
+   later states win in source order: far LOD, then local override, then the
+   selection's path. The path reads the result. */
+.react-flow__edge.cladogram-edge {
+  --edge-stroke: var(--canvas-edge);
+  --edge-w: 1.5px;
+}
+.tree-canvas[data-lod='far'] .react-flow__edge.cladogram-edge {
+  --edge-stroke: var(--canvas-edge-far);
+  --edge-dim-mix: 55%;
+}
+.tree-canvas .react-flow__edge.cladogram-edge.cladogram-edge--override {
+  --edge-stroke: var(--canvas-edge-override);
+  --edge-w: 2.2px;
+}
+.tree-canvas .react-flow__edge.cladogram-edge.is-lineage {
+  --edge-stroke: var(--accent);
+  --edge-w: 2.6px;
+}
 .react-flow__edge.cladogram-edge .react-flow__edge-path {
-  stroke: var(--canvas-edge);
-  stroke-width: 1.5px;
   transition:
     stroke var(--dur) var(--ease),
-    stroke-width var(--dur) var(--ease),
-    opacity var(--dur-slow) var(--ease);
+    stroke-width var(--dur) var(--ease);
 }
-.react-flow__edge.cladogram-edge--override .react-flow__edge-path {
-  stroke: var(--canvas-edge-override);
-  stroke-width: 2.2px;
+/* At (0,4,0) and after React Flow's own sheet, this outranks its grey for a
+   focused or selected edge, so a clicked branch keeps its state. The transition
+   stays in the rule above, where data-animating can still switch it off. */
+.tree-canvas .react-flow__edge.cladogram-edge .react-flow__edge-path {
+  stroke: var(--edge-stroke);
+  stroke-width: var(--edge-w);
 }
-.tree-canvas[data-lod='far'] .react-flow__edge.cladogram-edge .react-flow__edge-path {
-  stroke: var(--canvas-edge-far);
-}
-.tree-canvas .react-flow__edge.cladogram-edge.is-lineage .react-flow__edge-path {
-  stroke: var(--accent);
-  stroke-width: 2.6px;
-}
+/* The rest of the tree steps back around a selection. The mix is opaque: with
+   opacity, the arms and trunk that share a fork point would composite into a
+   darker dot. */
 .tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .react-flow__edge-path {
-  opacity: 0.3;
+  stroke: color-mix(in srgb, var(--edge-stroke) var(--edge-dim-mix, 45%), var(--bg-canvas));
 }
 
 /* Taxon nodes — fixed geometry (do not change width/height, they feed the layout solver + e2e) */
 .taxon-node {
+  /* Border widths, shared with the handles that sit on the card's outer edges. */
+  --card-border: 1px;
+  --card-stripe: 3px;
   position: relative;
   box-sizing: border-box;
   overflow: hidden;
   color: var(--text);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--rank-chip, var(--rank-fallback-chip));
+  border: var(--card-border) solid var(--border);
+  border-left: var(--card-stripe) solid var(--rank-chip, var(--rank-fallback-chip));
   border-radius: var(--radius-sm);
   background: linear-gradient(
     90deg,
@@ -554,22 +572,37 @@
 .node-collapse svg.is-open {
   transform: rotate(90deg);
 }
-.taxon-node .react-flow__handle {
-  width: 1px;
-  height: 1px;
+/* Handles exist only because React Flow draws no edge without measured handle
+   bounds; paths use the layout's anchors (cladogramAnchors). They stay inert and
+   zero-sized, on those same anchors, so the fallback agrees: the card's outer
+   left and right edges, and the junction's lane point. */
+.taxon-node .react-flow__handle,
+.branch-node .react-flow__handle {
+  min-width: 0;
+  min-height: 0;
+  width: 0;
+  height: 0;
   border: 0;
   opacity: 0;
+  transform: none;
+  pointer-events: none;
+}
+.taxon-node .react-flow__handle-left {
+  left: calc(-1 * var(--card-stripe));
+}
+.taxon-node .react-flow__handle-right {
+  right: calc(-1 * var(--card-border));
 }
 .branch-node {
+  position: relative;
   width: 1px;
   height: 1px;
   pointer-events: none;
 }
 .branch-node .react-flow__handle {
-  width: 1px;
-  height: 1px;
-  border: 0;
-  opacity: 0;
+  top: 50%;
+  right: auto;
+  left: 100%;
 }
 .rank-band {
   position: relative;

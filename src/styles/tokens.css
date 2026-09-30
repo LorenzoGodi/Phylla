@@ -100,7 +100,8 @@
 
   /* Canvas / cladogram */
   --canvas-edge: #59635b;
-  --canvas-edge-override: #b0703c;
+  /* The Inspector's override badge amber: at least 3:1 on the canvas and on every rank band. */
+  --canvas-edge-override: var(--amber);
   --minimap-node: #8aa093;
   --minimap-mask: rgba(232, 235, 230, 0.72);
   --rank-band-strength: 15%;

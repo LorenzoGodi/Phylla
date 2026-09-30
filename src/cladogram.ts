@@ -1,3 +1,4 @@
+import type { AnchorBox } from './edgePath';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, RankDefinition, ScientificNode } from './types';
 import { SOURCE_BACKED_RESOLUTIONS, type ResolutionTree, type SourceBackedResolution } from './scientific-resolutions';
@@ -439,6 +440,25 @@ export function cladogramNodeWidth(
 
 export function cladogramNodeHeight(node: ScientificNode, metrics = METRICS.detailed): number {
   return node.kind === 'branch' ? CLADOGRAM_JUNCTION_SIZE : metrics.cardHeight;
+}
+
+/**
+ * The box edges anchor to (see `cladogramAnchors`), with the same sizes the canvas
+ * gives the rendered card, so the drawn branches and the tests share one geometry.
+ */
+export function cladogramAnchorBox(
+  node: ScientificNode,
+  position: { x: number; y: number },
+  metrics: LayoutMetrics,
+  nodeWidths?: Readonly<Record<string, number>>
+): AnchorBox {
+  return {
+    x: position.x,
+    y: position.y,
+    width: cladogramNodeWidth(node, metrics, nodeWidths),
+    height: cladogramNodeHeight(node, metrics),
+    junction: node.kind === 'branch'
+  };
 }
 
 /**

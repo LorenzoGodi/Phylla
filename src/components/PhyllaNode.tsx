@@ -30,8 +30,9 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
   if (node.kind === 'branch') {
     return (
       <div className="branch-node" aria-hidden="true">
-        <Handle type="target" position={Position.Left} />
-        <Handle type="source" position={Position.Right} />
+        {/* Handles only let React Flow measure the node; edges use the layout's anchors. */}
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+        <Handle type="source" position={Position.Right} isConnectable={false} />
       </div>
     );
   }
@@ -54,7 +55,7 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
       aria-label={displayName}
       title={displayName}
     >
-      <Handle type="target" position={Position.Left} />
+      <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="taxon-node__content">
         {appearance === 'compact' ? (
           <>
@@ -143,7 +144,7 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
           </>
         )}
       </div>
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Right} isConnectable={false} />
     </article>
   );
 }

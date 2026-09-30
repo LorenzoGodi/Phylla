@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildBinaryCladogram,
   calculateCladogramGeometry,
+  cladogramAnchorBox,
   CladogramLayoutError,
   cladogramNodeHeight,
   cladogramNodeWidth,
@@ -14,6 +15,7 @@ import {
 } from './cladogram';
 import { seed } from './db';
 import { activePlacements, buildRelations, visibleNodeIds } from './domain';
+import { cladogramAnchors, type EdgeAnchors } from './edgePath';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
@@ -45,12 +47,13 @@ function edgeSegments(layout = geometry, visual = binary): Segment[] {
   for (const placement of visual.placements) {
     const source = visualNodeById.get(placement.parentId)!;
     const target = visualNodeById.get(placement.childId)!;
-    const sourcePosition = layout.positions[source.id];
-    const targetPosition = layout.positions[target.id];
-    const sourceX = sourcePosition.x + cladogramNodeWidth(source, layout.metrics, layout.nodeWidths);
-    const sourceY = sourcePosition.y + cladogramNodeHeight(source, layout.metrics) / 2;
-    const targetX = targetPosition.x;
-    const targetY = targetPosition.y + cladogramNodeHeight(target, layout.metrics) / 2;
+    // The anchors the canvas draws with, so the checks below see the rendered geometry.
+    const {
+      sx: sourceX,
+      sy: sourceY,
+      tx: targetX,
+      ty: targetY
+    } = cladogramAnchors(anchorBoxOf(source, layout), anchorBoxOf(target, layout));
     if (source.kind === 'branch') {
       if (Math.abs(sourceY - targetY) > 0.01) {
         segments.push({
@@ -89,6 +92,10 @@ function edgeSegments(layout = geometry, visual = binary): Segment[] {
     }
   }
   return segments;
+}
+
+function anchorBoxOf(node: ScientificNode, layout: CladogramGeometry) {
+  return cladogramAnchorBox(node, layout.positions[node.id], layout.metrics, layout.nodeWidths);
 }
 
 function intervalsOverlap(a1: number, a2: number, b1: number, b2: number, epsilon = 0.01) {
@@ -380,6 +387,23 @@ describe('cladogramma planare', () => {
     }
   });
 
+  it('chiude ogni biforcazione: il ramo entrante finisce dove partono le braccia, sulla corsia', () => {
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = geometryFor(appearance);
+      expect(expectForksMeet(layout, binary, appearance)).toBeGreaterThan(0);
+      // Cards are joined on their outer borders: trunks leave the right edge, arms reach the stripe.
+      for (const placement of binary.placements) {
+        const source = nodeById.get(placement.parentId)!;
+        const target = nodeById.get(placement.childId)!;
+        const anchors = cladogramAnchors(anchorBoxOf(source, layout), anchorBoxOf(target, layout));
+        if (source.kind !== 'branch') {
+          expect(anchors.sx, placement.id).toBe(layout.positions[source.id].x + layout.nodeWidths[source.id]);
+        }
+        if (target.kind !== 'branch') expect(anchors.tx, placement.id).toBe(layout.positions[target.id].x);
+      }
+    }
+  });
+
   it('dipinge soltanto le colonne da classe a genere e lascia invisibile il backbone', () => {
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = geometryFor(appearance);
@@ -453,6 +477,7 @@ describe('cladogramma planare', () => {
         expect(Math.max(0, ...degree.values()), label).toBeLessThanOrEqual(2);
         expect(Object.keys(layout.positions), label).toHaveLength(visual.nodes.length);
         expectRightward(layout, visual, label);
+        expectForksMeet(layout, visual, label);
         for (const position of Object.values(layout.positions)) {
           expect(Number.isFinite(position.x) && Number.isFinite(position.y), label).toBe(true);
         }
@@ -477,6 +502,7 @@ describe('cladogramma planare', () => {
       expect(x + layout.nodeWidths[magnoliids.id], appearance).toBeLessThan(orderColumn.left);
       expect(x, appearance).toBe(expanded.positions[magnoliids.id].x);
       expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
     }
   });
 
@@ -485,6 +511,7 @@ describe('cladogramma planare', () => {
       const { layout, visual } = layoutScenario({ collapsedIds: [], rankFilter: 'clade' }, appearance);
       expect(visual.nodes.some((node) => node.canonicalName === 'magnoliidi')).toBe(true);
       expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
     }
   });
 
@@ -528,6 +555,7 @@ describe('cladogramma planare', () => {
       expect(leafColumn.left, appearance).toBeGreaterThan(trailingCorridor!.right - 0.01);
       expect(layout.rankBands.map((band) => band.key)).not.toContain(TRAILING_RANK_KEY);
       expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
     }
   });
 
@@ -579,6 +607,7 @@ describe('cladogramma planare', () => {
         backboneCount(geometryFor(appearance).occupiedColumns)
       );
       expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
     }
   });
 
@@ -605,6 +634,7 @@ describe('cladogramma planare', () => {
       });
       expect(Object.keys(layout.positions)).toHaveLength(visual.nodes.length);
       expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
     }
   });
 });
@@ -735,4 +765,39 @@ function expectRightward(layout: CladogramGeometry, visual: BinaryCladogram, lab
   for (const segment of edgeSegments(layout, visual).filter((item) => item.orientation === 'h')) {
     expect(segment.x2, `${label} · ${segment.edgeId}`).toBeGreaterThan(segment.x1);
   }
+}
+
+/**
+ * At every junction the edge into it ends exactly where each of its arms starts,
+ * on one of its corridor's lanes, so the fork is drawn as one continuous T.
+ * Returns the number of junctions checked.
+ */
+function expectForksMeet(layout: CladogramGeometry, visual: BinaryCladogram, label: string): number {
+  const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+  const incoming = new Map<string, EdgeAnchors>();
+  const outgoing = new Map<string, EdgeAnchors[]>();
+  for (const placement of visual.placements) {
+    const anchors = cladogramAnchors(
+      anchorBoxOf(visualNodeById.get(placement.parentId)!, layout),
+      anchorBoxOf(visualNodeById.get(placement.childId)!, layout)
+    );
+    incoming.set(placement.childId, anchors);
+    outgoing.set(placement.parentId, [...(outgoing.get(placement.parentId) ?? []), anchors]);
+  }
+  const lanesOf = new Map(
+    layout.junctionCorridors.flatMap((corridor) => corridor.junctionIds.map((id) => [id, corridor.laneXs] as const))
+  );
+  const junctions = visual.nodes.filter((node) => node.kind === 'branch');
+  for (const junction of junctions) {
+    const into = incoming.get(junction.id);
+    const arms = outgoing.get(junction.id) ?? [];
+    expect(into ?? arms[0], `${label} · ${junction.id} has no branch`).toBeDefined();
+    const point = into ? { x: into.tx, y: into.ty } : { x: arms[0].sx, y: arms[0].sy };
+    for (const arm of arms) {
+      expect(arm.sx, `${label} · ${junction.id}`).toBe(point.x);
+      expect(arm.sy, `${label} · ${junction.id}`).toBe(point.y);
+    }
+    expect(lanesOf.get(junction.id), `${label} · ${junction.id}`).toContain(point.x);
+  }
+  return junctions.length;
 }

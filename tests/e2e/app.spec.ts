@@ -184,6 +184,211 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
   ).toBe(true);
 });
 
+/**
+ * Edges whose start or end is not on a node's anchor, read from what is rendered:
+ * node positions from React Flow's transforms, card sizes from the DOM, and path
+ * endpoints from the path data. A card is entered on its left border and left from
+ * its right border, at mid height; a junction is entered and left at its lane point.
+ */
+async function detachedBranches(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const ins: Array<[number, number]> = [];
+    const outs: Array<[number, number]> = [];
+    const junctions: Array<[number, number]> = [];
+    for (const wrapper of document.querySelectorAll<HTMLElement>('.react-flow__node-phylla')) {
+      const match = /translate\(\s*(-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)/.exec(wrapper.style.transform);
+      if (!match) continue;
+      const [x, y] = [Number(match[1]), Number(match[2])];
+      const card = wrapper.querySelector<HTMLElement>('article.taxon-node');
+      const box = card ?? wrapper.querySelector<HTMLElement>('.branch-node')!;
+      const centerY = y + box.offsetHeight / 2;
+      ins.push([card ? x : x + box.offsetWidth, centerY]);
+      outs.push([x + box.offsetWidth, centerY]);
+      if (!card) junctions.push([x + box.offsetWidth, centerY]);
+    }
+    const same = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01;
+    const edges = [...document.querySelectorAll('.react-flow__edge-path')].map((path) => {
+      const numbers = (path.getAttribute('d') ?? '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi)?.map(Number) ?? [];
+      return {
+        start: [numbers[0], numbers[1]] as [number, number],
+        end: [numbers.at(-2)!, numbers.at(-1)!] as [number, number]
+      };
+    });
+    return {
+      nodes: ins.length,
+      edges: edges.length,
+      junctions: junctions.length,
+      detachedStarts: edges.filter((edge) => !outs.some((anchor) => same(edge.start, anchor))).length,
+      detachedEnds: edges.filter((edge) => !ins.some((anchor) => same(edge.end, anchor))).length,
+      // Each fork closes: a single branch ends where all of its arms (two or more) start.
+      openForks: junctions.filter(
+        (point) =>
+          edges.filter((edge) => same(edge.end, point)).length !== 1 ||
+          edges.filter((edge) => same(edge.start, point)).length < 2
+      ).length
+    };
+  });
+}
+
+/** Whether the rendered canvas is one tree whose branches all meet their anchors, whatever its shape. */
+async function attachedTree(page: import('@playwright/test').Page) {
+  const { nodes, edges, junctions, ...detached } = await detachedBranches(page);
+  // One root, and every other node reached by exactly one branch.
+  return { tree: edges > 0 && edges === nodes - 1, forks: junctions > 0, ...detached };
+}
+
+test('ogni biforcazione si chiude e i rami toccano i bordi delle schede', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // The fitted landing view renders the whole tree.
+  const attached = { tree: true, forks: true, detachedStarts: 0, detachedEnds: 0, openForks: 0 };
+  await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
+
+  await page.getByRole('button', { name: 'Dettagliati', exact: true }).click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => page.locator('.taxon-node--detailed').count(), { timeout: 20_000 }).toBeGreaterThan(200);
+  await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
+});
+
+test('il percorso resta sopra i rami attenuati e gli override restano ambra da lontano', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // Two local overrides in place, one on Larix decidua's path and one off it.
+  await page.evaluate(async () => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('phylla');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const transaction = database.transaction(['nodes', 'placements'], 'readwrite');
+    const read = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve) => {
+        request.onsuccess = () => resolve(request.result);
+      });
+    for (const name of ['Larix decidua', 'Cupressales']) {
+      const node = await read<{ id: string }>(transaction.objectStore('nodes').index('canonicalName').get(name));
+      const placement = await read<Record<string, unknown>>(
+        transaction.objectStore('placements').index('[childId+status]').get([node.id, 'active'])
+      );
+      transaction.objectStore('placements').put({ ...placement, status: 'local_override' });
+    }
+    await new Promise((resolve, reject) => {
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    database.close();
+  });
+  await page.reload();
+  await waitForPoster(page);
+
+  const strokes = () =>
+    page.evaluate(() => {
+      const canvas = document.querySelector<HTMLElement>('.tree-canvas')!;
+      // Resolve a colour expression the way the canvas does.
+      const resolve = (value: string) => {
+        const probe = document.createElement('span');
+        probe.style.color = value;
+        canvas.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      const edges = [...document.querySelectorAll('.react-flow__edge')].map((edge) => {
+        const path = edge.querySelector('.react-flow__edge-path')!;
+        const style = getComputedStyle(path);
+        const kind = edge.classList.contains('is-lineage')
+          ? 'lineage'
+          : edge.classList.contains('cladogram-edge--override')
+            ? 'override'
+            : 'plain';
+        return {
+          kind,
+          focused: edge === document.activeElement,
+          // Still easing between colours: a transition starts from the old colour.
+          moving: path.getAnimations().length > 0,
+          stroke: style.stroke,
+          opacity: style.opacity,
+          z: getComputedStyle(edge.parentElement!).zIndex
+        };
+      });
+      const summary = (kind: string) => {
+        const list = edges.filter((edge) => edge.kind === kind);
+        return {
+          strokes: [...new Set(list.map((edge) => edge.stroke))],
+          opacities: [...new Set(list.map((edge) => edge.opacity))],
+          z: [...new Set(list.map((edge) => edge.z))]
+        };
+      };
+      // The share of its own colour a dimmed branch keeps at this level of detail.
+      const mix = getComputedStyle(document.querySelector('.react-flow__edge')!).getPropertyValue('--edge-dim-mix');
+      const dim = (color: string) => resolve(`color-mix(in srgb, ${color} ${mix}, var(--bg-canvas))`);
+      return {
+        lod: canvas.dataset.lod,
+        // A sample only counts once every branch has settled on its colour.
+        settling: edges.filter((edge) => edge.moving).length,
+        focused: edges.find((edge) => edge.focused)?.kind ?? null,
+        lineage: summary('lineage'),
+        override: summary('override'),
+        plain: summary('plain'),
+        cards: [
+          ...new Set(
+            [...document.querySelectorAll('.react-flow__node-phylla')].map((node) => getComputedStyle(node).zIndex)
+          )
+        ],
+        tokens: {
+          accent: resolve('var(--accent)'),
+          override: resolve('var(--canvas-edge-override)'),
+          far: resolve('var(--canvas-edge-far)'),
+          dimOverride: dim('var(--canvas-edge-override)'),
+          dimFar: dim('var(--canvas-edge-far)')
+        }
+      };
+    });
+
+  // Far away, with nothing selected, an override keeps its own colour. A focused
+  // (or clicked) branch keeps its colour too, instead of React Flow's grey.
+  const { tokens } = await strokes();
+  expect(tokens.override).not.toBe(tokens.far);
+  await page.locator('.react-flow__edge:not(.cladogram-edge--override)').first().focus();
+  await expect.poll(strokes, { timeout: 10_000 }).toMatchObject({
+    lod: 'far',
+    settling: 0,
+    focused: 'plain',
+    override: { strokes: [tokens.override], opacities: ['1'] },
+    plain: { strokes: [tokens.far], opacities: ['1'] }
+  });
+  // How far LOD dims a branch, read now that the canvas is at that level. Every
+  // state colour is opaque, or the arms and trunk overlapping at a fork would
+  // composite into a darker dot.
+  const { dimOverride, dimFar } = (await strokes()).tokens;
+  for (const color of [tokens.accent, tokens.override, dimOverride, dimFar]) expect(color).not.toMatch(/rgba|\//);
+
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix decidua');
+  await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
+  await expect(page.locator('.inspector').getByRole('heading', { name: 'Larix decidua', exact: true })).toBeVisible();
+  await page.keyboard.press('f');
+  await expect(page.locator('.react-flow__edge.is-lineage.cladogram-edge--override')).toHaveCount(1);
+  await page.locator('.react-flow__edge.is-lineage.cladogram-edge--override').focus();
+
+  // The whole path, overridden, focused or not, is painted in the accent above the
+  // other branches, which step back with an opaque colour, never with opacity.
+  // Cards stay above every branch.
+  await expect.poll(strokes, { timeout: 10_000 }).toMatchObject({
+    lod: 'far',
+    settling: 0,
+    focused: 'lineage',
+    lineage: { strokes: [tokens.accent], opacities: ['1'], z: ['1'] },
+    override: { strokes: [dimOverride], opacities: ['1'], z: ['0'] },
+    plain: { strokes: [dimFar], opacities: ['1'], z: ['0'] },
+    cards: ['2']
+  });
+});
+
 test('drawer di ricerca e inspector sono overlay sulla tela', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 800 });
   await page.goto('/');
