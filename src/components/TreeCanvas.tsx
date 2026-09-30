@@ -19,7 +19,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { buildBinaryCladogram, cladogramAnchorBox, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
+import { buildBinaryCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
 import { PARTIAL_BRANCH_DASH, PARTIAL_BRANCH_DASHARRAY, RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
@@ -31,7 +31,6 @@ import {
   taxonDisplayName,
   visibleTree
 } from '../domain';
-import { cladogramAnchors } from '../edgePath';
 import { OVERRIDE_BRANCH_LEGEND, PARTIAL_BRANCH_LEGEND } from '../forkLabels';
 import { calculateLayout } from '../layout';
 import {
@@ -44,6 +43,7 @@ import {
   type VisualParent
 } from '../lineage';
 import { prefersReducedMotion } from '../motion';
+import { carryMeasurements, drawnTree, movedBranches, type DrawnTree } from '../relayout';
 import { useUiStore, type ActiveOverlay } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
 import type {
@@ -129,6 +129,12 @@ const ARIA_LABEL_CONFIG: Partial<AriaLabelConfig> = {
   'node.a11yDescription.keyboardDisabled': CARD_DESCRIPTION,
   'edge.a11yDescription.default': ''
 };
+
+// A branch's DOM attributes. data-moved marks one that a morph hides while its
+// cards glide (see canvas.css): an attribute, not a class, since the selection
+// rewrites the classes and would clear it mid-morph.
+const STILL_BRANCH = { 'aria-hidden': 'true' } as const;
+const MOVED_BRANCH = { 'aria-hidden': 'true', 'data-moved': '' } as const;
 
 const MINIMAP_HIDDEN_CLASS = 'minimap-node--hidden';
 
@@ -244,12 +250,18 @@ export function TreeCanvas() {
   const canvasRef = useRef<HTMLElement>(null);
   const viewportRef = useRef(viewport);
   const geometryRef = useRef<NodeGeometry | null>(null);
+  // Where the last layout drew each branch, for the next one to tell those it moves.
+  const drawnTreeRef = useRef<DrawnTree | null>(null);
   const structureSignatureRef = useRef('');
   const pendingAnchorRef = useRef<{ id: string; screenX: number; screenY: number } | null>(null);
   const pendingFocusRef = useRef<string | null>(null);
   const pendingFitRef = useRef(false);
   const handledFocusNonceRef = useRef(0);
   const handles = useRef({ animation: 0, motion: 0, reveal: 0 });
+  // Branches the running morph hides; empty while none runs. They carry the mark
+  // only meanwhile: the canvas's motion reaches the DOM a render before React
+  // Flow's edges do, so a mark left over would hide a branch for that frame.
+  const morphHiddenRef = useRef<ReadonlySet<string>>(new Set());
   // The data the canvas last received, for focus requests to tell a taxon not
   // laid out yet from one the view hides.
   const graphRef = useRef(graph);
@@ -286,8 +298,8 @@ export function TreeCanvas() {
     setViewport(next);
   }, []);
 
-  // While the viewport flies, cards and edges skip their own transitions and the
-  // viewport is promoted to a layer, so each frame only rescales it.
+  // While the viewport flies, cards and edges skip their own transitions, so each
+  // frame only moves the viewport.
   const setAnimating = useCallback((animating: boolean) => {
     canvasRef.current?.toggleAttribute('data-animating', animating);
   }, []);
@@ -327,11 +339,35 @@ export function TreeCanvas() {
     [applyViewport, setAnimating, stopAnimation]
   );
 
-  const flashMotion = useCallback((next: CanvasMotion, ms: number) => {
+  // The cards have landed (or jump there): the hidden branches fade back in.
+  const endMorph = useCallback(() => {
     window.clearTimeout(handles.current.motion);
-    setMotion(next);
-    handles.current.motion = window.setTimeout(() => setMotion(null), ms);
+    setMotion(null);
+    if (!morphHiddenRef.current.size) return;
+    morphHiddenRef.current = new Set();
+    setFlowEdges((current) =>
+      current.map((edge) => (edge.domAttributes === MOVED_BRANCH ? { ...edge, domAttributes: STILL_BRANCH } : edge))
+    );
   }, []);
+
+  // Cards glide to their new places while the branches whose ends move stay
+  // hidden. A morph still running keeps its own branches hidden too: their cards
+  // may still be on their way.
+  const startMorph = useCallback(
+    (moved: Iterable<string>) => {
+      window.clearTimeout(handles.current.motion);
+      const hidden = new Set([...morphHiddenRef.current, ...moved]);
+      morphHiddenRef.current = hidden;
+      setMotion('morphing');
+      setFlowEdges((current) =>
+        current.map((edge) =>
+          hidden.has(edge.id) && edge.domAttributes !== MOVED_BRANCH ? { ...edge, domAttributes: MOVED_BRANCH } : edge
+        )
+      );
+      handles.current.motion = window.setTimeout(endMorph, MORPH_MS + 120);
+    },
+    [endMorph]
+  );
 
   useEffect(() => {
     const current = handles.current;
@@ -662,17 +698,14 @@ export function TreeCanvas() {
             });
           }
         }
-        setFlowNodes([...bandNodes, ...contentNodes]);
-        const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
-        const anchorBoxOf = (id: string) => {
-          const node = visualNodeById.get(id);
-          return node && positions[id] ? cladogramAnchorBox(node, positions[id], metrics, nodeWidths) : undefined;
-        };
+        // Nodes drawn at the size they had keep React Flow's measurement: it
+        // neither mounts the whole tree again nor drops every branch meanwhile.
+        setFlowNodes((current) => carryMeasurements(current, [...bandNodes, ...contentNodes]));
+        const drawn = drawnTree(visual.nodes, visual.placements, { positions, nodeWidths, metrics });
         setFlowEdges(
           visual.placements.map((placement): Edge<CladogramEdgeData> => {
             const onLineage = lineage.edges.has(placement.id);
-            const parentBox = anchorBoxOf(placement.parentId);
-            const childBox = anchorBoxOf(placement.childId);
+            const branch = drawn.branches.get(placement.id);
             return {
               id: placement.id,
               source: placement.parentId,
@@ -685,13 +718,13 @@ export function TreeCanvas() {
               // tree for assistive technology.
               selectable: false,
               focusable: false,
-              domAttributes: { 'aria-hidden': 'true' },
+              domAttributes: morphHiddenRef.current.has(placement.id) ? MOVED_BRANCH : STILL_BRANCH,
               // Colour and weight come from CSS classes so selection can restyle them.
               className: edgeClass(placement.status === 'local_override', onLineage),
               zIndex: edgeZIndex(onLineage),
               data: {
-                ...(parentBox && childBox ? cladogramAnchors(parentBox, childBox) : undefined),
-                fromJunction: visualNodeById.get(placement.parentId)?.kind === 'branch',
+                ...branch?.anchors,
+                fromJunction: branch?.fromJunction ?? false,
                 branchCompleteness: placement.visualBranchCompleteness,
                 resolution: placement.visualResolutionStatus,
                 override: placement.status === 'local_override'
@@ -710,16 +743,21 @@ export function TreeCanvas() {
         setJunctionCorridorCount(junctionCorridors.length);
         setFocusOnCanvas(lineage.edges.size > 0);
         const previous = geometryRef.current;
-        geometryRef.current = {
+        const geometry: NodeGeometry = {
           positions,
           widths: nodeWidths,
           cardWidth: metrics.cardWidth,
           cardHeight: metrics.cardHeight
         };
+        geometryRef.current = geometry;
+        const previousDrawn = drawnTreeRef.current;
+        drawnTreeRef.current = drawn;
         const anchor = pendingAnchorRef.current;
         pendingAnchorRef.current = null;
 
         if (framing) {
+          // Under the veil, cards still gliding from a morph jump to their places.
+          endMorph();
           // The new tree stays under the veil, at the old view, until React Flow
           // has measured it (LayoutMeasuredProbe), or for a bounded wait.
           revealRef.current = { gen, framing };
@@ -733,11 +771,18 @@ export function TreeCanvas() {
         const focusId = pendingFocusRef.current;
         const fitRequested = fitRequestedRef.current;
         fitRequestedRef.current = false;
-        // Asked for while this layout was computed, a focus or a fit wins over keeping the view.
-        if (focusId) return focusNode(focusId);
-        if (fitRequested) return fitAll(FIT_MS);
+        // Asked for while this layout was computed, a focus or a fit wins over
+        // keeping the view, and the cards jump to their places.
+        if (focusId || fitRequested) {
+          endMorph();
+          return focusId ? focusNode(focusId) : fitAll(FIT_MS);
+        }
         if (previous && !positionsMoved(previous.positions, positions)) return;
-        flashMotion('morphing', MORPH_MS + 120);
+        // With reduced motion the cards jump, and their branches with them: there
+        // is no glide to hide them from. Otherwise a branch stays drawn where it
+        // was, between cards that stay put; any other one is new, or would lag
+        // behind its cards.
+        if (!prefersReducedMotion()) startMorph(movedBranches(previousDrawn, drawn));
         // One card stays put on screen while the tree re-forms around it: the one
         // just collapsed or expanded, else the selected one, e.g. just moved or
         // restored in the inspector.
@@ -782,8 +827,8 @@ export function TreeCanvas() {
     };
   }, [
     animateTo,
+    endMorph,
     fitAll,
-    flashMotion,
     focusNode,
     layoutState,
     nodeAppearance,
@@ -793,6 +838,7 @@ export function TreeCanvas() {
     reveal,
     setFlowEdges,
     setFlowNodes,
+    startMorph,
     structureSignature,
     toggleCollapse
   ]);

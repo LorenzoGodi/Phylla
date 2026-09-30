@@ -1203,6 +1203,250 @@ test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async
   await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
 });
 
+/** One animation frame of a relayout that keeps the view, as the canvas painted it. */
+interface MorphFrame {
+  motion: string | null;
+  /** Nodes React Flow has mounted, and node wrappers gliding with a transform transition. */
+  nodes: number;
+  gliding: number;
+  /** Each drawn branch: its path, how opaque it is painted, and whether an end is off its own card. */
+  branches: Record<string, { d: string; opacity: number; detached: boolean }>;
+}
+
+/**
+ * Records every animation frame from now on; the returned function stops and
+ * hands them over. A branch is matched to its cards through React Flow's label
+ * ("Edge from X to Y") and its ends are read on screen, where the cards may be
+ * gliding: it leaves its parent's right border and reaches its child's left
+ * border, or a junction's lane point, at mid height. Without `branches`, only the
+ * motion, the mounted nodes and the gliding ones are read.
+ */
+async function recordFrames(page: import('@playwright/test').Page, { branches = true } = {}) {
+  await page.evaluate((withBranches) => {
+    const recorder = { done: false, frames: [] as MorphFrame[] };
+    (window as unknown as { recorder: typeof recorder }).recorder = recorder;
+    const box = (id: string) => {
+      const node = document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+      if (!node) return null;
+      const rect = node.getBoundingClientRect();
+      const junction = node.querySelector('.branch-node') !== null;
+      return { entry: junction ? rect.right : rect.left, exit: rect.right, middle: rect.top + rect.height / 2 };
+    };
+    const sample = () => {
+      if (recorder.done) return;
+      const layer = Number(getComputedStyle(document.querySelector('.react-flow__edges')!).opacity);
+      const drawn: MorphFrame['branches'] = {};
+      for (const group of withBranches ? document.querySelectorAll('.react-flow__edge') : []) {
+        const path = group.querySelector<SVGPathElement>('.react-flow__edge-path');
+        const [, source, target] = /^Edge from (.+) to (.+)$/.exec(group.getAttribute('aria-label') ?? '') ?? [];
+        const [from, to] = [source && box(source), target && box(target)];
+        const matrix = path?.getScreenCTM();
+        if (!path || !from || !to || !matrix) continue;
+        const start = path.getPointAtLength(0).matrixTransform(matrix);
+        const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+        drawn[group.getAttribute('data-id')!] = {
+          d: path.getAttribute('d') ?? '',
+          opacity: layer * Number(getComputedStyle(group).opacity),
+          detached:
+            Math.hypot(start.x - from.exit, start.y - from.middle) > 3 ||
+            Math.hypot(end.x - to.entry, end.y - to.middle) > 3
+        };
+      }
+      recorder.frames.push({
+        motion: document.querySelector('.tree-canvas')!.getAttribute('data-motion'),
+        nodes: document.querySelectorAll('.react-flow__node').length,
+        gliding: document
+          .getAnimations()
+          .filter(
+            (animation) =>
+              animation instanceof CSSTransition &&
+              animation.transitionProperty === 'transform' &&
+              (animation.effect as KeyframeEffect | null)?.target?.classList.contains('react-flow__node')
+          ).length,
+        branches: drawn
+      });
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  }, branches);
+  return () =>
+    page.evaluate(() => {
+      const { recorder } = window as unknown as { recorder: { done: boolean; frames: MorphFrame[] } };
+      recorder.done = true;
+      return recorder.frames;
+    });
+}
+
+/** The path of each branch React Flow draws now, by id. */
+async function drawnBranches(page: import('@playwright/test').Page) {
+  return page
+    .locator('.react-flow__edge')
+    .evaluateAll((groups) =>
+      Object.fromEntries(
+        groups.map((group) => [
+          group.getAttribute('data-id')!,
+          group.querySelector('.react-flow__edge-path')!.getAttribute('d')!
+        ])
+      )
+    );
+}
+
+/** A taxon found by search and framed at 1.35, with nothing selected. */
+async function frameTaxon(page: import('@playwright/test').Page, name: string, rank: string) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill(name);
+  await page.getByRole('button', { name: new RegExp(`^${name} ${rank}`) }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+}
+
+/** Pinaceae framed at 1.35, with nothing selected: Cupressales and its sister clades are in view. */
+const frameConifers = (page: import('@playwright/test').Page) => frameTaxon(page, 'Pinaceae', 'famiglia');
+
+/**
+ * Collapses or expands a card's branch and records every frame until a recorded
+ * one shows the morph over, with the branches drawn before and after.
+ */
+async function toggleRecorded(
+  page: import('@playwright/test').Page,
+  card: import('@playwright/test').Locator,
+  action: string
+) {
+  const before = await drawnBranches(page);
+  const stop = await recordFrames(page);
+  await card.getByRole('button', { name: action }).click();
+  await page.waitForFunction(() => {
+    const { frames } = (window as unknown as { recorder: { frames: MorphFrame[] } }).recorder;
+    const start = frames.findIndex((frame) => frame.motion === 'morphing');
+    return start >= 0 && frames.slice(start).some((frame) => frame.motion === null);
+  });
+  const frames = await stop();
+  return { before, frames, after: await drawnBranches(page) };
+}
+
+/**
+ * No frame paints a branch off its cards, while they glide or after, and the
+ * branches drawn the same before and after never blink. Returns those.
+ */
+function expectBranchesOnCards(frames: MorphFrame[], before: Record<string, string>, after: Record<string, string>) {
+  const offCards = frames.flatMap((frame) =>
+    Object.entries(frame.branches).filter(([, branch]) => branch.detached && branch.opacity > 0.05)
+  );
+  expect(offCards).toEqual([]);
+  const still = Object.keys(after).filter((id) => before[id] === after[id]);
+  expect(still.length).toBeGreaterThan(0);
+  expect(frames.flatMap((frame) => still.filter((id) => (frame.branches[id]?.opacity ?? 1) < 0.99))).toEqual([]);
+  return still;
+}
+
+test('comprimere un ramo non rimonta l’albero e non stacca né spegne i rami che restano', async ({ page }) => {
+  await frameConifers(page);
+  const order = page.locator('article[aria-label="Cupressales"]');
+  for (const action of ['Comprimi ramo', 'Espandi ramo']) {
+    const { before, frames, after } = await toggleRecorded(page, order, action);
+
+    // React Flow keeps its measure of the cards: it mounts only those on screen,
+    // never the whole tree again.
+    expect(Math.max(...frames.map((frame) => frame.nodes))).toBeLessThan(100);
+    // While the cards glide, no branch is painted off them: the ones that move
+    // are hidden until they land, and the ones between cards that stay put never blink.
+    expectBranchesOnCards(frames, before, after);
+    const morph = frames.filter((frame) => frame.motion === 'morphing');
+    expect(morph.some((frame) => Object.values(frame.branches).some((branch) => branch.opacity === 0))).toBe(true);
+    // Then every branch fades back in.
+    await expect
+      .poll(() =>
+        page
+          .locator('.react-flow__edge')
+          .evaluateAll((groups) => groups.every((group) => getComputedStyle(group).opacity === '1'))
+      )
+      .toBe(true);
+  }
+});
+
+test('una colonna che si stringe o si allarga non spegne i rami che la raggiungono', async ({ page }) => {
+  // Dracaena holds the longest species name: collapsed, the whole species column
+  // narrows, and every species card with it, each in its place.
+  await frameTaxon(page, 'Dracaena', 'genere');
+  const genus = page.locator('article[aria-label="Dracaena"]');
+  const cards = () =>
+    page
+      .locator('.react-flow__node')
+      .evaluateAll((nodes) =>
+        Object.fromEntries(nodes.map((node) => [node.getAttribute('data-id')!, (node as HTMLElement).offsetWidth]))
+      );
+  const targets = () =>
+    page
+      .locator('.react-flow__edge')
+      .evaluateAll((groups) =>
+        Object.fromEntries(
+          groups.map((group) => [
+            group.getAttribute('data-id')!,
+            /^Edge from .+ to (.+)$/.exec(group.getAttribute('aria-label') ?? '')?.[1] ?? ''
+          ])
+        )
+      );
+  for (const action of ['Comprimi ramo', 'Espandi ramo']) {
+    const widths = await cards();
+    const { before, frames, after } = await toggleRecorded(page, genus, action);
+    const [widthsAfter, targetOf] = await Promise.all([cards(), targets()]);
+
+    const still = expectBranchesOnCards(frames, before, after);
+    // Not vacuous: some of the branches that stay drawn reach a card that changed width.
+    const resized = still.filter((id) => {
+      const width = widths[targetOf[id]];
+      return width !== undefined && widthsAfter[targetOf[id]] !== width;
+    });
+    expect(resized.length).toBeGreaterThan(0);
+  }
+});
+
+test.describe('movimento ridotto', () => {
+  test.use({ contextOptions: { reducedMotion: 'reduce' } });
+
+  test('un cambio di aspetto non fa scivolare le schede lontano dai rami', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await waitForPoster(page);
+    const stop = await recordFrames(page, { branches: false });
+    await page.getByRole('button', { name: 'Dettagliati', exact: true }).click();
+    await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+    await expect.poll(() => page.locator('.taxon-node--detailed').count()).toBeGreaterThan(200);
+    await page.waitForTimeout(200);
+    const frames = await stop();
+    // Cards jump to their places with their branches: no node wrapper transitions.
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.filter((frame) => frame.gliding > 0)).toEqual([]);
+  });
+
+  test('comprimere un ramo non nasconde i rami: le schede saltano con loro', async ({ page }) => {
+    await frameConifers(page);
+    const order = page.locator('article[aria-label="Cupressales"]');
+    const [before, branchesBefore] = await Promise.all([order.boundingBox(), drawnBranches(page)]);
+    const stop = await recordFrames(page);
+    await order.getByRole('button', { name: 'Comprimi ramo' }).click();
+    await expect(order.getByRole('button', { name: 'Espandi ramo' })).toBeVisible();
+    await expect.poll(async () => JSON.stringify(await drawnBranches(page))).not.toBe(JSON.stringify(branchesBefore));
+    await page.waitForTimeout(700);
+    const frames = await stop();
+
+    // No morph: nothing glides, no branch is hidden, none is ever off its cards.
+    expect(frames.filter((frame) => frame.motion !== null)).toEqual([]);
+    expect(frames.filter((frame) => frame.gliding > 0)).toEqual([]);
+    const branches = frames.flatMap((frame) => Object.values(frame.branches));
+    expect(branches.length).toBeGreaterThan(0);
+    expect(branches.filter((branch) => branch.opacity < 1 || branch.detached)).toEqual([]);
+    // The toggled card still stays put.
+    const after = await order.boundingBox();
+    expect(Math.abs(after!.x - before!.x)).toBeLessThan(2);
+    expect(Math.abs(after!.y - before!.y)).toBeLessThan(2);
+  });
+});
+
 test('cercare un taxon dentro un ramo compresso lo espande e lo inquadra', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');

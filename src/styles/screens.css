@@ -145,6 +145,10 @@
   }
 }
 
+/* Entrances keep a 0.01ms run, so their fill modes still end them where they
+   should. Transitions last 0s: with any duration, every element would get one,
+   since transition-property defaults to all, and a node wrapper would paint one
+   frame at its old place, off its branches. Delays stay, e.g. a tooltip's intent. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -152,6 +156,6 @@
     scroll-behavior: auto !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0s !important;
   }
 }

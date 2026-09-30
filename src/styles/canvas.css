@@ -16,7 +16,7 @@
 .tree-canvas .react-flow__pane:active {
   cursor: grabbing;
 }
-.tree-canvas .react-flow__edges {
+.tree-canvas .react-flow__edge {
   transition: opacity var(--dur-slow) var(--ease-out);
 }
 .tree-canvas .react-flow__edge-path {
@@ -44,15 +44,18 @@
   transition-timing-function: var(--ease-out);
 }
 /* Motion states of the tree itself, driven by data-motion on the canvas. */
-/* Cards glide to their new place; edges would lag behind, so they fade out and back. */
+/* Cards glide to their new place. A branch whose ends move (data-moved, see
+   TreeCanvas) is drawn at once where they will land, so it is hidden as it
+   arrives, with no fade that would show it off its cards, and fades back once
+   they are there. Branches between cards that stay put stay drawn. */
 .tree-canvas[data-motion='morphing'] .react-flow__node {
   transition:
     transform 420ms var(--ease-in-out),
     opacity var(--dur-slow) var(--ease-out);
 }
-.tree-canvas[data-motion='morphing'] .react-flow__edges {
+.tree-canvas[data-motion='morphing'] .react-flow__edge[data-moved] {
   opacity: 0;
-  transition-duration: var(--dur-fast);
+  transition: none;
 }
 @starting-style {
   .tree-canvas[data-motion='morphing'] .react-flow__node {
@@ -390,6 +393,12 @@
 .tree-canvas[data-lod='far'] .taxon-node::after {
   opacity: 1;
 }
+/* Under the opaque tile the card's text is not painted at all, so a fitted poster
+   pans and zooms without drawing every title. It fades as the tile covers it, and
+   stays in the accessibility tree and the Tab order. */
+.tree-canvas[data-lod='far'] .taxon-node__content {
+  opacity: 0;
+}
 .tree-canvas[data-lod='far'] .react-flow__node.is-lineage .taxon-node::after {
   background: color-mix(in oklab, var(--accent) 70%, var(--bg-surface));
 }
@@ -440,6 +449,7 @@
   box-sizing: border-box;
   height: 100%;
   padding: 6px 8px 5px;
+  transition: opacity var(--dur-slow) var(--ease);
 }
 .taxon-node__title-row {
   display: flex;
@@ -715,13 +725,13 @@
   opacity: 0;
 }
 
-/* While the viewport animates (see TreeCanvas): no per-card transitions, and the
-   viewport is its own layer so zoom frames rescale it instead of repainting. */
-.tree-canvas[data-animating] .react-flow__viewport {
-  will-change: transform;
-}
+/* While the viewport animates (see TreeCanvas): no per-card transitions. The
+   viewport is not promoted to a layer of its own (will-change): raster at every
+   zoom step cost more than it saved, in WebKit and Chromium alike. */
 .tree-canvas[data-animating] .taxon-node,
 .tree-canvas[data-animating] .taxon-node::after,
+.tree-canvas[data-animating] .taxon-node__content,
+.tree-canvas[data-animating] .react-flow__edge,
 .tree-canvas[data-animating] .react-flow__edge-path,
 .tree-canvas[data-animating] .rank-band__watermark {
   transition: none;
