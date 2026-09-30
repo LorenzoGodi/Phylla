@@ -40,6 +40,11 @@ export interface DrawnBranch {
   anchors: EdgeAnchors;
   /** From a junction the path drops first, then runs across (see cladogramEdgePath). */
   fromJunction: boolean;
+  /**
+   * An arm of a rake between its outermost arms: it leaves the shared bar with a
+   * sharp corner, a clean T, where the outer arms round their corners.
+   */
+  innerArm: boolean;
 }
 
 /** Where a layout draws its nodes, and each of its branches by edge id. */
@@ -50,7 +55,8 @@ export interface DrawnTree {
 
 /**
  * The branches of a laid-out visual tree, each with the anchors the canvas draws
- * it from. A branch whose ends the layout does not place is left out.
+ * it from, and whether it is an inner arm of its junction (see DrawnBranch). A
+ * branch whose ends the layout does not place is left out.
  */
 export function drawnTree(
   nodes: readonly ScientificNode[],
@@ -64,11 +70,24 @@ export function drawnTree(
     return node && position ? cladogramAnchorBox(node, position, layout.metrics, layout.nodeWidths) : undefined;
   };
   const branches = new Map<string, DrawnBranch>();
+  // The span of each junction's arms: an arm strictly inside it is an inner arm.
+  const armSpans = new Map<string, { top: number; bottom: number }>();
   for (const { id, parentId, childId } of placements) {
     const parent = boxOf(parentId);
     const child = boxOf(childId);
     if (!parent || !child) continue;
-    branches.set(id, { parentId, childId, anchors: cladogramAnchors(parent, child), fromJunction: parent.junction });
+    const anchors = cladogramAnchors(parent, child);
+    branches.set(id, { parentId, childId, anchors, fromJunction: parent.junction, innerArm: false });
+    if (!parent.junction) continue;
+    const span = armSpans.get(parentId);
+    armSpans.set(parentId, {
+      top: Math.min(span?.top ?? anchors.ty, anchors.ty),
+      bottom: Math.max(span?.bottom ?? anchors.ty, anchors.ty)
+    });
+  }
+  for (const branch of branches.values()) {
+    const span = armSpans.get(branch.parentId);
+    branch.innerArm = Boolean(span && branch.anchors.ty > span.top + 0.01 && branch.anchors.ty < span.bottom - 0.01);
   }
   return { positions: layout.positions, branches };
 }
@@ -95,6 +114,7 @@ export function movedBranches(before: DrawnTree | null, after: DrawnTree): strin
       previous.parentId !== branch.parentId ||
       previous.childId !== branch.childId ||
       previous.fromJunction !== branch.fromJunction ||
+      previous.innerArm !== branch.innerArm ||
       (['sx', 'sy', 'tx', 'ty'] as const).some(
         (key) => Math.abs(branch.anchors[key] - previous.anchors[key]) > STILL_TOLERANCE
       ) ||

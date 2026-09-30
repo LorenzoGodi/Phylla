@@ -19,7 +19,7 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { buildBinaryCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
+import { buildVisualCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
 import { BRANCH_DASH, capCompensatedDash, isDashedBranch } from '../branchStroke';
 import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
@@ -32,7 +32,7 @@ import {
   taxonDisplayName,
   visibleTree
 } from '../domain';
-import { OVERRIDE_BRANCH_LEGEND, PARTIAL_BRANCH_LEGEND } from '../forkLabels';
+import { DASHED_BRANCH_LEGEND, OVERRIDE_BRANCH_LEGEND } from '../forkLabels';
 import { calculateLayout } from '../layout';
 import {
   CONTENT_NODE_Z_INDEX,
@@ -631,7 +631,7 @@ export function TreeCanvas() {
     const { children } = buildRelations(allActivePlacements);
     const collapsedIds = new Set(layoutState.collapsedIds);
     const kindById = new Map(nodes.map((node) => [node.id, node.kind]));
-    const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements, allNodes: nodes });
+    const visual = buildVisualCladogram(visibleNodes, visiblePlacements, { allActivePlacements, allNodes: nodes });
 
     // The veil gets the time to rise before the old tree is swapped.
     const veilRisen =
@@ -698,7 +698,15 @@ export function TreeCanvas() {
             collapsed: collapsedIds.has(node.id),
             hasChildren: (children.get(node.id)?.length ?? 0) > 0,
             hiddenCount: collapsedIds.has(node.id) ? collapsedTaxaCount(children, node.id, kindById) : 0,
-            resolution: node.kind === 'branch' ? node.visualResolutionStatus : undefined,
+            fork:
+              node.kind === 'branch'
+                ? {
+                    stroke: node.visualStroke,
+                    shape: node.visualShape,
+                    status: node.visualStatus,
+                    planRef: node.visualPlanRef
+                  }
+                : undefined,
             onToggleCollapse: toggleCollapse,
             layoutGen: gen
           }
@@ -762,9 +770,9 @@ export function TreeCanvas() {
               data: {
                 ...branch?.anchors,
                 fromJunction: branch?.fromJunction ?? false,
+                innerArm: branch?.innerArm ?? false,
                 dashed: isDashedBranch(placement),
-                branchCompleteness: placement.visualBranchCompleteness,
-                resolution: placement.visualResolutionStatus,
+                stroke: placement.visualStroke,
                 override: placement.status === 'local_override'
               },
               animated: false
@@ -1069,7 +1077,7 @@ export function TreeCanvas() {
           {legend.dashed && (
             <li>
               <LegendSwatch dashed strokeWidth={EDGE_WIDTH} />
-              <span>{PARTIAL_BRANCH_LEGEND}</span>
+              <span>{DASHED_BRANCH_LEGEND}</span>
             </li>
           )}
           {legend.override && (

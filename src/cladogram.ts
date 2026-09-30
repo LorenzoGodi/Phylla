@@ -1,16 +1,57 @@
+import {
+  BRANCH_SUPPORT,
+  junctionsOf,
+  shapeOf,
+  strokeOf,
+  type BranchSupport,
+  type ChildArm,
+  type CoverageStatus,
+  type Junction,
+  type JunctionStatus
+} from './branchSupport';
 import type { AnchorBox } from './edgePath';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, RankDefinition, ScientificNode } from './types';
-import { SOURCE_BACKED_RESOLUTIONS, type ResolutionTree, type SourceBackedResolution } from './scientific-resolutions';
 
-export type VisualResolutionStatus = 'source_backed' | 'unresolved';
-export type VisualBranchCompleteness = 'complete' | 'partial';
+export type ForkStroke = Junction['stroke'];
+export type ForkShape = Junction['shape'];
+/**
+ * A drawn junction's verdict: its status in the Open Tree plan, or `unverified`
+ * when the parent's children changed after the verification (see classifyFork).
+ */
+export type ForkVerdict = JunctionStatus | 'unverified';
+
+/** The plan junction a drawn junction stands for, for the Inspector to read. */
+export interface ForkPlanRef {
+  parentId: string;
+  /** `root` for the parent's own junction. */
+  junctionId: string;
+}
+
+/** A junction of a parent's plan as the canvas draws it: pruned to the children a view shows. */
+export interface DrawnJunction {
+  /** The plan junction it stands for (`root` for the parent's own). */
+  id: string;
+  /** Two or more. */
+  arms: Array<DrawnJunction | ChildArm>;
+  status: ForkVerdict;
+  stroke: ForkStroke;
+  /** `rake` from three arms up: they all leave one bar, in no known order. */
+  shape: ForkShape;
+  /** Children the view still shows that Open Tree nests in a sibling arm: while any is, the junction is dashed. */
+  nestedMembers: string[];
+}
 
 export interface VisualNode extends ScientificNode {
   visualOnly?: boolean;
   visualOriginId?: string;
-  visualResolutionStatus?: VisualResolutionStatus;
-  visualBranchCompleteness?: VisualBranchCompleteness;
+  /** Junctions only: a display junction, or an anonymous clade that forks. */
+  visualStroke?: ForkStroke;
+  visualShape?: ForkShape;
+  visualStatus?: ForkVerdict;
+  visualPlanRef?: ForkPlanRef;
+  /** The root junction of a fork: whether the poster shows every member of the parent. */
+  visualCoverage?: CoverageStatus;
 }
 
 export interface VisualPlacement extends Placement {
@@ -21,12 +62,11 @@ export interface VisualPlacement extends Placement {
    * `withoutPassThroughs`), merged into this arm, from the top down.
    */
   absorbedPlacementIds?: string[];
-  visualResolutionStatus?: VisualResolutionStatus;
-  visualBranchCompleteness?: VisualBranchCompleteness;
-  resolutionSource?: SourceBackedResolution['source'];
+  /** The stroke of the junction this arm leaves; none for a trunk or a lone child's branch. */
+  visualStroke?: ForkStroke;
 }
 
-export interface BinaryCladogram {
+export interface VisualCladogram {
   nodes: VisualNode[];
   placements: VisualPlacement[];
 }
@@ -194,9 +234,7 @@ const syntheticPlacement = (
   childId: string,
   order: number,
   createdAt: string,
-  resolutionStatus?: VisualResolutionStatus,
-  resolutionSource?: SourceBackedResolution['source'],
-  branchCompleteness?: VisualBranchCompleteness
+  stroke?: ForkStroke
 ): VisualPlacement => ({
   id,
   parentId,
@@ -206,65 +244,93 @@ const syntheticPlacement = (
   sourceIds: [],
   createdAt,
   visualOnly: true,
-  visualResolutionStatus: resolutionStatus,
-  visualBranchCompleteness: branchCompleteness,
-  resolutionSource
+  visualStroke: stroke
 });
 
-function sameCanonicalNames(
-  placements: Placement[],
-  nodeById: ReadonlyMap<string, ScientificNode>,
-  expected: readonly string[]
-) {
-  const actual = placements.map((placement) => nodeById.get(placement.childId)?.canonicalName ?? '').sort();
-  const wanted = [...expected].sort();
-  return actual.length === wanted.length && actual.every((name, index) => name === wanted[index]);
+/**
+ * A plan junction pruned to the `visible` children: hidden children are dropped,
+ * a junction left with no arm goes, and one left with a single arm is replaced by
+ * that arm, and a rake left with two arms is a fork. A stroke is derived again
+ * from the nested members still visible, as the generator derives it (strokeOf).
+ * A junction that replaces another stands for the same visible children. While
+ * the inner one nests a visible child in a sibling, it stays as it is, dashed:
+ * nesting is about the arms drawn, which the outer grouping does not settle.
+ * Otherwise the displayed grouping is implied by either: it is solid when either
+ * is, and takes the verdict of the solid one (the inner one when both agree).
+ */
+function prunedJunction(junction: Junction, visible: ReadonlySet<string>): DrawnJunction | ChildArm | null {
+  const arms = junction.arms.flatMap((arm) => {
+    const pruned = 'childId' in arm ? (visible.has(arm.childId) ? arm : null) : prunedJunction(arm, visible);
+    return pruned ? [pruned] : [];
+  });
+  if (!arms.length) return null;
+  const nestedMembers = junction.nestedMembers.filter((id) => visible.has(id));
+  const stroke = strokeOf(junction.status, nestedMembers, junction.evidence);
+  if (arms.length > 1) {
+    return { id: junction.id, arms, status: junction.status, stroke, shape: shapeOf(arms.length), nestedMembers };
+  }
+  const [only] = arms;
+  if ('childId' in only || only.nestedMembers.length || only.stroke === 'solid' || stroke === 'dashed') return only;
+  return { ...only, id: junction.id, status: junction.status, stroke };
 }
 
+/** The junctions of a drawn fork, from its root down. */
+export const forkJunctions = (root: DrawnJunction): DrawnJunction[] => junctionsOf(root);
+
 interface ForkRule {
-  sourceBacked: SourceBackedResolution | undefined;
-  resolution: VisualResolutionStatus | null;
-  completeness: VisualBranchCompleteness;
+  root: DrawnJunction;
   hiddenChildCount: number;
+  coverage: CoverageStatus | null;
 }
 
 /**
- * The one rule for how a parent's drawn children fork. A fork is complete only
- * for an anonymous clade with exactly its two active children: a named fork
- * stays partial until a source certifies its child set, even when OpenTree
- * resolves it. OpenTree resolves only a fork that draws every active child.
+ * The one rule for how a parent's drawn children fork. The parent's Open Tree
+ * plan applies while every active child is one of its children (children moved
+ * or removed since are simply not drawn): it is pruned to the visible children
+ * (see prunedJunction), and the root of a named parent is the parent itself, a
+ * given grouping. Otherwise, or with no plan, nothing is claimed about the order:
+ * two children are a plain fork, more a rake, solid and unverified. A plan is
+ * never stretched over a child it does not know.
  */
 function classifyFork(
   parent: ScientificNode,
   childPlacements: Placement[],
   activeChildIds: ReadonlySet<string> | undefined,
-  nodeById: ReadonlyMap<string, ScientificNode>
+  support: BranchSupport
 ): ForkRule {
   const visibleChildIds = new Set(childPlacements.map((placement) => placement.childId));
   const fullChildIds = activeChildIds ?? visibleChildIds;
-  const hasAllActiveChildren =
-    visibleChildIds.size === fullChildIds.size && [...visibleChildIds].every((childId) => fullChildIds.has(childId));
-  const sourceBacked = hasAllActiveChildren
-    ? SOURCE_BACKED_RESOLUTIONS.find(
-        (candidate) =>
-          candidate.parentCanonicalName === parent.canonicalName &&
-          sameCanonicalNames(childPlacements, nodeById, candidate.childCanonicalNames)
-      )
-    : undefined;
+  const plan = support.parents[parent.id];
+  const planChildIds = new Set(plan?.childIds);
+  const planned = plan && [...fullChildIds].every((childId) => planChildIds.has(childId));
+  const pruned = planned ? prunedJunction(plan.root, visibleChildIds) : null;
+  let root: DrawnJunction =
+    pruned && !('childId' in pruned)
+      ? pruned
+      : {
+          id: 'root',
+          arms: childPlacements.map((placement) => ({ childId: placement.childId })),
+          status: 'unverified',
+          stroke: 'solid',
+          shape: shapeOf(childPlacements.length),
+          nestedMembers: []
+        };
+  // A named parent's root is the parent, whatever junction pruning left there. It
+  // keeps that junction's visible nested members, so a nesting still dashes it.
+  if (root.id !== 'root' && parent.kind !== 'branch') root = { ...root, id: 'root', status: 'given' };
   return {
-    sourceBacked,
-    resolution: sourceBacked ? 'source_backed' : childPlacements.length > 2 ? 'unresolved' : null,
-    completeness: hasAllActiveChildren && parent.kind === 'branch' && fullChildIds.size === 2 ? 'complete' : 'partial',
-    hiddenChildCount: [...fullChildIds].filter((childId) => !visibleChildIds.has(childId)).length
+    root,
+    hiddenChildCount: [...fullChildIds].filter((childId) => !visibleChildIds.has(childId)).length,
+    coverage: support.coverage[parent.id]?.status ?? null
   };
 }
 
 /**
  * One arm for the placements into and out of an anonymous node the canvas
  * passes through. It takes the incoming placement's place in its parent's fork
- * (order, completeness, resolution) and the outgoing one's id and child, so the
- * edge and the lineage stay the child's; the incoming id is kept as absorbed.
- * It is a local override when either placement is.
+ * (order and stroke) and the outgoing one's id and child, so the edge and the
+ * lineage stay the child's; the incoming id is kept as absorbed. It is a local
+ * override when either placement is.
  */
 function mergeThrough(arm: VisualPlacement, child: VisualPlacement): VisualPlacement {
   return {
@@ -278,9 +344,7 @@ function mergeThrough(arm: VisualPlacement, child: VisualPlacement): VisualPlace
       arm.originalPlacementId ?? arm.id,
       ...(child.absorbedPlacementIds ?? [])
     ],
-    visualResolutionStatus: arm.visualResolutionStatus,
-    visualBranchCompleteness: arm.visualBranchCompleteness,
-    resolutionSource: arm.resolutionSource
+    visualStroke: arm.visualStroke
   };
 }
 
@@ -357,7 +421,7 @@ interface TopologyOptions {
 interface DrawnTopology {
   nodes: ScientificNode[];
   placements: VisualPlacement[];
-  /** Every active child of each node in the same topology: what a fork is complete against. */
+  /** Every active child of each node in the same topology: what a fork's plan is checked against. */
   allChildren: Map<string, Set<string>>;
 }
 
@@ -365,10 +429,10 @@ interface DrawnTopology {
  * The scientific nodes and placements the canvas draws, where an anonymous node
  * is drawn only as a fork. First in every active placement: an anonymous node
  * left with a single child (by a move) is passed through, one left with none is
- * dropped, so each fork is classified against the same children in every view.
+ * dropped, so each fork is checked against the same children in every view.
  * Then an anonymous node the view leaves without children is not drawn either.
  * One the view leaves with a single child is passed through only once the forks
- * are drawn (see `buildBinaryCladogram`): its parent's fork is classified with
+ * are drawn (see `buildVisualCladogram`): its parent's fork is classified with
  * the node itself, as the active placements still hold it.
  */
 function drawnTopology(
@@ -405,65 +469,70 @@ function drawnTopology(
   };
 }
 
+/** A parent's child placements in their local order (sorted in place). */
+const sortedChildPlacements = <T extends Placement>(list: T[]): T[] =>
+  list.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+
 /** What the fork below a scientific node says, in the terms the canvas draws it with. */
 export interface ForkDescription {
   /** Children drawn below the parent: two or more. */
   childCount: number;
   /** Active children the current view leaves out (a rank filter). */
   hiddenChildCount: number;
-  resolution: VisualResolutionStatus | null;
-  completeness: VisualBranchCompleteness;
-  source: SourceBackedResolution['source'] | null;
-  supportingStudies: number | null;
+  /** The fork as drawn: its root junction, with the junctions below it. */
+  root: DrawnJunction;
+  /** Whether the poster shows every member of the parent (the whole data, whatever the view). */
+  coverage: CoverageStatus | null;
 }
 
 /**
- * Describes the fork `buildBinaryCladogram` draws below `parentId` from the same
+ * Describes the fork `buildVisualCladogram` draws below `parentId` from the same
  * inputs (the visible nodes and placements, every active placement and every
- * node), or returns null when fewer than two children are drawn there.
+ * node, and the verification), or returns null when fewer than two children are
+ * drawn there.
  */
 export function describeFork(
   parentId: string,
   scientificNodes: ScientificNode[],
   scientificPlacements: Placement[],
-  options: TopologyOptions = {}
+  options: TopologyOptions = {},
+  support: BranchSupport = BRANCH_SUPPORT
 ): ForkDescription | null {
   const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
   const nodeById = new Map(drawn.nodes.map((node) => [node.id, node]));
   const parent = nodeById.get(parentId);
   if (!parent) return null;
-  const childPlacements = drawn.placements.filter(
-    (placement) => placement.parentId === parentId && nodeById.has(placement.childId)
+  const childPlacements = sortedChildPlacements(
+    drawn.placements.filter((placement) => placement.parentId === parentId && nodeById.has(placement.childId))
   );
   if (childPlacements.length < 2) return null;
-  const fork = classifyFork(parent, childPlacements, drawn.allChildren.get(parentId), nodeById);
-  const source = fork.sourceBacked?.source ?? null;
+  const fork = classifyFork(parent, childPlacements, drawn.allChildren.get(parentId), support);
   return {
     childCount: childPlacements.length,
     hiddenChildCount: fork.hiddenChildCount,
-    resolution: fork.resolution,
-    completeness: fork.completeness,
-    source,
-    supportingStudies: source?.supportingStudies ?? null
+    root: fork.root,
+    coverage: fork.coverage
   };
 }
 
 /**
- * Expands every multifurcation into deterministic, display-only junctions.
- * Original placements remain represented by the final arm leading to their
- * child, while the persisted scientific topology is never mutated. Anonymous
- * nodes are drawn only where they fork: an arm passing through one also
- * stands for the placements in its `absorbedPlacementIds`.
+ * Draws every fork as its parent's Open Tree plan says (see classifyFork), with
+ * deterministic, display-only junctions: `visual-split:<parent>:<junction>`, or
+ * the anonymous clade itself for its own root. A rake's arms all leave its one
+ * junction. Original placements remain represented by the final arm leading to
+ * their child, while the persisted scientific topology is never mutated.
+ * Anonymous nodes are drawn only where they fork: an arm passing through one
+ * also stands for the placements in its `absorbedPlacementIds`. `support` is the
+ * verification, the bundled one unless a test passes its own.
  */
-export function buildBinaryCladogram(
+export function buildVisualCladogram(
   scientificNodes: ScientificNode[],
   scientificPlacements: Placement[],
-  options: TopologyOptions = {}
-): BinaryCladogram {
+  options: TopologyOptions = {},
+  support: BranchSupport = BRANCH_SUPPORT
+): VisualCladogram {
   const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
   const nodeIds = new Set(drawn.nodes.map((node) => node.id));
-  const nodeById = new Map(drawn.nodes.map((node) => [node.id, node]));
-  const allChildren = drawn.allChildren;
   const children = new Map<string, VisualPlacement[]>();
   for (const placement of drawn.placements) {
     if (!nodeIds.has(placement.parentId) || !nodeIds.has(placement.childId)) continue;
@@ -471,7 +540,7 @@ export function buildBinaryCladogram(
     list.push(placement);
     children.set(placement.parentId, list);
   }
-  for (const list of children.values()) list.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  for (const list of children.values()) sortedChildPlacements(list);
 
   const nodes: VisualNode[] = drawn.nodes.map((node) => ({ ...node }));
   const visualNodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -486,179 +555,73 @@ export function buildBinaryCladogram(
       continue;
     }
 
-    let junctionCounter = 0;
-    const createJunction = (
-      resolutionStatus?: VisualResolutionStatus,
-      branchCompleteness?: VisualBranchCompleteness
-    ): VisualNode => {
-      const id = `visual-split:${parent.id}:${junctionCounter++}`;
-      const junction: VisualNode = {
-        id,
+    const { root, coverage } = classifyFork(parent, childPlacements, drawn.allChildren.get(parent.id), support);
+    const byChildId = new Map(childPlacements.map((placement) => [placement.childId, placement]));
+    const forkFields = (junction: DrawnJunction): Partial<VisualNode> => ({
+      visualStroke: junction.stroke,
+      visualShape: junction.shape,
+      visualStatus: junction.status,
+      visualPlanRef: { parentId: parent.id, junctionId: junction.id }
+    });
+    const createJunction = (junction: DrawnJunction): VisualNode => {
+      const node: VisualNode = {
+        id: `visual-split:${parent.id}:${junction.id}`,
         kind: 'branch',
         rank: null,
         canonicalName: null,
         authorship: null,
         commonNames: [],
         note: null,
-        verificationStatus: resolutionStatus === 'source_backed' ? 'verified_source' : 'legacy_review',
+        verificationStatus: 'legacy_review',
         externalIds: {},
         sourceIds: [],
         createdAt: parent.createdAt,
         updatedAt: parent.updatedAt,
         visualOnly: true,
         visualOriginId: parent.id,
-        visualResolutionStatus: resolutionStatus,
-        visualBranchCompleteness: branchCompleteness
+        ...forkFields(junction)
       };
-      nodes.push(junction);
-      return junction;
+      nodes.push(node);
+      return node;
     };
-
-    const connectLadder = (
-      junctionId: string,
-      remaining: Placement[],
-      level: number,
-      branchCompleteness: VisualBranchCompleteness
-    ): void => {
-      const first = remaining[0];
-      placements.push({
-        ...first,
-        parentId: junctionId,
-        order: 0,
-        originalPlacementId: first.id,
-        visualResolutionStatus: 'unresolved',
-        visualBranchCompleteness: branchCompleteness
-      });
-      if (remaining.length === 2) {
-        const second = remaining[1];
-        placements.push({
-          ...second,
-          parentId: junctionId,
-          order: 1,
-          originalPlacementId: second.id,
-          visualResolutionStatus: 'unresolved',
-          visualBranchCompleteness: branchCompleteness
-        });
-        return;
-      }
-      const next = createJunction('unresolved', branchCompleteness);
-      placements.push(
-        syntheticPlacement(
-          `visual-continuation:${parent.id}:${level}`,
-          junctionId,
-          next.id,
-          1,
-          parent.createdAt,
-          'unresolved',
-          undefined,
-          branchCompleteness
-        )
-      );
-      connectLadder(next.id, remaining.slice(1), level + 1, branchCompleteness);
-    };
-
-    const {
-      sourceBacked,
-      completeness: branchCompleteness,
-      resolution
-    } = classifyFork(parent, childPlacements, allChildren.get(parent.id), nodeById);
-
-    const connectResolvedTree = (
-      junctionId: string,
-      tree: ResolutionTree,
-      sourceRecord: SourceBackedResolution,
-      path: string
-    ): void => {
-      if (typeof tree === 'string') {
-        const original = childPlacements.find((placement) => nodeById.get(placement.childId)?.canonicalName === tree);
-        if (!original) throw new Error(`Risoluzione OpenTree incompleta per ${parent.canonicalName}: ${tree}`);
-        placements.push({
-          ...original,
-          parentId: junctionId,
-          order: path.endsWith(':0') ? 0 : 1,
-          originalPlacementId: original.id,
-          visualResolutionStatus: 'source_backed',
-          visualBranchCompleteness: branchCompleteness,
-          resolutionSource: sourceRecord.source
-        });
-        return;
-      }
-      tree.forEach((branch, index) => {
-        const branchPath = `${path}:${index}`;
-        if (typeof branch === 'string') {
-          connectResolvedTree(junctionId, branch, sourceRecord, branchPath);
+    // Every arm leaving a junction carries its stroke; arms keep the plan's order.
+    const connect = (junction: DrawnJunction, junctionNodeId: string): void => {
+      junction.arms.forEach((arm, order) => {
+        if ('childId' in arm) {
+          const original = byChildId.get(arm.childId)!;
+          placements.push({
+            ...original,
+            parentId: junctionNodeId,
+            order,
+            originalPlacementId: original.id,
+            visualStroke: junction.stroke
+          });
           return;
         }
-        const next = createJunction('source_backed', branchCompleteness);
+        const next = createJunction(arm);
         placements.push(
           syntheticPlacement(
-            `visual-resolved:${parent.id}:${branchPath}`,
-            junctionId,
+            `visual-arm:${parent.id}:${arm.id}`,
+            junctionNodeId,
             next.id,
-            index,
+            order,
             parent.createdAt,
-            'source_backed',
-            sourceRecord.source,
-            branchCompleteness
+            junction.stroke
           )
         );
-        connectResolvedTree(next.id, branch, sourceRecord, branchPath);
+        connect(arm, next.id);
       });
     };
 
-    if (sourceBacked) {
-      const rootJunction = parent.kind === 'branch' ? parent : createJunction('source_backed', branchCompleteness);
-      const visualParent = visualNodeById.get(parent.id);
-      if (visualParent && parent.kind === 'branch') {
-        visualParent.visualResolutionStatus = 'source_backed';
-        visualParent.visualBranchCompleteness = branchCompleteness;
-      }
-      if (parent.kind !== 'branch') {
-        placements.push(
-          syntheticPlacement(`visual-trunk:${parent.id}`, parent.id, rootJunction.id, 0, parent.createdAt)
-        );
-      }
-      connectResolvedTree(rootJunction.id, sourceBacked.tree, sourceBacked, 'root');
-      continue;
-    }
-
-    const isPolytomy = resolution === 'unresolved';
-
     if (parent.kind === 'branch') {
-      const visualParent = visualNodeById.get(parent.id);
-      if (visualParent) {
-        visualParent.visualBranchCompleteness = branchCompleteness;
-        // An anonymous polytomy is itself a junction its children fork from, so
-        // it is marked, as an anonymous source-backed parent is the root of its
-        // resolution above.
-        if (isPolytomy) visualParent.visualResolutionStatus = 'unresolved';
-      }
-      if (isPolytomy) {
-        connectLadder(parent.id, childPlacements, 0, branchCompleteness);
-      } else {
-        for (const placement of childPlacements) {
-          placements.push({
-            ...placement,
-            originalPlacementId: placement.id,
-            visualBranchCompleteness: branchCompleteness
-          });
-        }
-      }
+      // An anonymous clade is itself the root junction its children fork from.
+      Object.assign(visualNodeById.get(parent.id)!, forkFields(root), { visualCoverage: coverage ?? undefined });
+      connect(root, parent.id);
     } else {
-      const rootJunction = createJunction(isPolytomy ? 'unresolved' : undefined, branchCompleteness);
+      const rootJunction = createJunction(root);
+      if (coverage) rootJunction.visualCoverage = coverage;
       placements.push(syntheticPlacement(`visual-trunk:${parent.id}`, parent.id, rootJunction.id, 0, parent.createdAt));
-      if (isPolytomy) {
-        connectLadder(rootJunction.id, childPlacements, 0, branchCompleteness);
-      } else {
-        for (const placement of childPlacements) {
-          placements.push({
-            ...placement,
-            parentId: rootJunction.id,
-            originalPlacementId: placement.id,
-            visualBranchCompleteness: branchCompleteness
-          });
-        }
-      }
+      connect(root, rootJunction.id);
     }
   }
 
@@ -1146,7 +1109,7 @@ export function calculateCladogramGeometry(input: {
  * Display-only junctions stand for the scientific node they expand, and
  * anonymous nodes are placed under their nearest named ancestor.
  */
-export function describeLayoutIssue(issue: CladogramLayoutIssue, visual: BinaryCladogram): string {
+export function describeLayoutIssue(issue: CladogramLayoutIssue, visual: VisualCladogram): string {
   const nodeById = new Map<string, VisualNode>(visual.nodes.map((node) => [node.id, node]));
   const parentOf = new Map(visual.placements.map((placement) => [placement.childId, placement.parentId]));
   const namedAncestor = (id: string): string | null => {
@@ -1210,9 +1173,9 @@ export function posterLayoutIssue(
   activePlacements: Placement[],
   ranks: RankDefinition[]
 ): PosterLayoutIssue | null {
-  let visual: BinaryCladogram = { nodes, placements: activePlacements };
+  let visual: VisualCladogram = { nodes, placements: activePlacements };
   try {
-    visual = buildBinaryCladogram(nodes, activePlacements);
+    visual = buildVisualCladogram(nodes, activePlacements);
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       calculateCladogramGeometry({ appearance, nodes: visual.nodes, placements: visual.placements, ranks });
     }

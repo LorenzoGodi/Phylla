@@ -1,49 +1,44 @@
-import type { ForkDescription } from './cladogram';
+import { forkJunctions, type ForkDescription } from './cladogram';
 
 /**
- * Legend key of a dashed bracket. It states the whole rule of the README: a
- * named fork stays dashed until a source certifies its child set, so dashes do
- * not always mean that children are missing.
+ * Legend key of a dashed arm: the junction it leaves is an uncertain grouping,
+ * by the generator's rule (strokeOf in branchSupport.ts).
  */
-export const PARTIAL_BRANCH_LEGEND = 'Ramo parziale · sono mostrati solo alcuni figli o la copertura non è dimostrata';
+export const DASHED_BRANCH_LEGEND = 'Relazione incerta: gli studi non concordano o Open Tree non la conferma';
 /**
  * Legend key of a branch the user moved with a proposal (the amber arm), in the
  * words of the Inspector's badge for it: every proposal cites a source.
  */
 export const OVERRIDE_BRANCH_LEGEND = 'Collocazione locale · override con fonte';
 
-/**
- * What a fork, or one arm of it, says about the children below it. An arm's own
- * data carries no hidden-child count, so its partial line gives no reason.
- */
-export type ForkStatus = Partial<Pick<ForkDescription, 'completeness' | 'resolution' | 'source' | 'hiddenChildCount'>>;
-
-// No-break spaces keep a count with its noun and a release with its number.
+// No-break spaces keep a count with its noun.
 const plural = (count: number, one: string, many: string) => `${count}\u00a0${count === 1 ? one : many}`;
 
 /**
- * One line per fact, composed rather than chosen: a fork can be partial and
- * unresolved, or partial and resolved by OpenTree, and each fact is stated.
+ * One line per fact about the fork below a parent, composed rather than chosen:
+ * whether its order was verified on Open Tree, how many of its groupings Open
+ * Tree supports and how many are uncertain (the dashed junctions), whether some
+ * arms leave one bar in no known order, and how many children the view hides.
+ * The root of a named parent is the parent itself: a given grouping, which says
+ * nothing unless Open Tree nests one of its children in another.
  */
-export function forkStatusLines(status: ForkStatus): string[] {
+export function forkStatusLines(fork: Pick<ForkDescription, 'root' | 'hiddenChildCount'>): string[] {
   const lines: string[] = [];
-  if (status.completeness === 'partial') {
-    const hidden = status.hiddenChildCount;
-    lines.push(
-      hidden == null
-        ? 'Ramo parziale'
-        : hidden > 0
-          ? `Ramo parziale · ${plural(hidden, 'figlio nascosto', 'figli nascosti')} dalla vista`
-          : 'Ramo parziale · copertura dei figli non dimostrata'
-    );
-  } else if (status.completeness === 'complete') {
-    lines.push('Ramo completo');
+  if (fork.root.status === 'unverified') {
+    lines.push('Ordine non verificato: il gruppo è cambiato dopo la verifica su Open Tree');
+  } else {
+    const junctions = forkJunctions(fork.root);
+    const claims = junctions.filter((junction) => junction.status !== 'given' || junction.stroke === 'dashed');
+    const uncertain = claims.filter((junction) => junction.stroke === 'dashed').length;
+    const supported = claims.length - uncertain;
+    if (supported) {
+      lines.push(`${plural(supported, 'raggruppamento sostenuto', 'raggruppamenti sostenuti')} da Open Tree`);
+    }
+    if (uncertain) lines.push(plural(uncertain, 'raggruppamento incerto', 'raggruppamenti incerti'));
+    if (junctions.some((junction) => junction.shape === 'rake')) lines.push('Ordine di divergenza non noto');
   }
-  // The fact alone, whatever shape the canvas gives the polytomy.
-  if (status.resolution === 'unresolved') lines.push('Politomia irrisolta');
-  if (status.resolution === 'source_backed' && status.source) {
-    const release = status.source.datasetVersion.replace(/^opentree/, 'synth\u00a0');
-    lines.push(`Risoluzione OpenTree ${release} · ${plural(status.source.supportingStudies, 'studio', 'studi')}`);
+  if (fork.hiddenChildCount > 0) {
+    lines.push(`${plural(fork.hiddenChildCount, 'figlio nascosto', 'figli nascosti')} dalla vista`);
   }
   return lines;
 }

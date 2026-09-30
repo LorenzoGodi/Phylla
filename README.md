@@ -192,7 +192,9 @@ decide soltanto il tratto.
 Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato, dai
 figli annidati e, per un raggruppamento contestato, dal conto degli studi;
 `shape` soltanto dal numero di bracci (pettine da tre in su), quindi un pettine
-può essere tratteggiato se il suo stato non è continuo.
+può essere tratteggiato se il suo stato non è continuo. La tela però non sa
+ancora tratteggiare un pettine, i cui bracci condividono la barra: un test fallisce
+se una rigenerazione ne produce uno.
 
 ### Copertura dei figli
 
@@ -298,9 +300,8 @@ candidati, riferimenti bibliografici completi e le prove della copertura (taxon
 OTT, figli esclusi per motivo, gruppi espansi, posizione di ogni figlio, fonti
 dei mancanti più grandi e quanti mancanti sono specie note soltanto alle liste
 di nomi). Il controllo verifica anche che il file di runtime sia la riduzione
-esatta dell'audit. La tela non legge ancora il file: l'integrazione con il disegno
-arriverà in un passo successivo, e sostituirà le risoluzioni scritte a mano in
-`src/scientific-resolutions.ts` invece di affiancarle.
+esatta dell'audit. La tela disegna ogni diramazione da questo file, al posto
+delle risoluzioni scritte a mano che lo precedevano.
 
 ### Rigenerazione e controllo
 
@@ -393,12 +394,15 @@ annidamento, anche quando fra loro e il genitore c'è una politomia o un clade
 anonimo. Un clade anonimo è disegnato soltanto come biforcazione: se un filtro o
 uno spostamento gli lascia un solo figlio, il ramo prosegue diritto fino a quel
 figlio; se non gliene lascia nessuno, non è disegnato.
-La staffa di una diramazione è continua quando il gruppo di figli è completo;
-diventa tratteggiata quando nell'albero sono rappresentati solo alcuni figli o
-la copertura non è dimostrata, mentre il tratto entrante da sinistra resta
-continuo. Una topologia indotta da OpenTree dimostra la relazione fra i taxa
-consultati, non l'esaustività del child-set: per questo i rami nominati restano
-tratteggiati finché una fonte non ne certifica esplicitamente la copertura.
+Ogni diramazione segue il piano verificato su Open Tree del suo genitore (vedi
+[Ordine dei rami (Open Tree)](#ordine-dei-rami-open-tree)): una biforcazione è
+continua quando il raggruppamento è sostenuto, tratteggiata quando è incerto, e
+i figli di cui non si conosce l'ordine di divergenza partono tutti dalla stessa
+barra (un rastrello), senza scale inventate; il tratto entrante da sinistra
+resta continuo. Se una vista nasconde alcuni figli, il piano è potato ai figli
+visibili; se i figli del genitore cambiano dopo la verifica (un taxon aggiunto
+o spostato lì), la diramazione non afferma alcun ordine: una biforcazione o un
+rastrello continui, non verificati.
 Un ramo compresso non si confonde con una foglia: accanto al blocco, dove
 partirebbero i suoi rami, un cuneo dice quanti taxa nasconde (**+N**), e da
 lontano la sua tessera ha una tacca sul lato destro. L'inspector lo descrive
@@ -409,7 +413,7 @@ Ricerca e inspector si aprono sopra la tela, mentre minimappa e controlli di
 zoom sono disponibili dalla toolbar flottante. Rotella e trackpad spostano la
 tela sui due assi e l'inspector mostra l'intero percorso dalla radice al taxon.
 L'inspector elenca anche i figli del taxon e gli altri figli del suo genitore, e
-descrive la diramazione così come è disegnata: parziale o completa, politomia
-irrisolta o risoluzione OpenTree con il numero di studi che la sostengono. La
-legenda spiega soltanto le codifiche presenti nella tela, rami parziali e
-collocazioni locali.
+descrive la diramazione così come è disegnata: quanti raggruppamenti Open Tree
+sostiene e quanti sono incerti, un ordine di divergenza non noto, un ordine non
+verificato e i figli nascosti dalla vista. La legenda spiega soltanto le
+codifiche presenti nella tela, relazioni incerte e collocazioni locali.

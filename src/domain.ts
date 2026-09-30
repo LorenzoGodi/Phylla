@@ -106,7 +106,7 @@ export function visibleNodeIds(options: {
   return visible;
 }
 
-/** The part of the tree the Poster draws, in the form `buildBinaryCladogram` and `describeFork` take it. */
+/** The part of the tree the Poster draws, in the form `buildVisualCladogram` and `describeFork` take it. */
 export function visibleTree(options: {
   nodes: ScientificNode[];
   placements: Placement[];

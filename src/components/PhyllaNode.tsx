@@ -1,6 +1,6 @@
 import { ChevronRight, CircleAlert, Leaf } from 'lucide-react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import type { VisualResolutionStatus } from '../cladogram';
+import type { ForkPlanRef, ForkShape, ForkStroke, ForkVerdict } from '../cladogram';
 import { RANK_WATERMARK_OFFSET, RANK_WATERMARK_PITCH } from '../constants';
 import { taxonDisplayName } from '../domain';
 import type { AssignedTaxonTag, NodeAppearance, RankDefinition, ScientificNode } from '../types';
@@ -17,8 +17,8 @@ export interface PhyllaNodeData extends Record<string, unknown> {
   hasChildren: boolean;
   /** Taxa a collapsed branch hides (its descendants in the whole tree, cards only); 0 when expanded. */
   hiddenCount: number;
-  /** For a junction: how the fork it draws is resolved. */
-  resolution?: VisualResolutionStatus;
+  /** For a junction: the grouping it draws, and the plan junction it stands for. */
+  fork?: { stroke?: ForkStroke; shape?: ForkShape; status?: ForkVerdict; planRef?: ForkPlanRef };
   onToggleCollapse: (id: string) => void;
   /** The layout that built the node: the canvas reveals a layout once React Flow has measured its nodes. */
   layoutGen: number;
@@ -67,7 +67,15 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
   const { node, rank, appearance } = data;
   if (node.kind === 'branch') {
     return (
-      <div className="branch-node" aria-hidden="true" data-resolution={data.resolution}>
+      <div
+        className="branch-node"
+        aria-hidden="true"
+        data-stroke={data.fork?.stroke}
+        data-shape={data.fork?.shape}
+        data-status={data.fork?.status}
+        data-plan-parent={data.fork?.planRef?.parentId}
+        data-plan-junction={data.fork?.planRef?.junctionId}
+      >
         {/* Handles only let React Flow measure the node; edges use the layout's anchors. */}
         <Handle type="target" position={Position.Left} isConnectable={false} />
         <Handle type="source" position={Position.Right} isConnectable={false} />

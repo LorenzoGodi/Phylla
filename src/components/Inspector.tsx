@@ -614,7 +614,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
               {forkLines.length > 0 && (
                 <div>
                   <dt>Diramazione</dt>
-                  <dd className="fork-status" data-resolution={fork?.resolution ?? undefined}>
+                  <dd className="fork-status" data-status={fork?.root.status}>
                     {forkLines.map((line) => (
                       <span key={line}>{line}</span>
                     ))}

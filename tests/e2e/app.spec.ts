@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import type { BranchSupportFile, Junction } from '../../src/branchSupport';
 import { LARIX_KAEMPFERI, recordedScienceResponse } from '../../src/test/fixtures/science';
+
+// The verification the app bundles, read as data: Node imports JSON only with an attribute.
+const BRANCH_SUPPORT = JSON.parse(
+  readFileSync(new URL('../../src/data/branch-support.json', import.meta.url), 'utf8')
+) as BranchSupportFile;
 
 async function waitForPoster(page: import('@playwright/test').Page) {
   await expect(page.locator('.tree-canvas--poster')).toBeVisible();
@@ -237,28 +244,28 @@ test('Poster-only, card manuali, filigrane e minimappa', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Dettagliati', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('distingue diramazioni complete e parziali senza tratteggiare il tronco entrante', async ({ page }) => {
+test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco entrante', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await waitForPoster(page);
 
-  await expect(page.locator('.cladogram-legend')).toHaveText(/Ramo parziale · sono mostrati solo alcuni figli/);
+  await expect(page.locator('.cladogram-legend')).toHaveText(/Relazione incerta: gli studi non concordano/);
   // One key per encoding on the canvas: the seed has no local override. From
   // afar, where dashes cannot be read, the key steps back but the text stays legible.
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend.getByRole('listitem')).toHaveText([
-    'Ramo parziale · sono mostrati solo alcuni figli o la copertura non è dimostrata'
+    'Relazione incerta: gli studi non concordano o Open Tree non la conferma'
   ]);
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
   await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '0.55');
   await expect(legend).toHaveCSS('opacity', '1');
-  const partialStaff = page.locator('g[data-branch-completeness="partial"]');
-  const completeStaff = page.locator('g[data-branch-completeness="complete"]');
-  await expect.poll(() => partialStaff.count()).toBeGreaterThan(0);
-  await expect.poll(() => completeStaff.count()).toBeGreaterThan(0);
+  const dashedArms = page.locator('g[data-stroke="dashed"]');
+  const solidArms = page.locator('g[data-stroke="solid"]');
+  await expect.poll(() => dashedArms.count()).toBeGreaterThan(0);
+  await expect.poll(() => solidArms.count()).toBeGreaterThan(0);
 
   expect(
-    await partialStaff.evaluateAll((groups) =>
+    await dashedArms.evaluateAll((groups) =>
       groups.every((group) => {
         const path = group.querySelector<SVGPathElement>('.react-flow__edge-path');
         return Boolean(path?.style.strokeDasharray);
@@ -266,7 +273,7 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
     )
   ).toBe(true);
   expect(
-    await completeStaff.evaluateAll((groups) =>
+    await solidArms.evaluateAll((groups) =>
       groups.every((group) => {
         const path = group.querySelector<SVGPathElement>('.react-flow__edge-path');
         return !path?.style.strokeDasharray;
@@ -274,18 +281,18 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
     )
   ).toBe(true);
 
+  // A trunk, or the branch to a lone child, leaves no junction and is never dashed.
   const incomingTrunks = page.locator('.react-flow__edge').filter({
-    has: page.locator('g:not([data-branch-completeness]) .react-flow__edge-path')
+    has: page.locator('g:not([data-stroke]) .react-flow__edge-path')
   });
   await expect.poll(() => incomingTrunks.count()).toBeGreaterThan(0);
   expect(
     await incomingTrunks
-      .first()
       .locator('.react-flow__edge-path')
-      .evaluate((path) => !(path as SVGPathElement).style.strokeDasharray)
+      .evaluateAll((paths) => paths.every((path) => !(path as SVGPathElement).style.strokeDasharray))
   ).toBe(true);
 
-  // The key draws what it explains: a partial branch's width, caps, colour and
+  // The key draws what it explains: a dashed arm's width, caps, colour and
   // rhythm. A branch's width is read at zoom 1 (see edgeScaleFor), and its dash
   // is fitted to its length, so only the ratio of dash to gap is compared.
   const strokeOf = (element: Element) => {
@@ -312,7 +319,7 @@ test('distingue diramazioni complete e parziali senza tratteggiare il tronco ent
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'near');
   await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '1');
-  await expect.poll(() => partialStaff.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(swatch);
+  await expect.poll(() => dashedArms.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(swatch);
   expect(swatch).toMatchObject({ ratio: +(3.5 / 5.5).toFixed(3), width: 1.5 });
 });
 
@@ -367,7 +374,13 @@ test('i rami tengono il loro peso a ogni zoom e i tratteggi finiscono su un trat
   const fit = await branches();
   expect(fit).toMatchObject({ lod: 'far', strokes: [fit.far], outOfPhase: 0 });
   expect(fit.far).toBe('rgb(114, 124, 117)');
-  expect(fit.dashed).toBeGreaterThan(100);
+  // The fit draws every arm of every dashed junction.
+  expect(fit.dashed).toBe(
+    Object.values(BRANCH_SUPPORT.parents)
+      .flatMap((plan) => planJunctions(plan.root))
+      .filter((junction) => junction.stroke === 'dashed')
+      .reduce((arms, junction) => arms + junction.arms.length, 0)
+  );
   expect(fit.widths).toHaveLength(1);
   expect(fit.widths[0]).toBeGreaterThan(0.75);
   expect(fit.widths[0]).toBeLessThan(1.25);
@@ -773,6 +786,97 @@ test('ogni biforcazione si chiude e i rami toccano i bordi delle schede', async 
   await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
 });
 
+/** The junctions of a plan, from its root down. */
+function planJunctions(junction: Junction): Junction[] {
+  return [junction, ...junction.arms.flatMap((arm) => ('childId' in arm ? [] : planJunctions(arm)))];
+}
+
+/**
+ * Every rendered junction, read from the DOM: the plan junction it stands for,
+ * its stroke, shape and status, and its arms (the paths that leave its lane
+ * point), each with its stroke, inline dash and whether it turns a rounded corner.
+ */
+async function junctionCensus(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const paths = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].map((path) => ({
+      d: path.getAttribute('d') ?? '',
+      start:
+        (path.getAttribute('d') ?? '')
+          .match(/-?[\d.]+(?:e[-+]?\d+)?/gi)
+          ?.slice(0, 2)
+          .map(Number) ?? [],
+      stroke: path.closest('g[data-stroke]')?.getAttribute('data-stroke') ?? null,
+      dash: path.style.strokeDasharray
+    }));
+    return [...document.querySelectorAll<HTMLElement>('.react-flow__node-phylla')].flatMap((wrapper) => {
+      const junction = wrapper.querySelector<HTMLElement>('.branch-node');
+      if (!junction) return [];
+      const match = /translate\(\s*(-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)/.exec(wrapper.style.transform)!;
+      const lane = [Number(match[1]) + junction.offsetWidth, Number(match[2]) + junction.offsetHeight / 2];
+      const arms = paths.filter((path) => Math.hypot(path.start[0] - lane[0], path.start[1] - lane[1]) < 0.01);
+      return [
+        {
+          parent: junction.dataset.planParent,
+          junction: junction.dataset.planJunction,
+          stroke: junction.dataset.stroke,
+          shape: junction.dataset.shape,
+          status: junction.dataset.status,
+          arms: arms.map(({ d, stroke, dash }) => ({ stroke, dashed: Boolean(dash), rounded: d.includes('Q') }))
+        }
+      ];
+    });
+  });
+}
+
+test('ogni giunzione disegnata segue il piano verificato su Open Tree', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // The fitted landing view renders the whole tree, so every plan junction is drawn.
+  const expected = Object.values(BRANCH_SUPPORT.parents)
+    .flatMap((plan) =>
+      planJunctions(plan.root).map((junction) => ({
+        key: `${plan.parentId}:${junction.id}`,
+        stroke: junction.stroke,
+        shape: junction.shape,
+        status: junction.status,
+        arms: junction.arms.length
+      }))
+    )
+    .sort((a, b) => a.key.localeCompare(b.key));
+  expect(expected).toHaveLength(BRANCH_SUPPORT.counts.junctions.total);
+  const census = async () => {
+    const junctions = await junctionCensus(page);
+    return junctions
+      .map(({ parent, junction, stroke, shape, status, arms }) => ({
+        key: `${parent}:${junction}`,
+        stroke,
+        shape,
+        status,
+        arms: arms.length
+      }))
+      .sort((a, b) => a.key.localeCompare(b.key));
+  };
+  await expect.poll(census, { timeout: 10_000 }).toEqual(expected);
+
+  const junctions = await junctionCensus(page);
+  for (const junction of junctions) {
+    const label = `${junction.parent}:${junction.junction}`;
+    // Each arm carries its junction's stroke, and only dashed arms carry a dash.
+    expect(
+      junction.arms.map(({ stroke, dashed }) => ({ stroke, dashed })),
+      label
+    ).toEqual(junction.arms.map(() => ({ stroke: junction.stroke, dashed: junction.stroke === 'dashed' })));
+  }
+
+  // Crassula's three species leave one bar, from the one lane point: the outer
+  // arms round their corners, the middle one meets the bar in a clean T.
+  const crassula = junctions.find((junction) => junction.parent === 'legacy-0164' && junction.junction === 'root')!;
+  expect(crassula.shape).toBe('rake');
+  expect(crassula.arms.map((arm) => arm.rounded).sort()).toEqual([false, true, true]);
+});
+
 /**
  * How the rendered forks sit, read like `detachedBranches`: the forks with no arm
  * leaving their lane, the forks with a card between their lane and their nearest
@@ -821,7 +925,7 @@ test('le biforcazioni stanno accanto ai figli e i cladi fratelli si allineano', 
   await page.goto('/');
   await waitForPoster(page);
 
-  // mesangiosperme's unresolved polytomy: its three clades share one column.
+  // mesangiosperme's fork: its three clades share one column.
   const clades = ['magnoliidi', 'monocotiledoni', 'eudicotiledoni'];
   for (const appearance of ['Compatti', 'Dettagliati']) {
     if (appearance === 'Dettagliati') {
@@ -913,7 +1017,7 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
   // The legend keys the amber arms too, with a swatch in their colour.
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend.getByRole('listitem')).toHaveText([
-    /^Ramo parziale · /,
+    /^Relazione incerta: /,
     'Collocazione locale · override con fonte'
   ]);
 
@@ -1834,7 +1938,8 @@ function expectBranchesOnCards(frames: MorphFrame[], before: Record<string, stri
 
 test('comprimere un ramo non rimonta l’albero e non stacca né spegne i rami che restano', async ({ page }) => {
   await frameConifers(page);
-  const order = page.locator('article[aria-label="Cupressales"]');
+  // Araucariales: Cupressales and its clade, below it in view, glide up.
+  const order = page.locator('article[aria-label="Araucariales"]');
   for (const action of ['Comprimi ramo', 'Espandi ramo']) {
     const { before, frames, after } = await toggleRecorded(page, order, action);
 
@@ -2078,12 +2183,10 @@ test('l’inspector descrive la diramazione e porta ai figli e agli altri figli'
   await page.goto('/');
   await waitForPoster(page);
 
-  // Branches and junctions carry how their fork is resolved, as hooks for styles and tests.
-  for (const resolution of ['unresolved', 'source_backed']) {
-    await expect
-      .poll(() => page.locator(`.react-flow__edge g[data-resolution="${resolution}"]`).count())
-      .toBeGreaterThan(0);
-    await expect.poll(() => page.locator(`.branch-node[data-resolution="${resolution}"]`).count()).toBeGreaterThan(0);
+  // Branches and junctions carry the grouping they draw, as hooks for styles and tests.
+  for (const stroke of ['solid', 'dashed']) {
+    await expect.poll(() => page.locator(`.react-flow__edge g[data-stroke="${stroke}"]`).count()).toBeGreaterThan(0);
+    await expect.poll(() => page.locator(`.branch-node[data-stroke="${stroke}"]`).count()).toBeGreaterThan(0);
   }
 
   await openSearch(page);
@@ -2092,10 +2195,8 @@ test('l’inspector descrive la diramazione e porta ai figli e agli altri figli'
   const inspector = page.locator('.inspector');
   await expect(inspector.getByRole('heading', { name: 'Pinopsida', exact: true })).toBeVisible();
   const details = inspector.locator('.detail-list');
-  // OpenTree resolves the fork, which stays partial: nothing certifies its child set.
-  await expect(details).toContainText(
-    /Diramazione\s*Ramo parziale · copertura dei figli non dimostrata\s*Risoluzione OpenTree synth\s16\.1 · 6\sstudi/
-  );
+  // Open Tree supports (Araucariales, Cupressales), beside Pinales.
+  await expect(details).toContainText(/Diramazione\s*1\sraggruppamento sostenuto da Open Tree/);
   await expect(details).toContainText(/Tipo\s*Taxon/);
   await expect(inspector.locator('.lineage-list [aria-current="location"]')).toContainText('Pinopsida');
   const children = inspector.getByRole('list', { name: 'Figli di Pinopsida nella collezione' });
@@ -2107,16 +2208,16 @@ test('l’inspector descrive la diramazione e porta ai figli e agli altri figli'
   await children.getByRole('button', { name: /Cupressales/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Cupressales', exact: true })).toBeVisible();
   await expect(page.locator('.react-flow__node.is-focused article[aria-label="Cupressales"]')).toHaveCount(1);
-  // No-break spaces keep 'synth 16.1' and '5 studi' together.
-  await expect(details).toContainText(/Risoluzione OpenTree synth\u00a016\.1 · 5\u00a0studi/);
+  // A no-break space keeps the count with its noun.
+  await expect(details.locator('.fork-status > span')).toHaveText(['1\u00a0raggruppamento sostenuto da Open Tree']);
 
-  // Gimnosperme's four classes are an unresolved polytomy. The lines state the
-  // facts, exactly, and nothing about how the canvas draws the fork.
+  // Gimnosperme's four classes are two pairs, the second uncertain. The lines
+  // state the facts, exactly, one per line.
   await inspector.getByRole('button', { name: /Gimnosperme/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Gimnosperme', exact: true })).toBeVisible();
   await expect(details.locator('.fork-status > span')).toHaveText([
-    'Ramo parziale · copertura dei figli non dimostrata',
-    'Politomia irrisolta'
+    '1\u00a0raggruppamento sostenuto da Open Tree',
+    '1\u00a0raggruppamento incerto'
   ]);
   await expect(details).toContainText(/Tipo\s*Clade/);
   await expect(
@@ -2166,6 +2267,14 @@ test('l’inspector apre su richiesta un elenco lungo di figli', async ({ page }
   });
   await page.reload();
   await waitForPoster(page);
+  // Open Tree never saw these children, so Larix forks into an unverified rake:
+  // its nine inner arms leave the shared bar in a sharp T, only the two outer
+  // arms round their corners.
+  const unverified = async () =>
+    (await junctionCensus(page))
+      .filter((junction) => junction.status === 'unverified')
+      .map(({ shape, arms }) => ({ shape, arms: arms.length, rounded: arms.filter((arm) => arm.rounded).length }));
+  await expect.poll(unverified, { timeout: 10_000 }).toEqual([{ shape: 'rake', arms: 11, rounded: 2 }]);
   await openSearch(page);
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix');
   await page.getByRole('button', { name: /^Larix genere/ }).click();

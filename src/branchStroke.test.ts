@@ -34,9 +34,10 @@ function computedDash(value: string, w: number, k: number): number[] {
 }
 
 describe('tratto dei rami', () => {
-  it('tratteggia solo i rami parziali', () => {
-    expect(isDashedBranch({ visualBranchCompleteness: 'partial' })).toBe(true);
-    expect(isDashedBranch({ visualBranchCompleteness: 'complete' })).toBe(false);
+  it('tratteggia solo i bracci delle relazioni incerte', () => {
+    expect(isDashedBranch({ visualStroke: 'dashed' })).toBe(true);
+    expect(isDashedBranch({ visualStroke: 'solid' })).toBe(false);
+    // A trunk, or the branch to a lone child, leaves no junction.
     expect(isDashedBranch({})).toBe(false);
   });
 

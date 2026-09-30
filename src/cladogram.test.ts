@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildBinaryCladogram,
+  BRANCH_SUPPORT,
+  shapeOf,
+  strokeOf,
+  type BranchSupport,
+  type Junction,
+  type JunctionStatus
+} from './branchSupport';
+import { isDashedBranch } from './branchStroke';
+import {
+  buildVisualCladogram,
   calculateCladogramGeometry,
   cladogramAnchorBox,
   CladogramLayoutError,
@@ -9,12 +18,13 @@ import {
   createAlignedIndex,
   describeFork,
   describeLayoutIssue,
+  forkJunctions,
+  type DrawnJunction,
   estimateCanonicalNameCardWidth,
   posterLayoutIssue,
   TRAILING_RANK_KEY,
-  type BinaryCladogram,
-  type CladogramGeometry,
-  type VisualPlacement
+  type VisualCladogram,
+  type CladogramGeometry
 } from './cladogram';
 import { seed } from './db';
 import { activePlacements, buildRelations, nextChildOrder, visibleNodeIds, visibleTree } from './domain';
@@ -23,16 +33,46 @@ import { collapsedBranchLine, forkStatusLines } from './forkLabels';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
-const binary = buildBinaryCladogram(seed.nodes, seed.placements);
+const visualTree = buildVisualCladogram(seed.nodes, seed.placements);
 const geometryFor = (appearance: NodeAppearance) =>
   calculateCladogramGeometry({
     appearance,
-    nodes: binary.nodes,
-    placements: binary.placements,
+    nodes: visualTree.nodes,
+    placements: visualTree.placements,
     ranks: seed.ranks
   });
 const geometry = geometryFor('compact');
-const nodeById = new Map(binary.nodes.map((node) => [node.id, node]));
+const nodeById = new Map(visualTree.nodes.map((node) => [node.id, node]));
+const idOfName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+const seedNameOf = new Map(seed.nodes.map((node) => [node.id, node.canonicalName ?? node.id]));
+
+/** A plan in the notation of the README: children by name, `~` after a dashed group. */
+function planNotation(junction: Junction): string {
+  const arms = junction.arms.map((arm) => ('childId' in arm ? seedNameOf.get(arm.childId)! : planNotation(arm)));
+  return `(${arms.join(', ')})${junction.stroke === 'dashed' ? '~' : ''}`;
+}
+
+/** The junctions of a plan, from its root down. */
+function planJunctions(junction: Junction): Junction[] {
+  return [junction, ...junction.arms.flatMap((arm) => ('childId' in arm ? [] : planJunctions(arm)))];
+}
+
+/** The fork drawn below `parentId`, in the notation of planNotation. */
+function drawnNotation(visual: VisualCladogram, parentId: string): string {
+  const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+  const armsOf = (id: string) =>
+    visual.placements.filter((placement) => placement.parentId === id).sort((a, b) => a.order - b.order);
+  // The parent's own junctions: its display junctions, or itself for an anonymous clade.
+  const ownJunction = (id: string) => id === parentId || visualNodeById.get(id)?.visualOriginId === parentId;
+  const notate = (id: string): string => {
+    const node = visualNodeById.get(id)!;
+    if (!ownJunction(id)) return node.canonicalName ?? node.id;
+    const arms = armsOf(id).map((arm) => notate(arm.childId));
+    return `(${arms.join(', ')})${node.visualStroke === 'dashed' ? '~' : ''}`;
+  };
+  const parent = visualNodeById.get(parentId)!;
+  return notate(parent.kind === 'branch' ? parentId : armsOf(parentId)[0].childId);
+}
 
 interface Segment {
   edgeId: string;
@@ -45,7 +85,7 @@ interface Segment {
   y2: number;
 }
 
-function edgeSegments(layout = geometry, visual = binary): Segment[] {
+function edgeSegments(layout = geometry, visual = visualTree): Segment[] {
   const segments: Segment[] = [];
   const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
   for (const placement of visual.placements) {
@@ -107,14 +147,9 @@ function intervalsOverlap(a1: number, a2: number, b1: number, b2: number, epsilo
 }
 
 describe('cladogramma planare', () => {
-  it('mantiene la topologia originale e rende ogni diramazione al massimo binaria', () => {
-    const degree = new Map<string, number>();
-    for (const placement of binary.placements)
-      degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
-    expect(Math.max(...degree.values())).toBe(2);
-
+  it('mantiene la topologia originale: ogni collocazione arriva al suo figlio', () => {
     for (const original of seed.placements) {
-      const arm = binary.placements.filter((placement) => placement.originalPlacementId === original.id);
+      const arm = visualTree.placements.filter((placement) => placement.originalPlacementId === original.id);
       expect(arm, original.id).toHaveLength(1);
       expect(arm[0].childId).toBe(original.childId);
       let cursor = arm[0].parentId;
@@ -122,111 +157,352 @@ describe('cladogramma planare', () => {
       while (cursor !== original.parentId) {
         expect(seen.has(cursor), `ciclo visuale per ${original.id}`).toBe(false);
         seen.add(cursor);
-        const incoming = binary.placements.find((placement) => placement.childId === cursor);
+        const incoming = visualTree.placements.find((placement) => placement.childId === cursor);
         expect(incoming, `percorso visuale mancante per ${original.id}`).toBeDefined();
         cursor = incoming!.parentId;
       }
     }
+    // Forks of two, or rakes of three or more arms, and nothing else.
+    expect(expectJunctionsFork(visualTree, 'seme')).toBeGreaterThan(100);
+    expectArmsCarryTheirStroke(visualTree, 'seme');
   });
 
-  it('usa solo risoluzioni OpenTree documentate e marca le altre politomie come irrisolte', () => {
-    const originalDegree = new Map<string, number>();
-    for (const placement of seed.placements) {
-      originalDegree.set(placement.parentId, (originalDegree.get(placement.parentId) ?? 0) + 1);
+  it('disegna ogni diramazione come la dice il piano di Open Tree, senza inventare ordini', () => {
+    for (const [parentId, plan] of Object.entries(BRANCH_SUPPORT.parents)) {
+      expect(drawnNotation(visualTree, parentId), parentId).toBe(planNotation(plan.root));
     }
-    const polytomies = [...originalDegree].filter(([, degree]) => degree > 2).map(([id]) => id);
-    expect(polytomies).toHaveLength(18);
-
-    const sourceBackedOrigins = new Set(
-      binary.nodes.filter((node) => node.visualResolutionStatus === 'source_backed').map((node) => node.visualOriginId)
-    );
-    const sourceBackedNames = [...sourceBackedOrigins].map((id) => nodeById.get(id!)?.canonicalName).sort();
-    expect(sourceBackedNames).toEqual(['Cupressales', 'Ericales', 'Pinopsida', 'Solanum']);
-
-    // A display junction stands for its origin; an anonymous polytomy is itself
-    // a junction its children fork from, so it is marked itself.
-    const unresolvedOrigins = new Set(
-      binary.nodes
-        .filter((node) => node.visualResolutionStatus === 'unresolved')
-        .map((node) => node.visualOriginId ?? node.id)
-    );
-    expect(unresolvedOrigins.size).toBe(14);
-    expect(nodeById.get('legacy-0357')?.visualResolutionStatus).toBe('unresolved');
-    expect(
-      binary.nodes
-        .filter((node) => node.visualResolutionStatus === 'unresolved')
-        .every((node) => node.verificationStatus === 'legacy_review')
-    ).toBe(true);
-    expect(
-      binary.placements.filter((placement) => placement.visualResolutionStatus === 'unresolved').length
-    ).toBeGreaterThan(0);
-    expect(
-      binary.placements
-        .filter((placement) => placement.visualResolutionStatus === 'source_backed')
-        .every((placement) => placement.resolutionSource?.datasetVersion === 'opentree16.1')
-    ).toBe(true);
-  });
-
-  it('tratteggia solo la staffa dei rami parziali e lascia continuo il tratto entrante', () => {
-    const spermatophyta = seed.nodes.find((node) => node.canonicalName === 'Spermatophyta')!;
-    const spermatophytaTrunk = binary.placements.find(
-      (placement) => placement.id === `visual-trunk:${spermatophyta.id}`
-    )!;
-    expect(spermatophytaTrunk.visualBranchCompleteness).toBeUndefined();
-    const spermatophytaJunction = binary.nodes.find((node) => node.id === spermatophytaTrunk.childId)!;
-    expect(spermatophytaJunction.visualBranchCompleteness).toBe('partial');
-    expect(binary.placements.filter((placement) => placement.parentId === spermatophytaJunction.id)).toHaveLength(2);
-    expect(
-      binary.placements
-        .filter((placement) => placement.parentId === spermatophytaJunction.id)
-        .every((placement) => placement.visualBranchCompleteness === 'partial')
-    ).toBe(true);
-
-    const solanum = seed.nodes.find((node) => node.canonicalName === 'Solanum')!;
-    const solanumTrunk = binary.placements.find((placement) => placement.id === `visual-trunk:${solanum.id}`)!;
-    expect(solanumTrunk.visualBranchCompleteness).toBeUndefined();
-    const solanumJunctions = new Set(
-      binary.nodes.filter((node) => node.visualOriginId === solanum.id).map((node) => node.id)
-    );
-    const solanumStaff = binary.placements.filter((placement) => solanumJunctions.has(placement.parentId));
-    expect(solanumStaff.length).toBeGreaterThan(2);
-    expect(solanumStaff.every((placement) => placement.visualResolutionStatus === 'source_backed')).toBe(true);
-    expect(solanumStaff.every((placement) => placement.visualBranchCompleteness === 'partial')).toBe(true);
-  });
-
-  it('considera completo un clade anonimo binario e parziale un child-set filtrato', () => {
-    const allActivePlacements = activePlacements(seed.placements);
-    const degree = new Map<string, number>();
-    for (const placement of allActivePlacements) {
-      degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
+    const junctions = visualTree.nodes.filter((node) => node.kind === 'branch');
+    const { counts } = BRANCH_SUPPORT;
+    expect(junctions).toHaveLength(counts.junctions.total);
+    expect(junctions.filter((node) => node.visualStroke === 'dashed')).toHaveLength(counts.junctions.dashed);
+    expect(junctions.filter((node) => node.visualShape === 'rake')).toHaveLength(counts.junctions.rakes);
+    // Each junction carries the verdict of the plan junction it stands for.
+    for (const junction of junctions) {
+      const ref = junction.visualPlanRef!;
+      const planned = planJunctions(BRANCH_SUPPORT.parents[ref.parentId].root).find(
+        (candidate) => candidate.id === ref.junctionId
+      );
+      expect(planned, junction.id).toBeDefined();
+      expect(
+        { status: junction.visualStatus, stroke: junction.visualStroke, shape: junction.visualShape },
+        junction.id
+      ).toEqual({ status: planned!.status, stroke: planned!.stroke, shape: planned!.shape });
+      if (junction.visualOnly) expect(junction.id).toBe(`visual-split:${ref.parentId}:${ref.junctionId}`);
+      else expect(junction.id).toBe(ref.parentId);
     }
-    const anonymousBinary = seed.nodes.find((node) => node.kind === 'branch' && degree.get(node.id) === 2)!;
-    const anonymousStaff = binary.placements.filter((placement) => placement.parentId === anonymousBinary.id);
-    expect(anonymousStaff).toHaveLength(2);
-    expect(anonymousStaff.every((placement) => placement.visualBranchCompleteness === 'complete')).toBe(true);
 
-    const solanum = seed.nodes.find((node) => node.canonicalName === 'Solanum')!;
-    const visiblePlacements = allActivePlacements.filter((placement) => placement.parentId === solanum.id).slice(0, 2);
-    const visibleIds = new Set([solanum.id, ...visiblePlacements.map((placement) => placement.childId)]);
-    const filtered = buildBinaryCladogram(
-      seed.nodes.filter((node) => visibleIds.has(node.id)),
-      visiblePlacements,
-      { allActivePlacements }
+    // The gymnosperms' four classes: two supported pairs, the second uncertain
+    // (Open Tree nests Gnetopsida's relatives inside Pinopsida).
+    expect(drawnNotation(visualTree, idOfName('Gimnosperme'))).toBe(
+      '((Cycadopsida, Ginkgoopsida), (Pinopsida, Gnetopsida)~)'
     );
-    const filteredTrunk = filtered.placements.find((placement) => placement.id === `visual-trunk:${solanum.id}`)!;
-    expect(filteredTrunk.visualBranchCompleteness).toBeUndefined();
-    expect(
-      filtered.placements
-        .filter((placement) => placement.parentId === filteredTrunk.childId)
-        .every((placement) => placement.visualBranchCompleteness === 'partial')
-    ).toBe(true);
   });
 
-  it('riproduce le quattro topologie indotte complete da OpenTree', () => {
+  it('disegna come rastrelli i figli di Crassula e di Rubus, senza ordine di divergenza', () => {
+    for (const name of ['Crassula', 'Rubus']) {
+      const root = visualTree.nodes.find((node) => node.id === `visual-split:${idOfName(name)}:root`)!;
+      expect(root, name).toMatchObject({ visualShape: 'rake', visualStroke: 'solid', visualStatus: 'given' });
+      const arms = visualTree.placements.filter((placement) => placement.parentId === root.id);
+      expect(arms, name).toHaveLength(3);
+      // All three arms leave the one bar and reach cards: no junction nests two of them.
+      expect(arms.every((arm) => nodeById.get(arm.childId)?.kind !== 'branch')).toBe(true);
+    }
+  });
+
+  it('un rastrello di molti figli resta chiuso e planare su una sola barra', () => {
+    const larix = seed.nodes.find((node) => node.canonicalName === 'Larix')!;
+    const added: ScientificNode[] = ['kaempferi', 'gmelinii', 'laricina', 'occidentalis', 'sibirica'].map(
+      (epithet) => ({
+        ...larix,
+        id: `aggiunto-${epithet}`,
+        rank: 'specie',
+        canonicalName: `Larix ${epithet}`
+      })
+    );
+    const visual = buildVisualCladogram(
+      [...seed.nodes, ...added],
+      [
+        ...activePlacements(seed.placements),
+        ...added.map((node, index) => ({
+          id: `aggiunta-${node.id}`,
+          parentId: larix.id,
+          childId: node.id,
+          order: 10 + index,
+          status: 'active' as const,
+          sourceIds: [],
+          createdAt: node.createdAt
+        }))
+      ]
+    );
+    const root = visual.nodes.find((node) => node.id === `visual-split:${larix.id}:root`)!;
+    expect(root).toMatchObject({ visualShape: 'rake', visualStatus: 'unverified', visualStroke: 'solid' });
+    expect(visual.placements.filter((placement) => placement.parentId === root.id)).toHaveLength(6);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      expectJunctionsFork(visual, appearance);
+      expectForksMeet(layout, visual, appearance);
+      expectRightward(layout, visual, appearance);
+      expectPlanar(layout, visual, appearance);
+      // One lane for the whole rake, however many arms it has.
+      const corridor = layout.junctionCorridors.find((candidate) => candidate.junctionIds.includes(root.id))!;
+      expect(
+        corridor.junctionIds.filter((id) => visual.nodes.find((node) => node.id === id)?.visualOriginId === larix.id)
+      ).toEqual([root.id]);
+    }
+  });
+
+  it('tratteggia i bracci delle relazioni incerte e lascia continuo il tronco entrante', () => {
+    const spermatophyta = idOfName('Spermatophyta');
+    const trunk = visualTree.placements.find((placement) => placement.id === `visual-trunk:${spermatophyta}`)!;
+    expect(trunk.visualStroke).toBeUndefined();
+    const arms = visualTree.placements.filter((placement) => placement.parentId === trunk.childId);
+    expect(arms.map((arm) => arm.visualStroke)).toEqual(['solid', 'solid']);
+
+    // (Pinopsida, Gnetopsida) is dashed: both its arms are, and the arm into it is not.
+    const pinopsida = visualTree.placements.find((placement) => placement.childId === idOfName('Pinopsida'))!;
+    const uncertain = nodeById.get(pinopsida.parentId)!;
+    expect(uncertain).toMatchObject({ visualStroke: 'dashed', visualStatus: 'supported' });
+    expect(
+      visualTree.placements.filter((placement) => placement.parentId === uncertain.id).map(isDashedBranch)
+    ).toEqual([true, true]);
+    expect(isDashedBranch(visualTree.placements.find((placement) => placement.childId === uncertain.id)!)).toBe(false);
+    // A branch to a lone child leaves no junction, and is never dashed.
+    const pinales = visualTree.placements.find((placement) => placement.parentId === idOfName('Pinales'))!;
+    expect(pinales.visualStroke).toBeUndefined();
+  });
+
+  it('porta sulla giunzione radice la copertura del genitore', () => {
+    const roots = visualTree.nodes.filter((node) => node.visualPlanRef?.junctionId === 'root');
+    expect(roots).toHaveLength(Object.keys(BRANCH_SUPPORT.parents).length);
+    for (const node of visualTree.nodes) {
+      const ref = node.visualPlanRef;
+      expect(node.visualCoverage, node.id).toBe(
+        ref?.junctionId === 'root' ? BRANCH_SUPPORT.coverage[ref.parentId]?.status : undefined
+      );
+    }
+    expect(roots.filter((node) => node.visualCoverage === 'partial')).toHaveLength(29);
+  });
+
+  it('non riusa il piano quando il gruppo è cambiato: un rastrello non verificato', () => {
+    const solanum = idOfName('Solanum');
+    const tomato = seed.nodes.find((node) => node.canonicalName === 'Solanum lycopersicum')!;
+    const pepino: ScientificNode = { ...tomato, id: 'aggiunto-pepino', canonicalName: 'Solanum muricatum' };
+    const allActivePlacements: Placement[] = [
+      ...activePlacements(seed.placements),
+      {
+        id: 'aggiunta-pepino',
+        parentId: solanum,
+        childId: pepino.id,
+        order: nextChildOrder(seed.placements, solanum),
+        status: 'active',
+        sourceIds: [],
+        createdAt: tomato.createdAt
+      }
+    ];
+    const allNodes = [...seed.nodes, pepino];
+    const shown = (visual: VisualCladogram) => {
+      const root = visual.nodes.find((node) => node.id === `visual-split:${solanum}:root`)!;
+      return {
+        root: { stroke: root.visualStroke, shape: root.visualShape, status: root.visualStatus },
+        arms: visual.placements.filter((placement) => placement.parentId === root.id).length,
+        junctions: visual.nodes.filter((node) => node.visualOriginId === solanum).length
+      };
+    };
+    expect(shown(buildVisualCladogram(allNodes, allActivePlacements))).toEqual({
+      root: { stroke: 'solid', shape: 'rake', status: 'unverified' },
+      arms: 4,
+      junctions: 1
+    });
+    // Nor when the view hides the new child: the plan knows nothing about it.
+    const withoutPepino = buildVisualCladogram(
+      seed.nodes,
+      allActivePlacements.filter((placement) => placement.childId !== pepino.id),
+      { allActivePlacements, allNodes }
+    );
+    expect(shown(withoutPepino)).toEqual({
+      root: { stroke: 'solid', shape: 'rake', status: 'unverified' },
+      arms: 3,
+      junctions: 1
+    });
+
+    // A child moved away leaves the plan valid for the others: Solanum's pair stays.
+    const melongena = idOfName('Solanum melongena');
+    const moved = buildVisualCladogram(seed.nodes, activePlacements(withMoves({ 'Solanum melongena': 'Brassica' })));
+    expect(drawnNotation(moved, solanum)).toBe('(Solanum lycopersicum, Solanum tuberosum)');
+    expect(shown(moved).root).toEqual({ stroke: 'solid', shape: 'fork', status: 'given' });
+    // Brassica, which gains it, has no plan for three children: a rake.
+    expect(moved.placements.find((placement) => placement.childId === melongena)?.parentId).toBe(
+      `visual-split:${idOfName('Brassica')}:root`
+    );
+    expect(drawnNotation(moved, idOfName('Brassica'))).toBe('(Brassica oleracea, Brassica rapa, Solanum melongena)');
+  });
+
+  it('un filtro di rango pota il piano e fonde gli snodi rimasti con un solo braccio', () => {
+    const drawnIn = (rankFilter: string, name: string) => {
+      const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter });
+      return drawnNotation(buildVisualCladogram(view.nodes, view.placements, view), idOfName(name));
+    };
+    // With the families only, Boraginales and Vahliales leave one arm each in
+    // their dashed pairs, and the dashed pair of pairs joins what is left.
+    expect(drawnIn('famiglia', 'euasteridi I (lamiidi)')).toBe('((Gentianales, Solanales)~, Lamiales)');
+    // (superrosidi, superasteridi) becomes Pentapetalae's own fork once
+    // Dilleniales is hidden: the given grouping of its children, still dashed,
+    // since Open Tree nests superasteridi inside superrosidi.
+    expect(drawnIn('clade', 'Pentapetalae')).toBe('(superrosidi, superasteridi)~');
+    // The fork described to the Inspector says which child is nested.
+    const clades = visibleTree({
+      nodes: seed.nodes,
+      placements: seed.placements,
+      collapsedIds: [],
+      rankFilter: 'clade'
+    });
+    expect(describeFork(idOfName('Pentapetalae'), clades.nodes, clades.placements, clades)?.root).toMatchObject({
+      id: 'root',
+      status: 'given',
+      stroke: 'dashed',
+      nestedMembers: [idOfName('superasteridi')]
+    });
+    expect(drawnIn('famiglia', 'Gimnosperme')).toBe('(Ginkgoopsida, Pinopsida)');
+  });
+
+  it('una giunzione che ne assorbe un’altra è continua se una delle due lo è', () => {
+    const plan = (id: string, status: JunctionStatus, arms: Junction['arms'], nestedMembers: string[] = []) =>
+      ({
+        id,
+        arms,
+        status,
+        stroke: strokeOf(status, nestedMembers, {
+          supportingStudies: ['s1'],
+          contestingStudies: ['s2'],
+          unsampledUnits: []
+        }),
+        shape: shapeOf(arms.length),
+        reasons: [],
+        nestedMembers,
+        unresolvedMembers: [],
+        unplacedMembers: [],
+        evidence: { supportingStudies: ['s1'], contestingStudies: ['s2'], unsampledUnits: [] }
+      }) satisfies Junction;
+    const leaf = (childId: string) => ({ childId });
+    const parent = seed.nodes.find((node) => node.canonicalName === 'Pinales')!;
+    const children = ['a', 'b', 'c', 'd'].map((id): ScientificNode => ({
+      ...parent,
+      id,
+      canonicalName: id.toUpperCase(),
+      rank: 'famiglia'
+    }));
+    const placements: Placement[] = children.map((child, order) => ({
+      id: `p-${child.id}`,
+      parentId: parent.id,
+      childId: child.id,
+      order,
+      status: 'active',
+      sourceIds: [],
+      createdAt: parent.createdAt
+    }));
+    const drawnWith = (root: Junction, hidden: string[]) => {
+      const support: BranchSupport = {
+        parents: {
+          [parent.id]: {
+            parentId: parent.id,
+            parentName: parent.canonicalName,
+            parentKind: 'taxon',
+            childIds: children.map((child) => child.id),
+            overridePlacementIds: [],
+            root,
+            children: {}
+          }
+        },
+        coverage: {}
+      };
+      const visual = buildVisualCladogram(
+        [parent, ...children.filter((child) => !hidden.includes(child.id))],
+        placements.filter((placement) => !hidden.includes(placement.childId)),
+        { allActivePlacements: placements, allNodes: [parent, ...children] },
+        support
+      );
+      return {
+        notation: drawnNotation(visual, parent.id),
+        junctions: visual.nodes
+          .filter((node) => node.kind === 'branch')
+          .map(
+            (node) =>
+              `${node.visualPlanRef!.junctionId}:${node.visualStatus}:${node.visualStroke}` +
+              (node.visualShape === 'rake' ? ':rake' : '')
+          )
+          .sort()
+      };
+    };
+    const tree = (outer: JunctionStatus, inner: JunctionStatus) =>
+      plan('root', 'given', [plan('j1', outer, [plan('j2', inner, [leaf('a'), leaf('b')]), leaf('c')]), leaf('d')]);
+
+    // Drawn in full, each keeps its own stroke: contested 1 to 1 is dashed.
+    expect(drawnWith(tree('contested', 'supported'), []).notation).toBe('(((A, B), C)~, D)');
+    // With C hidden, j1 and j2 group the same children: the solid one stands for both.
+    expect(drawnWith(tree('contested', 'supported'), ['c'])).toEqual({
+      notation: '((A, B), D)',
+      junctions: ['j2:supported:solid', 'root:given:solid']
+    });
+    expect(drawnWith(tree('supported', 'contested'), ['c'])).toEqual({
+      notation: '((A, B), D)',
+      junctions: ['j1:supported:solid', 'root:given:solid']
+    });
+    // Both solid: the inner one, the closer grouping, stands for both.
+    expect(drawnWith(tree('supported', 'supported'), ['c']).junctions).toEqual([
+      'j2:supported:solid',
+      'root:given:solid'
+    ]);
+    expect(drawnWith(tree('contested', 'contradicted'), ['c'])).toEqual({
+      notation: '((A, B)~, D)',
+      junctions: ['j2:contradicted:dashed', 'root:given:solid']
+    });
+    // With D hidden too, the parent's own fork takes j2's children: a given grouping.
+    expect(drawnWith(tree('contested', 'contradicted'), ['c', 'd'])).toEqual({
+      notation: '(A, B)',
+      junctions: ['root:given:solid']
+    });
+    // A junction dashed because Open Tree nests a child in a sibling is solid
+    // once the view hides that child.
+    const nested = plan('root', 'given', [
+      plan('j3', 'supported', [plan('j4', 'supported', [leaf('a'), leaf('c')]), leaf('b')], ['c']),
+      leaf('d')
+    ]);
+    expect(drawnWith(nested, []).notation).toBe('(((A, C), B)~, D)');
+    expect(drawnWith(nested, ['c']).notation).toBe('((A, B), D)');
+    // Nesting is about the arms drawn: a solid junction that absorbs one dashed
+    // only because Open Tree nests B inside A leaves it dashed, with its verdict.
+    const nestedInside = plan('root', 'given', [
+      plan('j5', 'supported', [plan('j6', 'supported', [leaf('a'), leaf('b')], ['b']), leaf('c')]),
+      leaf('d')
+    ]);
+    expect(drawnWith(nestedInside, ['c'])).toEqual({
+      notation: '((A, B)~, D)',
+      junctions: ['j6:supported:dashed', 'root:given:solid']
+    });
+    // The parent's own fork too, as the generator dashes a given root whose children nest.
+    expect(drawnWith(nestedInside, ['c', 'd'])).toEqual({
+      notation: '(A, B)~',
+      junctions: ['root:given:dashed']
+    });
+    // A rake the view leaves with two arms is a fork.
+    const rake = plan('root', 'given', [plan('j7', 'supported', [leaf('a'), leaf('b'), leaf('c')]), leaf('d')]);
+    expect(drawnWith(rake, []).junctions).toEqual(['j7:supported:solid:rake', 'root:given:solid']);
+    expect(drawnWith(rake, ['c'])).toEqual({
+      notation: '((A, B), D)',
+      junctions: ['j7:supported:solid', 'root:given:solid']
+    });
+  });
+
+  it('riproduce le topologie di Open Tree dei piani', () => {
     const idByName = new Map(
-      binary.nodes.filter((node) => node.canonicalName).map((node) => [node.canonicalName!, node.id])
+      visualTree.nodes.filter((node) => node.canonicalName).map((node) => [node.canonicalName!, node.id])
     );
-    const visualParent = new Map(binary.placements.map((placement) => [placement.childId, placement.parentId]));
+    const visualParent = new Map(visualTree.placements.map((placement) => [placement.childId, placement.parentId]));
     const ancestors = (name: string) => {
       const chain = [idByName.get(name)!];
       while (visualParent.has(chain.at(-1)!)) chain.push(visualParent.get(chain.at(-1)!)!);
@@ -249,14 +525,14 @@ describe('cladogramma planare', () => {
       const layout = geometryFor(appearance);
       for (const rank of ['classe', 'ordine', 'famiglia', 'tribù', 'genere']) {
         const xs = new Set(
-          binary.nodes
+          visualTree.nodes
             .filter((node) => !node.visualOnly && node.rank === rank)
             .map((node) => layout.positions[node.id].x)
         );
         expect(xs.size, `${appearance} · ${rank}`).toBe(1);
       }
 
-      const cards = binary.nodes.filter((node) => node.kind !== 'branch');
+      const cards = visualTree.nodes.filter((node) => node.kind !== 'branch');
       for (let first = 0; first < cards.length; first += 1) {
         for (let second = first + 1; second < cards.length; second += 1) {
           const a = cards[first];
@@ -290,7 +566,7 @@ describe('cladogramma planare', () => {
         expect(segment.x2, `${appearance} · ${segment.edgeId}`).toBeGreaterThan(segment.x1);
       }
       for (const segment of segments) {
-        for (const node of binary.nodes.filter((candidate) => candidate.kind !== 'branch')) {
+        for (const node of visualTree.nodes.filter((candidate) => candidate.kind !== 'branch')) {
           if (node.id === segment.sourceId || node.id === segment.targetId) continue;
           const position = layout.positions[node.id];
           const left = position.x;
@@ -313,7 +589,7 @@ describe('cladogramma planare', () => {
 
   it('non genera incroci o sovrapposizioni tra rami non adiacenti', () => {
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
-      expectPlanar(geometryFor(appearance), binary, appearance);
+      expectPlanar(geometryFor(appearance), visualTree, appearance);
     }
   });
 
@@ -369,9 +645,9 @@ describe('cladogramma planare', () => {
   it('chiude ogni biforcazione: il ramo entrante finisce dove partono le braccia, sulla corsia', () => {
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = geometryFor(appearance);
-      expect(expectForksMeet(layout, binary, appearance)).toBeGreaterThan(0);
+      expect(expectForksMeet(layout, visualTree, appearance)).toBeGreaterThan(0);
       // Cards are joined on their outer borders: trunks leave the right edge, arms reach the stripe.
-      for (const placement of binary.placements) {
+      for (const placement of visualTree.placements) {
         const source = nodeById.get(placement.parentId)!;
         const target = nodeById.get(placement.childId)!;
         const anchors = cladogramAnchors(anchorBoxOf(source, layout), anchorBoxOf(target, layout));
@@ -401,7 +677,7 @@ describe('cladogramma planare', () => {
           return column?.visible === true && column.left === band.left && column.right === band.right;
         })
       ).toBe(true);
-      const angiosperms = binary.nodes.find((node) => node.canonicalName === 'Angiosperme')!;
+      const angiosperms = visualTree.nodes.find((node) => node.canonicalName === 'Angiosperme')!;
       const classColumn = layout.occupiedColumns.find((column) => column.rankKey === 'classe')!;
       expect(classColumn.nodeIds).toContain(angiosperms.id);
       expect(layout.positions[angiosperms.id].x).toBe(classColumn.left + layout.metrics.bandPadding);
@@ -419,9 +695,9 @@ describe('cladogramma planare', () => {
 
   it('preserva il sister group Celastrales–(Oxalidales, Malpighiales)', () => {
     const idByName = new Map(
-      binary.nodes.filter((node) => node.canonicalName).map((node) => [node.canonicalName!, node.id])
+      visualTree.nodes.filter((node) => node.canonicalName).map((node) => [node.canonicalName!, node.id])
     );
-    const visualParent = new Map(binary.placements.map((placement) => [placement.childId, placement.parentId]));
+    const visualParent = new Map(visualTree.placements.map((placement) => [placement.childId, placement.parentId]));
     const ancestors = (id: string) => {
       const chain = [id];
       while (visualParent.has(chain.at(-1)!)) chain.push(visualParent.get(chain.at(-1)!)!);
@@ -439,11 +715,8 @@ describe('cladogramma planare', () => {
   it('mantiene gli invarianti con ogni ramo compresso, ogni filtro di rango ed entrambe le apparenze', () => {
     expect(collapsibleTaxa().length).toBeGreaterThan(200);
     for (const { label, visual, layout } of sweepLayouts()) {
-      const degree = new Map<string, number>();
-      for (const placement of visual.placements)
-        degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
-      expect(Math.max(0, ...degree.values()), label).toBeLessThanOrEqual(2);
       expectJunctionsFork(visual, label);
+      expectArmsCarryTheirStroke(visual, label);
       expect(Object.keys(layout.positions), label).toHaveLength(visual.nodes.length);
       expectRightward(layout, visual, label);
       expectForksMeet(layout, visual, label);
@@ -462,7 +735,6 @@ describe('cladogramma planare', () => {
   it('passa diritto per i nodi anonimi che un filtro di rango lascia con un solo figlio', () => {
     const parentOfOriginal = new Map(seed.placements.map((placement) => [placement.id, placement.parentId]));
     for (const rankFilter of ['genere', 'sottofamiglia']) {
-      const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter });
       for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
         const label = `${rankFilter} · ${appearance}`;
         const { visual, layout } = layoutScenario({ collapsedIds: [], rankFilter }, appearance);
@@ -472,11 +744,15 @@ describe('cladogramma planare', () => {
         expect(through.length, label).toBeGreaterThan(0);
         for (const arm of through) {
           const parentId = parentOfOriginal.get(arm.absorbedPlacementIds![0])!;
-          const fork = describeFork(parentId, view.nodes, view.placements, view);
-          expect(arm.visualBranchCompleteness, `${label} · ${arm.id}`).toBe(fork?.completeness);
+          // A junction of that fork, or the parent itself when the view leaves it one child.
+          const from = visual.nodes.find((node) => node.id === arm.parentId)!;
+          expect(from.kind === 'branch' ? from.visualPlanRef?.parentId : from.id, `${label} · ${arm.id}`).toBe(
+            parentId
+          );
+          expect(arm.visualStroke, `${label} · ${arm.id}`).toBe(from.visualStroke);
         }
-        expect(new Set(through.map((arm) => arm.visualBranchCompleteness)), label).toContain('partial');
         expectJunctionsFork(visual, label);
+        expectArmsCarryTheirStroke(visual, label);
         expectRightward(layout, visual, label);
         expectForksMeet(layout, visual, label);
         expectPlanar(layout, visual, label);
@@ -495,7 +771,7 @@ describe('cladogramma planare', () => {
       collapsedIds: [fork],
       rankFilter: null
     });
-    const visual = buildBinaryCladogram(view.nodes, view.placements, view);
+    const visual = buildVisualCladogram(view.nodes, view.placements, view);
     expect(visual.nodes.map((node) => node.id)).not.toContain(fork);
     expectJunctionsFork(visual, 'compresso');
     // magnoliidi draws its one other child: the view hides the collapsed one.
@@ -523,10 +799,10 @@ describe('cladogramma planare', () => {
 
     // The sister pairs among the orders fork in the corridor right before the
     // ORDINE column, not next to the class or clade they hang from.
-    const visualParent = new Map(binary.placements.map((placement) => [placement.childId, placement.parentId]));
+    const visualParent = new Map(visualTree.placements.map((placement) => [placement.childId, placement.parentId]));
     const forkOf = (first: string, second: string) => {
       const [a, b] = [first, second].map((name) => {
-        const node = binary.nodes.find((candidate) => candidate.canonicalName === name)!;
+        const node = visualTree.nodes.find((candidate) => candidate.canonicalName === name)!;
         return visualParent.get(node.id)!;
       });
       expect(a, `${first}, ${second}`).toBe(b);
@@ -554,7 +830,7 @@ describe('cladogramma planare', () => {
     let aligned = 0;
     for (const { label, visual, layout } of sweepLayouts()) {
       expectCardsAtTheirLevel(layout, visual, label);
-      // mesangiosperme's unresolved polytomy: its three clades share one column,
+      // mesangiosperme's fork: its three clades share one column,
       // and every junction of its fork sits before it.
       const clades = cladeNames.map((name) => visual.nodes.find((node) => node.canonicalName === name));
       if (clades.some((clade) => !clade)) continue;
@@ -571,8 +847,8 @@ describe('cladogramma planare', () => {
     // In the full tree those junctions take consecutive lanes of one corridor.
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = geometryFor(appearance);
-      const mesangiosperms = binary.nodes.find((node) => node.canonicalName === 'mesangiosperme')!;
-      const lanes = binary.nodes
+      const mesangiosperms = visualTree.nodes.find((node) => node.canonicalName === 'mesangiosperme')!;
+      const lanes = visualTree.nodes
         .filter((node) => node.visualOriginId === mesangiosperms.id)
         .map((node) => laneOf(node, layout))
         .sort((a, b) => a - b);
@@ -586,7 +862,7 @@ describe('cladogramma planare', () => {
   it('tiene in un solo corridoio ogni scala di figli allineati, anche con catene di cladi senza rango', () => {
     for (const length of [3, 8]) {
       const { nodes, placements } = withUnrankedChain(length);
-      const visual = buildBinaryCladogram(nodes, placements);
+      const visual = buildVisualCladogram(nodes, placements);
       for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
         const label = `${length} cladi · ${appearance}`;
         const layout = calculateCladogramGeometry({
@@ -653,7 +929,7 @@ describe('cladogramma planare', () => {
         createdAt: cultivar.createdAt
       }))
     ];
-    const visual = buildBinaryCladogram([...seed.nodes, ...leaves], placements);
+    const visual = buildVisualCladogram([...seed.nodes, ...leaves], placements);
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = calculateCladogramGeometry({
         appearance,
@@ -701,7 +977,7 @@ describe('cladogramma planare', () => {
         createdAt: node.createdAt
       }))
     ];
-    const visual = buildBinaryCladogram([...seed.nodes, ...added.map(([node]) => node)], placements);
+    const visual = buildVisualCladogram([...seed.nodes, ...added.map(([node]) => node)], placements);
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = calculateCladogramGeometry({
         appearance,
@@ -737,7 +1013,7 @@ describe('cladogramma planare', () => {
     const [out] = seed.placements.filter(
       (placement) => placement.parentId === fork && placement.childId !== idOf('Nymphaeales')
     );
-    const visual = buildBinaryCladogram(seed.nodes, activePlacements(withMoves({ Nymphaeales: 'mesangiosperme' })));
+    const visual = buildVisualCladogram(seed.nodes, activePlacements(withMoves({ Nymphaeales: 'mesangiosperme' })));
     expect(visual.nodes.map((node) => node.id)).not.toContain(fork);
     const arm = visual.placements.find((placement) => placement.childId === out.childId)!;
     expect(arm).toMatchObject({
@@ -746,11 +1022,16 @@ describe('cladogramma planare', () => {
       absorbedPlacementIds: [into.id],
       status: 'active'
     });
-    // It takes the place of the arm into the fork, in Angiosperme's fork, dashed as that arm was.
-    const before = binary.placements.find((placement) => placement.id === into.id)!;
+    // It takes the place of the arm into the fork, in Angiosperme's fork. Its
+    // children are not those Open Tree verified any more: a plain, unverified fork.
+    const before = visualTree.placements.find((placement) => placement.id === into.id)!;
     expect(arm.parentId).toBe(before.parentId);
-    expect(before.visualBranchCompleteness).toBe('partial');
-    expect(arm.visualBranchCompleteness).toBe(before.visualBranchCompleteness);
+    expect(visual.nodes.find((node) => node.id === arm.parentId)).toMatchObject({
+      visualStatus: 'unverified',
+      visualStroke: 'solid',
+      visualShape: 'fork'
+    });
+    expect(arm.visualStroke).toBe('solid');
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = calculateCladogramGeometry({
         appearance,
@@ -765,15 +1046,19 @@ describe('cladogramma planare', () => {
     }
 
     // Moved on its own, Canellales leaves Piperales alone in their fork. Both
-    // reach magnoliidi's polytomy drawn the same way.
-    const single = buildBinaryCladogram(seed.nodes, activePlacements(withMoves({ Canellales: 'magnoliidi' })));
+    // reach magnoliidi's fork, now an unverified rake, drawn the same way.
+    const single = buildVisualCladogram(seed.nodes, activePlacements(withMoves({ Canellales: 'magnoliidi' })));
     const armInto = (name: string) => single.placements.find((placement) => placement.childId === idOf(name))!;
     for (const name of ['Canellales', 'Piperales']) {
       expect(armInto(name), name).toMatchObject({
-        visualBranchCompleteness: 'partial',
-        visualResolutionStatus: 'unresolved'
+        visualStroke: 'solid',
+        parentId: `visual-split:${idOf('magnoliidi')}:root`
       });
     }
+    expect(single.nodes.find((node) => node.id === armInto('Canellales').parentId)).toMatchObject({
+      visualStatus: 'unverified',
+      visualShape: 'rake'
+    });
     expect(armInto('Canellales').status).toBe('local_override');
     expect(armInto('Piperales').status).toBe('active');
     expectJunctionsFork(single, 'Canellales');
@@ -793,8 +1078,8 @@ describe('cladogramma planare', () => {
       const label = rankFilter ?? 'tutti';
       const view = visibleTree({ nodes: seed.nodes, placements, collapsedIds: [], rankFilter });
       const clean = visibleTree({ ...withoutFork, collapsedIds: [], rankFilter });
-      expect(buildBinaryCladogram(view.nodes, view.placements, view), label).toEqual(
-        buildBinaryCladogram(clean.nodes, clean.placements, clean)
+      expect(buildVisualCladogram(view.nodes, view.placements, view), label).toEqual(
+        buildVisualCladogram(clean.nodes, clean.placements, clean)
       );
       expect(describeFork(magnoliids.id, view.nodes, view.placements, view), label).toEqual(
         describeFork(magnoliids.id, clean.nodes, clean.placements, clean)
@@ -803,10 +1088,10 @@ describe('cladogramma planare', () => {
     expect(describeFork(magnoliids.id, seed.nodes, activePlacements(placements))).toMatchObject({
       childCount: 3,
       hiddenChildCount: 0,
-      resolution: 'unresolved'
+      root: { status: 'unverified', stroke: 'solid', shape: 'rake' }
     });
 
-    const visual = buildBinaryCladogram(seed.nodes, activePlacements(placements));
+    const visual = buildVisualCladogram(seed.nodes, activePlacements(placements));
     expect(visual.nodes.map((node) => node.id)).not.toContain(emptied);
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = calculateCladogramGeometry({
@@ -826,28 +1111,22 @@ describe('cladogramma planare', () => {
 describe('diramazioni descritte', () => {
   const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
   const fork = (id: string) => describeFork(id, seed.nodes, seed.placements);
-  // The labels keep counts and releases together with no-break spaces.
-  const lines = (status: Parameters<typeof forkStatusLines>[0]) =>
-    forkStatusLines(status).map((line) => line.replace(/\u00a0/g, ' '));
+  // The labels keep counts with their nouns with no-break spaces.
+  const lines = (description: Parameters<typeof forkStatusLines>[0]) =>
+    forkStatusLines(description).map((line) => line.replace(/\u00a0/g, ' '));
+  const shape = (junction: DrawnJunction) => ({ id: junction.id, status: junction.status, stroke: junction.stroke });
 
-  it('descrive risoluzione e completezza di una diramazione', () => {
-    expect(fork(idOf('Gimnosperme'))).toEqual({
-      childCount: 4,
-      hiddenChildCount: 0,
-      resolution: 'unresolved',
-      completeness: 'partial',
-      source: null,
-      supportingStudies: null
-    });
-    expect(fork(idOf('Pinopsida'))).toMatchObject({
-      childCount: 3,
-      resolution: 'source_backed',
-      completeness: 'partial',
-      source: { provider: 'OpenTree', datasetVersion: 'opentree16.1' },
-      supportingStudies: 6
-    });
-    // The anonymous five-child polytomy under the campanulids.
-    expect(fork('legacy-0357')).toMatchObject({ childCount: 5, resolution: 'unresolved', completeness: 'partial' });
+  it('descrive la diramazione con il piano di Open Tree', () => {
+    const gymnosperms = fork(idOf('Gimnosperme'))!;
+    expect(gymnosperms).toMatchObject({ childCount: 4, hiddenChildCount: 0, coverage: 'complete' });
+    expect(forkJunctions(gymnosperms.root).map(shape)).toEqual([
+      { id: 'root', status: 'given', stroke: 'solid' },
+      { id: 'j7570fdcf', status: 'supported', stroke: 'solid' },
+      { id: 'ja5be5cd7', status: 'supported', stroke: 'dashed' }
+    ]);
+    // An anonymous clade is its own root: Open Tree's verdict on the clade.
+    expect(shape(fork('legacy-0357')!.root)).toEqual({ id: 'root', status: 'contradicted', stroke: 'dashed' });
+    expect(fork(idOf('Crassula'))!.root).toMatchObject({ shape: 'rake', status: 'given' });
     // No fork: a single child, or none.
     expect(fork(idOf('Pinales'))).toBeNull();
     expect(fork(idOf('Larix decidua'))).toBeNull();
@@ -865,35 +1144,45 @@ describe('diramazioni descritte', () => {
     let forks = 0;
     for (const view of views) {
       const visible = visibleTree({ nodes: seed.nodes, placements: seed.placements, ...view });
-      const drawn = buildBinaryCladogram(visible.nodes, visible.placements, visible);
-      const parentOfOriginal = new Map(visible.placements.map((placement) => [placement.id, placement.parentId]));
+      const drawn = buildVisualCladogram(visible.nodes, visible.placements, visible);
       for (const parentId of new Set(visible.allActivePlacements.map((placement) => placement.parentId))) {
         const described = describeFork(parentId, visible.nodes, visible.placements, visible);
-        // The arms that reach the parent's children, whatever junctions lie
-        // between, and whatever anonymous nodes they pass through.
-        const arms = drawn.placements.filter((placement) =>
-          [placement.originalPlacementId, ...(placement.absorbedPlacementIds ?? [])].some(
-            (id) => id && parentOfOriginal.get(id) === parentId
-          )
-        );
+        // The junctions drawn for the parent's fork, whatever anonymous nodes its arms pass through.
+        const junctions = drawn.nodes.filter((node) => node.visualPlanRef?.parentId === parentId);
         const label = `${view.placements ? 'spostamenti · ' : ''}${view.rankFilter ?? 'tutti'} · ${parentId}`;
-        if (arms.length < 2) {
+        if (!junctions.length) {
           expect(described, label).toBeNull();
           continue;
         }
         forks += 1;
-        expect(described?.childCount, label).toBe(arms.length);
-        for (const arm of arms) {
-          expect(arm.visualResolutionStatus ?? null, label).toBe(described?.resolution);
-          expect(arm.visualBranchCompleteness, label).toBe(described?.completeness);
-          expect(arm.resolutionSource ?? null, label).toEqual(described?.source);
+        const arms = drawn.placements.filter((placement) => junctions.some((node) => node.id === placement.parentId));
+        expect(described?.childCount, label).toBe(arms.length - junctions.length + 1);
+        const byId = (a: { id: string }, b: { id: string }) => a.id.localeCompare(b.id);
+        expect(
+          junctions
+            .map((node) => ({
+              id: node.visualPlanRef!.junctionId,
+              status: node.visualStatus,
+              stroke: node.visualStroke,
+              shape: node.visualShape
+            }))
+            .sort(byId),
+          label
+        ).toEqual(
+          forkJunctions(described!.root)
+            .map(({ id, status, stroke, shape }) => ({ id, status, stroke, shape }))
+            .sort(byId)
+        );
+        // A child Open Tree nests in a sibling dashes its junction, whatever junctions the view merged.
+        for (const junction of forkJunctions(described!.root)) {
+          if (junction.nestedMembers.length) expect(junction.stroke, `${label} · ${junction.id}`).toBe('dashed');
         }
       }
     }
     expect(forks).toBeGreaterThan(80);
   });
 
-  it('conta i figli che la vista lascia fuori, e allora non usa la risoluzione OpenTree', () => {
+  it('conta i figli che la vista lascia fuori, e pota il piano senza abbandonarlo', () => {
     const solanum = idOf('Solanum');
     const allActivePlacements = activePlacements(seed.placements);
     const shown = allActivePlacements.filter((placement) => placement.parentId === solanum).slice(0, 2);
@@ -904,43 +1193,30 @@ describe('diramazioni descritte', () => {
       shown,
       { allActivePlacements }
     );
-    expect(filtered).toMatchObject({ childCount: 2, hiddenChildCount: 1, resolution: null, completeness: 'partial' });
-    expect(lines(filtered!)).toEqual(['Ramo parziale · 1 figlio nascosto dalla vista']);
+    expect(filtered).toMatchObject({ childCount: 2, hiddenChildCount: 1 });
+    // The pair Open Tree supports takes the parent's own fork.
+    expect(forkJunctions(filtered!.root).map(shape)).toEqual([{ id: 'root', status: 'given', stroke: 'solid' }]);
+    expect(lines(filtered!)).toEqual(['1 figlio nascosto dalla vista']);
   });
 
   it('compone il testo di ogni fatto invece di sceglierne uno', () => {
-    // Every arm of an unresolved polytomy is partial and unresolved: both are said.
-    const arm = (placement: VisualPlacement) =>
-      lines({
-        completeness: placement.visualBranchCompleteness,
-        resolution: placement.visualResolutionStatus,
-        source: placement.resolutionSource
-      });
-    const unresolvedArms = binary.placements.filter((placement) => placement.visualResolutionStatus === 'unresolved');
-    expect(unresolvedArms.length).toBeGreaterThan(0);
-    for (const placement of unresolvedArms) {
-      expect(arm(placement)).toEqual(['Ramo parziale', 'Politomia irrisolta']);
-    }
-    const openTreeArm = binary.placements.find((placement) => placement.visualResolutionStatus === 'source_backed')!;
-    expect(arm(openTreeArm)).toEqual([
-      'Ramo parziale',
-      expect.stringMatching(/^Risoluzione OpenTree synth 16\.1 · \d studi$/)
-    ]);
-
-    expect(lines(fork(idOf('Pinopsida'))!)).toEqual([
-      'Ramo parziale · copertura dei figli non dimostrata',
-      'Risoluzione OpenTree synth 16.1 · 6 studi'
-    ]);
-    // Nothing about how the polytomy is drawn: the words hold for any drawing of it.
+    // A supported pair and one Open Tree nests: both said, the given root not.
     expect(lines(fork(idOf('Gimnosperme'))!)).toEqual([
-      'Ramo parziale · copertura dei figli non dimostrata',
-      'Politomia irrisolta'
+      '1 raggruppamento sostenuto da Open Tree',
+      '1 raggruppamento incerto'
     ]);
-    // A binary anonymous clade with both children drawn is the only complete fork.
-    const anonymousBinary = seed.nodes.find(
-      (node) => node.kind === 'branch' && fork(node.id)?.completeness === 'complete'
-    )!;
-    expect(lines(fork(anonymousBinary.id)!)).toEqual(['Ramo completo']);
+    expect(lines(fork(idOf('Pinopsida'))!)).toEqual(['1 raggruppamento sostenuto da Open Tree']);
+    expect(lines(fork(idOf('Crassula'))!)).toEqual(['Ordine di divergenza non noto']);
+    // Only the parent's own children: nothing is claimed, nothing is said.
+    expect(lines(fork(idOf('Cupressaceae'))!)).toEqual([]);
+    expect(lines(fork('legacy-0357')!)).toEqual(['4 raggruppamenti incerti']);
+    // After a move, the order is not verified any more.
+    const moved = describeFork(
+      idOf('magnoliidi'),
+      seed.nodes,
+      activePlacements(withMoves({ Canellales: 'magnoliidi' }))
+    );
+    expect(lines(moved!)).toEqual(['Ordine non verificato: il gruppo è cambiato dopo la verifica su Open Tree']);
   });
 
   it('dice quanti taxa nasconde un ramo compresso, che non ha diramazione', () => {
@@ -981,7 +1257,7 @@ describe('larghezza stimata delle schede', () => {
 
 describe('errori del layout', () => {
   const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
-  const failure = (visual: BinaryCladogram) => {
+  const failure = (visual: VisualCladogram) => {
     try {
       calculateCladogramGeometry({
         appearance: 'compact',
@@ -1005,7 +1281,7 @@ describe('errori del layout', () => {
   it('nomina il taxon con due genitori attivi', () => {
     const larch = byName('Larix decidua');
     const placement = seed.placements.find((candidate) => candidate.childId === larch.id)!;
-    const visual = buildBinaryCladogram(seed.nodes, [
+    const visual = buildVisualCladogram(seed.nodes, [
       ...seed.placements,
       { ...placement, id: 'second-parent', parentId: byName('Ginkgo').id }
     ]);
@@ -1017,7 +1293,7 @@ describe('errori del layout', () => {
   });
 
   it('rifiuta un ciclo invece di lasciare i nodi senza posizione', () => {
-    const visual = buildBinaryCladogram(seed.nodes, reparent('Pinaceae', 'Larix decidua'));
+    const visual = buildVisualCladogram(seed.nodes, reparent('Pinaceae', 'Larix decidua'));
     const issue = failure(visual);
     expect(issue.code).toBe('unreachable');
     expect(issue.nodeIds).toEqual(
@@ -1029,7 +1305,7 @@ describe('errori del layout', () => {
   });
 
   it('descrive un ramo che non procede verso destra con i nomi dei taxa', () => {
-    const visual = buildBinaryCladogram(
+    const visual = buildVisualCladogram(
       seed.nodes,
       activePlacements(reparent('Gimnosperme', 'Monstera', 'local_override'))
     );
@@ -1042,8 +1318,13 @@ describe('errori del layout', () => {
     const angiosperms = byName('Angiosperme');
     expect(
       describeLayoutIssue(
-        { code: 'not-rightward', message: '', parentId: angiosperms.id, childId: `visual-split:${angiosperms.id}:0` },
-        binary
+        {
+          code: 'not-rightward',
+          message: '',
+          parentId: angiosperms.id,
+          childId: `visual-split:${angiosperms.id}:root`
+        },
+        visualTree
       )
     ).toBe('Impossibile disegnare la diramazione di Angiosperme.');
     expect(
@@ -1052,10 +1333,10 @@ describe('errori del layout', () => {
           code: 'not-rightward',
           message: '',
           parentId: angiosperms.id,
-          childId: `visual-split:${angiosperms.id}:0`,
+          childId: `visual-split:${angiosperms.id}:root`,
           descendantId: byName('magnoliidi').id
         },
-        binary
+        visualTree
       )
     ).toBe('Impossibile disegnare il ramo Angiosperme → magnoliidi.');
     const canellales = byName('Canellales');
@@ -1063,7 +1344,7 @@ describe('errori del layout', () => {
     expect(
       describeLayoutIssue(
         { code: 'not-rightward', message: '', parentId: anonymousParent, childId: canellales.id },
-        binary
+        visualTree
       )
     ).toBe('Impossibile disegnare il ramo uno snodo anonimo sotto magnoliidi → Canellales.');
   });
@@ -1083,9 +1364,9 @@ describe('errori del layout', () => {
 function layoutScenario(
   scenario: { collapsedIds: string[]; rankFilter: string | null },
   appearance: NodeAppearance
-): { visual: BinaryCladogram; layout: CladogramGeometry } {
+): { visual: VisualCladogram; layout: CladogramGeometry } {
   const visible = visibleNodeIds({ nodes: seed.nodes, placements: seed.placements, ...scenario });
-  const visual = buildBinaryCladogram(
+  const visual = buildVisualCladogram(
     seed.nodes.filter((node) => visible.has(node.id)),
     activePlacements(seed.placements).filter(
       (placement) => visible.has(placement.parentId) && visible.has(placement.childId)
@@ -1101,7 +1382,7 @@ function layoutScenario(
   return { visual, layout };
 }
 
-let sweep: Array<{ label: string; visual: BinaryCladogram; layout: CladogramGeometry }> | undefined;
+let sweep: Array<{ label: string; visual: VisualCladogram; layout: CladogramGeometry }> | undefined;
 
 /** The seed taxa with children, which the sweep collapses one at a time. */
 function collapsibleTaxa() {
@@ -1193,7 +1474,7 @@ function laneOf(node: ScientificNode, layout: CladogramGeometry) {
  * Every fork is drawn next to its children: no column of cards lies between a
  * junction's lane and its nearest child. Returns the number of forks checked.
  */
-function expectForksBesideChildren(layout: CladogramGeometry, visual: BinaryCladogram, label: string): number {
+function expectForksBesideChildren(layout: CladogramGeometry, visual: VisualCladogram, label: string): number {
   const childXs = new Map<string, number[]>();
   for (const placement of visual.placements) {
     childXs.set(placement.parentId, [
@@ -1221,7 +1502,7 @@ function expectForksBesideChildren(layout: CladogramGeometry, visual: BinaryClad
  * The junctions that draw one taxon's fork share a corridor when all of its
  * children are aligned, whatever else widens the tree. Returns the forks checked.
  */
-function expectAlignedForksInOneCorridor(layout: CladogramGeometry, visual: BinaryCladogram, label: string): string[] {
+function expectAlignedForksInOneCorridor(layout: CladogramGeometry, visual: VisualCladogram, label: string): string[] {
   const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
   const aligned = createAlignedIndex(seed.ranks);
   const corridorOf = new Map(
@@ -1252,7 +1533,7 @@ function expectAlignedForksInOneCorridor(layout: CladogramGeometry, visual: Bina
  * backbone column of its level, the number of unranked cards above it in the
  * region before its rank column. Siblings and cousins of one level line up.
  */
-function expectCardsAtTheirLevel(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {
+function expectCardsAtTheirLevel(layout: CladogramGeometry, visual: VisualCladogram, label: string) {
   const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
   const visualParent = new Map(visual.placements.map((placement) => [placement.childId, placement.parentId]));
   const aligned = createAlignedIndex(seed.ranks);
@@ -1286,7 +1567,7 @@ function expectCardsAtTheirLevel(layout: CladogramGeometry, visual: BinaryCladog
 }
 
 /** No two branches that share no node cross or run over each other. */
-function expectPlanar(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {
+function expectPlanar(layout: CladogramGeometry, visual: VisualCladogram, label: string) {
   const segments = edgeSegments(layout, visual);
   for (let first = 0; first < segments.length; first += 1) {
     for (let second = first + 1; second < segments.length; second += 1) {
@@ -1321,18 +1602,41 @@ function expectPlanar(layout: CladogramGeometry, visual: BinaryCladogram, label:
 }
 
 /**
- * Every junction forks: exactly two arms leave it, whether it is drawn for a
- * polytomy or stands for an anonymous clade. Returns the number of junctions.
+ * Every junction forks: no junction is left with one arm or none, whether it is
+ * a display junction or an anonymous clade. Two arms make a fork, three or more
+ * a rake. Returns the number of junctions.
  */
-function expectJunctionsFork(visual: BinaryCladogram, label: string): number {
+function expectJunctionsFork(visual: VisualCladogram, label: string): number {
   const arms = new Map<string, number>();
   for (const placement of visual.placements) arms.set(placement.parentId, (arms.get(placement.parentId) ?? 0) + 1);
   const junctions = visual.nodes.filter((node) => node.kind === 'branch');
-  for (const junction of junctions) expect(arms.get(junction.id) ?? 0, `${label} · ${junction.id}`).toBe(2);
+  for (const junction of junctions) {
+    const count = arms.get(junction.id) ?? 0;
+    expect(count, `${label} · ${junction.id}`).toBeGreaterThanOrEqual(2);
+    expect(junction.visualShape, `${label} · ${junction.id}`).toBe(count >= 3 ? 'rake' : 'fork');
+  }
   return junctions.length;
 }
 
-function expectRightward(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {
+/**
+ * Every arm leaving a junction carries the junction's stroke, so it is dashed
+ * exactly when the grouping is uncertain; a trunk, or the branch to a lone
+ * child, leaves no junction and carries none.
+ */
+function expectArmsCarryTheirStroke(visual: VisualCladogram, label: string) {
+  const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+  for (const node of visual.nodes) {
+    if (node.kind === 'branch') expect(node.visualStroke, `${label} · ${node.id}`).toMatch(/^(solid|dashed)$/);
+  }
+  for (const placement of visual.placements) {
+    const parent = visualNodeById.get(placement.parentId)!;
+    expect(placement.visualStroke, `${label} · ${placement.id}`).toBe(
+      parent.kind === 'branch' ? parent.visualStroke : undefined
+    );
+  }
+}
+
+function expectRightward(layout: CladogramGeometry, visual: VisualCladogram, label: string) {
   for (const segment of edgeSegments(layout, visual).filter((item) => item.orientation === 'h')) {
     expect(segment.x2, `${label} · ${segment.edgeId}`).toBeGreaterThan(segment.x1);
   }
@@ -1343,7 +1647,7 @@ function expectRightward(layout: CladogramGeometry, visual: BinaryCladogram, lab
  * on one of its corridor's lanes, so the fork is drawn as one continuous T.
  * Returns the number of junctions checked.
  */
-function expectForksMeet(layout: CladogramGeometry, visual: BinaryCladogram, label: string): number {
+function expectForksMeet(layout: CladogramGeometry, visual: VisualCladogram, label: string): number {
   const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
   const incoming = new Map<string, EdgeAnchors>();
   const outgoing = new Map<string, EdgeAnchors[]>();

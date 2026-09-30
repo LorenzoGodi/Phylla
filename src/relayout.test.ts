@@ -1,6 +1,6 @@
 import type { Node } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { buildBinaryCladogram, calculateCladogramGeometry, layoutMetricsFor } from './cladogram';
+import { buildVisualCladogram, calculateCladogramGeometry, layoutMetricsFor } from './cladogram';
 import { seed } from './db';
 import { visibleTree } from './domain';
 import { cladogramEdgePath } from './edgePath';
@@ -149,7 +149,7 @@ describe('rami che un nuovo layout sposta', () => {
 describe('rami di un collasso sul seed', () => {
   function drawnScenario(collapsedIds: string[], appearance: NodeAppearance) {
     const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds, rankFilter: null });
-    const visual = buildBinaryCladogram(view.nodes, view.placements, view);
+    const visual = buildVisualCladogram(view.nodes, view.placements, view);
     const layout = calculateCladogramGeometry({
       appearance,
       nodes: visual.nodes,
@@ -158,8 +158,9 @@ describe('rami di un collasso sul seed', () => {
     });
     return { layout, drawn: drawnTree(visual.nodes, visual.placements, layout) };
   }
-  const pathOf = ({ anchors, fromJunction }: DrawnBranch) =>
-    cladogramEdgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, fromJunction);
+  // As CladogramEdge draws it: an inner arm of a rake turns a sharp corner.
+  const pathOf = ({ anchors, fromJunction, innerArm }: DrawnBranch) =>
+    cladogramEdgePath(anchors.sx, anchors.sy, anchors.tx, anchors.ty, fromJunction, innerArm ? 0 : undefined);
   const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
 
   it('nasconde solo i rami che cambiano o le cui schede scivolano, non quelli verso una colonna che si stringe', () => {
@@ -201,6 +202,68 @@ describe('rami di un collasso sul seed', () => {
           context
         ).toBe(true);
       }
+    }
+  });
+});
+
+describe('bracci di un rastrello', () => {
+  const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+
+  it('i bracci fra i due estremi lasciano la barra con un angolo netto', () => {
+    // Crassula's three species are a rake in the plan; Larix with five more species
+    // is one too, unverified. Forks of two have no inner arm.
+    const larix = seed.nodes.find((node) => node.canonicalName === 'Larix')!;
+    const added: ScientificNode[] = ['kaempferi', 'gmelinii', 'laricina', 'occidentalis', 'sibirica'].map(
+      (epithet) => ({
+        ...larix,
+        id: `aggiunto-${epithet}`,
+        rank: 'specie',
+        canonicalName: `Larix ${epithet}`
+      })
+    );
+    const nodes = [...seed.nodes, ...added];
+    const placements = [
+      ...seed.placements,
+      ...added.map((node, index) => ({
+        id: `aggiunta-${node.id}`,
+        parentId: larix.id,
+        childId: node.id,
+        order: 10 + index,
+        status: 'active' as const,
+        sourceIds: [],
+        createdAt: node.createdAt
+      }))
+    ];
+    const view = visibleTree({ nodes, placements, collapsedIds: [], rankFilter: null });
+    const visual = buildVisualCladogram(view.nodes, view.placements, view);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      const drawn = drawnTree(visual.nodes, visual.placements, layout);
+      const armsOf = (junctionId: string) =>
+        [...drawn.branches.values()]
+          .filter((branch) => branch.parentId === junctionId)
+          .sort((a, b) => a.anchors.ty - b.anchors.ty);
+      for (const [name, count] of [
+        ['Crassula', 3],
+        ['Larix', 6]
+      ] as const) {
+        const arms = armsOf(`visual-split:${idOf(name)}:root`);
+        expect(arms, `${appearance} · ${name}`).toHaveLength(count);
+        expect(
+          arms.map((arm) => arm.innerArm),
+          `${appearance} · ${name}`
+        ).toEqual(arms.map((_, index) => index > 0 && index < count - 1));
+        // One bar: every arm leaves the same point.
+        expect(new Set(arms.map((arm) => `${arm.anchors.sx},${arm.anchors.sy}`)).size).toBe(1);
+      }
+      const forks = visual.nodes.filter((node) => node.visualShape === 'fork');
+      expect(forks.length).toBeGreaterThan(100);
+      expect(forks.flatMap((node) => armsOf(node.id)).some((arm) => arm.innerArm)).toBe(false);
     }
   });
 });

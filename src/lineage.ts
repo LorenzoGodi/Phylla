@@ -1,4 +1,4 @@
-/** The edge that links a node to its parent in the laid-out (binary) cladogram. */
+/** The edge that links a node to its parent in the laid-out visual cladogram. */
 export interface VisualParent {
   parentId: string;
   edgeId: string;

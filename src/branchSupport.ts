@@ -1,6 +1,7 @@
 // Types of src/data/branch-support.json (schemaVersion 2), mirrored from the contract in
-// scripts/lib/branch-support-output.mjs, which generates and validates the file. Types only: the canvas and the
-// Inspector will read the file in the integration step.
+// scripts/lib/branch-support-output.mjs, which generates and validates the file, and the parts of its policy
+// (scripts/lib/policy.mjs) the canvas re-applies when a view hides some children.
+import branchSupportJson from './data/branch-support.json';
 
 export type JunctionStatus =
   | 'given'
@@ -130,3 +131,38 @@ export interface BranchSupportFile {
   studies: Record<string, StudyRef>;
   contentSha256: string;
 }
+
+/** What the canvas reads of the file: each parent's plan and coverage. Tests pass synthetic ones. */
+export type BranchSupport = Pick<BranchSupportFile, 'parents' | 'coverage'>;
+
+/** The bundled verification (see `pnpm review:branch-support`). */
+export const BRANCH_SUPPORT = branchSupportJson as BranchSupportFile;
+
+/**
+ * Stroke of a junction, as `strokeOf` in scripts/lib/policy.mjs decides it: dashed when the grouping is uncertain.
+ * That is when a child is nested in a sibling, when the status is anything but given, supported or contested, or
+ * when the distinct studies that contest the grouping are at least as many as those that support it (and a
+ * contested grouping stays dashed while its supporters leave a placed child unsampled). The canvas calls it with
+ * the nested members a view still shows, so hiding them can make a junction solid.
+ */
+export function strokeOf(
+  status: JunctionStatus,
+  nestedMembers: readonly string[],
+  evidence?: Junction['evidence']
+): Junction['stroke'] {
+  if (nestedMembers.length) return 'dashed';
+  if (status === 'given' || status === 'supported') return 'solid';
+  if (status !== 'contested') return 'dashed';
+  if (evidence?.unsampledUnits.length) return 'dashed';
+  const supporting = new Set(evidence?.supportingStudies ?? []).size;
+  const contesting = new Set(evidence?.contestingStudies ?? []).size;
+  return supporting > contesting ? 'solid' : 'dashed';
+}
+
+/** A junction and every junction below it, from the root down: a plan's, or a fork the canvas draws from one. */
+export function junctionsOf<T extends { arms: ReadonlyArray<T | ChildArm> }>(root: T): T[] {
+  return [root, ...root.arms.flatMap((arm) => ('childId' in arm ? [] : junctionsOf(arm)))];
+}
+
+/** Shape of a junction with `armCount` arms: a rake from three arms up (`shapeOf` in policy.mjs). */
+export const shapeOf = (armCount: number): Junction['shape'] => (armCount >= 3 ? 'rake' : 'fork');

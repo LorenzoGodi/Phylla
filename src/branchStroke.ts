@@ -1,11 +1,13 @@
 import type { VisualPlacement } from './cladogram';
 
 /**
- * Whether a branch is drawn dashed: the one place that decides it. The canvas
- * dashes the arm, and the legend keys the dash, from this answer alone.
+ * Whether a branch is drawn dashed: the one place that decides it. An arm is
+ * dashed when the junction it leaves is an uncertain grouping (its stroke, see
+ * classifyFork). The canvas dashes the arm, and the legend keys the dash, from
+ * this answer alone.
  */
-export function isDashedBranch(placement: Pick<VisualPlacement, 'visualBranchCompleteness'>): boolean {
-  return placement.visualBranchCompleteness === 'partial';
+export function isDashedBranch(placement: Pick<VisualPlacement, 'visualStroke'>): boolean {
+  return placement.visualStroke === 'dashed';
 }
 
 /**
