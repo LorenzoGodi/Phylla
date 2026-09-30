@@ -138,7 +138,8 @@ senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
   sintetico e il raggruppamento è sostenuto da almeno uno studio: o nessuno
   studio lo contraddice e quelli che lo sostengono campionano insieme tutti i
   figli collocati (`supported`), o qualcuno lo contraddice ma gli studi a
-  favore sono di più (`contested` a maggioranza). La radice di un taxon
+  favore sono di più e campionano anch'essi tutti i figli (`contested` a
+  maggioranza). La radice di un taxon
   nominato è data per assunta e segue la stessa regola sull'annidamento.
 - **Biforcazione tratteggiata**: il raggruppamento è incerto, perché gli studi
   che lo contraddicono sono almeno quanti quelli che lo sostengono, lo sostiene

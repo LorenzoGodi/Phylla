@@ -6,7 +6,7 @@
   "policy": {
     "id": "unit-majority-4",
     "tier2": "on",
-    "sha256": "a031cb369624be33c670bb1db58cde8a7d05d30d67f1a8ac29136abf313ac961"
+    "sha256": "877ed57aef23806aa96b111b8c02757963d990ed1d66806cb48f9e78dfea16ff"
   },
   "input": {
     "seedDatasetVersion": "scientific-review-2026-07-19-col26.6-ott3.7+curated-enrichment-2026-07-19-v1",
@@ -19561,5 +19561,5 @@
       "url": "https://tree.opentreeoflife.org/curator/study/view/pg_926"
     }
   },
-  "contentSha256": "1a18a133684b1002c4dc68527b0026fe7798c0ebe9dde5286de7739a62e09832"
+  "contentSha256": "3800d617b9402c2afc4e021bedef29adb900b2ef850b3d9fe300401a8f33d5f3"
 }

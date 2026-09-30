@@ -76,6 +76,11 @@ describe('regola del tratto e della forma', () => {
     expect(strokeOf('contradicted', [], evidenceOf(9, 0))).toBe('dashed');
   });
 
+  it('un contested a maggioranza resta tratteggiato se chi lo sostiene non campiona un figlio', () => {
+    expect(strokeOf('contested', [], { ...evidenceOf(8, 1), unsampledUnits: [] })).toBe('solid');
+    expect(strokeOf('contested', [], { ...evidenceOf(8, 1), unsampledUnits: ['legacy-0015'] })).toBe('dashed');
+  });
+
   it('due bracci fanno una biforcazione, tre o più un pettine', () => {
     expect(shapeOf(2)).toBe('fork');
     expect(shapeOf(3)).toBe('rake');

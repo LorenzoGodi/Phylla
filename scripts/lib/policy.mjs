@@ -27,7 +27,7 @@ export const POLICY = Object.freeze({
     tier2: 'on'
   },
   stroke:
-    'solid iff nestedMembers=∅ and (status∈{given,supported} or (status=contested and |supportingStudies|>|contestingStudies|)); shape rake iff arms≥3'
+    'solid iff nestedMembers=∅ and (status∈{given,supported} or (status=contested and unsampledUnits=∅ and |supportingStudies|>|contestingStudies|)); shape rake iff arms≥3'
 });
 
 export const TIP_RANKS = new Set(POLICY.tnrs.synonymRanks);
@@ -50,8 +50,9 @@ export const TAXONOMY_KEY = /^ott\d/;
  * Stroke of a junction: dashed when the grouping is uncertain. That is when a child is nested in a sibling, when the
  * status is anything but given, supported or contested, or when the distinct studies that contest the grouping are at
  * least as many as those that support it. A contested grouping that most of its studies recover stays solid, so a
- * single dissenting study does not dash a textbook relationship. `evidence` carries `supportingStudies` and
- * `contestingStudies` (the clade's evidence for the root of an anonymous clade).
+ * single dissenting study does not dash a textbook relationship, but only when its supporters sample every placed
+ * child, as `supported` requires. `evidence` carries `supportingStudies`, `contestingStudies` and `unsampledUnits`
+ * (the clade's evidence for the root of an anonymous clade).
  */
 export function strokeOf(status, nestedMembers, evidence) {
   if (nestedMembers.length) return 'dashed';
@@ -59,6 +60,7 @@ export function strokeOf(status, nestedMembers, evidence) {
   if (status !== 'contested') return 'dashed';
   const supporting = new Set(evidence?.supportingStudies ?? []).size;
   const contesting = new Set(evidence?.contestingStudies ?? []).size;
+  if (evidence?.unsampledUnits?.length) return 'dashed';
   return supporting > contesting ? 'solid' : 'dashed';
 }
 export const shapeOf = (armCount) => (armCount >= 3 ? 'rake' : 'fork');
