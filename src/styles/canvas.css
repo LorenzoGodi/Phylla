@@ -135,6 +135,7 @@
 .tree-canvas .react-flow__minimap-mask {
   fill: var(--minimap-mask);
 }
+/* Minimap fills live here, with the theme tokens: TreeCanvas sets no inline colour. */
 .react-flow__minimap-node.minimap-node--taxon {
   fill: var(--minimap-node);
 }
@@ -291,8 +292,7 @@
   transition:
     box-shadow var(--dur) var(--ease),
     border-color var(--dur) var(--ease),
-    opacity var(--dur-slow) var(--ease),
-    transform var(--dur) var(--ease);
+    opacity var(--dur-slow) var(--ease);
 }
 /* Far away the text is unreadable: a rank-coloured tile fades in on top. */
 .taxon-node::after {
@@ -306,12 +306,13 @@
     opacity var(--dur-slow) var(--ease),
     background var(--dur-slow) var(--ease);
 }
+/* The hover cue stays on the card: the rank stripe is where the branch arrives,
+   and an outer ring or a lift would cover the arm or pull the card off it. */
 .taxon-node:hover {
-  border-color: var(--border-strong);
-  box-shadow:
-    0 0 0 1px var(--border-strong),
-    var(--shadow-md);
-  transform: translateY(-1px);
+  border-top-color: var(--border-strong);
+  border-right-color: var(--border-strong);
+  border-bottom-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 .react-flow__node.is-lineage .taxon-node {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
@@ -331,7 +332,6 @@
 }
 .tree-canvas[data-lod='far'] .taxon-node {
   box-shadow: none;
-  transform: none;
 }
 .tree-canvas[data-lod='far'] .taxon-node::after {
   opacity: 1;
@@ -560,9 +560,11 @@
 .node-collapse--detailed:hover {
   border-color: var(--accent-soft-border);
 }
+/* Full card height, so align-items centres the button on the title and branch
+   axis whatever its size. */
 .taxon-node--compact .taxon-node__meta {
   position: absolute;
-  top: 7px;
+  inset-block: 0;
   right: 4px;
   margin: 0;
 }

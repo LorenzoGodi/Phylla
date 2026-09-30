@@ -1,9 +1,11 @@
 import {
   MiniMap,
+  MiniMapNode,
   ReactFlow,
   useNodesState,
   type Edge,
   type EdgeTypes,
+  type MiniMapNodeProps,
   type Node,
   type NodeMouseHandler,
   type NodeTypes,
@@ -77,10 +79,17 @@ const MORPH_MS = 420;
 
 type CanvasMotion = 'entering' | 'fading' | 'morphing' | null;
 
+const MINIMAP_HIDDEN_CLASS = 'minimap-node--hidden';
+
 function minimapNodeClass(node: Node) {
   return node.type === 'rankBand' || (node.data as Partial<PhyllaNodeData>)?.node?.kind === 'branch'
-    ? 'minimap-node--hidden'
+    ? MINIMAP_HIDDEN_CLASS
     : 'minimap-node--taxon';
+}
+
+/** Rank bands and junctions are scaffolding: the minimap draws the cards only. */
+function MinimapCard(props: MiniMapNodeProps) {
+  return props.className === MINIMAP_HIDDEN_CLASS ? null : <MiniMapNode {...props} />;
 }
 
 /** Part of the canvas not hidden behind the open drawer or inspector. */
@@ -635,8 +644,9 @@ export function TreeCanvas() {
             zoomable
             position="bottom-right"
             ariaLabel="Mappa dell’albero"
+            // No nodeColor: it would be an inline fill over the themed classes in canvas.css.
             nodeClassName={minimapNodeClass}
-            nodeColor="#8aa093"
+            nodeComponent={MinimapCard}
           />
         )}
       </ReactFlow>

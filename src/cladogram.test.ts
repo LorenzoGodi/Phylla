@@ -639,6 +639,27 @@ describe('cladogramma planare', () => {
   });
 });
 
+describe('larghezza stimata delle schede', () => {
+  it('lascia al titolo compatto più spazio del testo disegnato', () => {
+    // Title widths rendered by Chromium and WebKit on macOS (system-ui, 600, 10.5 px;
+    // the engines agree within 0.02 px): the seed names with the least room to
+    // spare, and the subspecies that used to end in an ellipsis.
+    const rendered: Array<[string, number]> = [
+      ['Cucurbita maxima subsp. maxima', 188.11],
+      ['Chlorophytum comosum', 135.76],
+      ['Epipremnum aureum', 118.22],
+      ['Cinnamomum verum', 116.47],
+      ['Solanum melongena', 112.67]
+    ];
+    // Stripe, border and padding around the compact title (see canvas.css).
+    const chrome = 3 + 1 + 10 + 26;
+    for (const [name, textWidth] of rendered) {
+      // At least 2 px to spare, for fonts that set a little wider.
+      expect(estimateCanonicalNameCardWidth(name, 'compact') - chrome, name).toBeGreaterThanOrEqual(textWidth + 2);
+    }
+  });
+});
+
 describe('errori del layout', () => {
   const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
   const failure = (visual: BinaryCladogram) => {

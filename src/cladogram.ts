@@ -161,8 +161,13 @@ export function estimateCanonicalNameCardWidth(name: string | null, appearance: 
   for (const glyph of Array.from(name.normalize('NFC'))) {
     if (/\p{Mark}/u.test(glyph)) continue;
     if (/\s/u.test(glyph)) em += 0.38;
-    else if (/[ilI1|.,'`’]/u.test(glyph)) em += 0.38;
+    // Narrow glyphs. A '1' is not one of them: the card fonts give it about
+    // 0.47 em, so it counts as a digit.
+    else if (/[ilI|.,'`’]/u.test(glyph)) em += 0.38;
     else if (/[MW@%&ÆŒ]/u.test(glyph)) em += 1;
+    // The widest lowercase letters: about 0.85 em in the card fonts, where the
+    // default below would lose 2 px per letter (Cinnamomum, maxima).
+    else if (/[mw]/u.test(glyph)) em += 0.86;
     else if (/[-_/():;]/u.test(glyph)) em += 0.48;
     else if (/\p{Lu}/u.test(glyph)) em += 0.78;
     else if (/\p{N}/u.test(glyph)) em += 0.64;
@@ -170,9 +175,11 @@ export function estimateCanonicalNameCardWidth(name: string | null, appearance: 
   }
 
   const fontSize = appearance === 'compact' ? 10.5 : 14;
-  // Compact cards reserve the hover collapse affordance; detailed cards also
-  // reserve the verification icon and title-row gap.
-  const chrome = appearance === 'compact' ? 44 : 76;
+  // Compact cards spend 40 px on the stripe, border and padding (the right
+  // padding holds the collapse chevron) and keep 8 px spare, because the table
+  // above only approximates the system font. Detailed cards also reserve the
+  // verification icon and title-row gap.
+  const chrome = appearance === 'compact' ? 48 : 76;
   return Math.max(metrics.cardWidth, Math.ceil(em * fontSize + chrome));
 }
 

@@ -41,6 +41,24 @@ async function savedCollapsedNames(page: import('@playwright/test').Page) {
   });
 }
 
+/**
+ * Names of the cards whose title is cut short. It compares the laid-out text with
+ * the title box, without tolerance, so a sub-pixel ellipsis counts too.
+ */
+async function truncatedTitles(cards: import('@playwright/test').Locator) {
+  return cards.evaluateAll((elements) =>
+    elements
+      .filter((card) => {
+        const title = card.querySelector('h3');
+        if (!title) return false;
+        const text = document.createRange();
+        text.selectNodeContents(title);
+        return text.getBoundingClientRect().width > title.getBoundingClientRect().width;
+      })
+      .map((card) => card.getAttribute('aria-label'))
+  );
+}
+
 test('Poster-only, card manuali, filigrane e minimappa', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
@@ -76,15 +94,28 @@ test('Poster-only, card manuali, filigrane e minimappa', async ({ page }) => {
     await expect(page.locator(`.rank-band[data-rank-watermark="${hiddenRank}"]`)).toHaveCount(0);
   }
   await expect(page.locator('.rank-band')).toHaveCount(7);
-  const compactColumns = await page.locator('.taxon-node--compact').evaluateAll((cards) => ({
-    distinctWidths: new Set(cards.map((card) => card.getAttribute('data-card-width'))).size,
-    overflowingNames: cards.filter((card) => {
-      const title = card.querySelector('h3');
-      return title ? title.scrollWidth > title.clientWidth + 1 : false;
-    }).length
-  }));
-  expect(compactColumns.distinctWidths).toBeGreaterThan(2);
-  expect(compactColumns.overflowingNames).toBe(0);
+  const distinctWidths = await page
+    .locator('.taxon-node--compact')
+    .evaluateAll((cards) => new Set(cards.map((card) => card.getAttribute('data-card-width'))).size);
+  expect(distinctWidths).toBeGreaterThan(2);
+  expect(await truncatedTitles(page.locator('.taxon-node--compact'))).toEqual([]);
+  // The collapse chevron sits on the axis the title and the branches share.
+  const chevronOffsets = await page.locator('.taxon-node--compact').evaluateAll((cards) => {
+    const viewport = document.querySelector('.react-flow__viewport')!;
+    const zoom = new DOMMatrixReadOnly(getComputedStyle(viewport).transform).m11;
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    return cards.flatMap((card) => {
+      const chevron = card.querySelector('.node-collapse svg');
+      const title = card.querySelector('h3')!;
+      // In world px, whatever the zoom.
+      return chevron ? [(middle(chevron) - middle(card)) / zoom, (middle(title) - middle(card)) / zoom] : [];
+    });
+  });
+  expect(chevronOffsets.length).toBeGreaterThan(200);
+  expect(Math.max(...chevronOffsets.map(Math.abs))).toBeLessThan(0.1);
   for (const rank of ['classe', 'ordine', 'famiglia', 'sottofamiglia', 'tribù', 'sottotribù', 'genere', 'specie']) {
     const widths = await page
       .locator(`.taxon-node--compact[data-rank="${rank}"]`)
@@ -107,6 +138,30 @@ test('Poster-only, card manuali, filigrane e minimappa', async ({ page }) => {
   await page.getByRole('button', { name: 'Mappa', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Mappa', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.react-flow__minimap')).toBeVisible();
+  // The minimap draws the cards only (no rank-band bars, no junctions), in the theme's colour.
+  const minimap = () =>
+    page.locator('.react-flow__minimap').evaluate((map) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--minimap-node)';
+      document.body.append(probe);
+      const token = getComputedStyle(probe).color;
+      probe.remove();
+      const drawn = [...map.querySelectorAll('.react-flow__minimap-node')];
+      return {
+        cards: drawn.filter((rect) => rect.classList.contains('minimap-node--taxon')).length,
+        others: drawn.filter((rect) => !rect.classList.contains('minimap-node--taxon')).length,
+        fills: [...new Set(drawn.map((rect) => getComputedStyle(rect).fill))],
+        token
+      };
+    });
+  const lightMap = await minimap();
+  expect(lightMap).toMatchObject({ others: 0, fills: [lightMap.token] });
+  expect(lightMap.cards).toBeGreaterThan(200);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const darkMap = await minimap();
+  expect(darkMap.token).not.toBe(lightMap.token);
+  expect(darkMap).toMatchObject({ others: 0, fills: [darkMap.token] });
+  await page.emulateMedia({ colorScheme: 'light' });
 
   await page.getByRole('button', { name: 'Dettagliati', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Dettagliati', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -129,15 +184,7 @@ test('Poster-only, card manuali, filigrane e minimappa', async ({ page }) => {
   await expect(page.locator('article[aria-label="Ginkgo biloba"] .taxon-node__actions')).toHaveCount(0);
   await expect(page.locator('article[aria-label="Viridiplantae"] .taxon-node__info')).toContainText('Piante verdi');
   await expect(page.locator('article[aria-label="Viridiplantae"] .taxon-node__actions')).toBeVisible();
-  expect(
-    await page.locator('.taxon-node--detailed').evaluateAll(
-      (cards) =>
-        cards.filter((card) => {
-          const title = card.querySelector('h3');
-          return title ? title.scrollWidth > title.clientWidth + 1 : false;
-        }).length
-    )
-  ).toBe(0);
+  expect(await truncatedTitles(page.locator('.taxon-node--detailed'))).toEqual([]);
 
   await page.reload();
   await waitForPoster(page);
@@ -695,6 +742,56 @@ test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async
   // A collapsed branch keeps its control, so it can be expanded again.
   await family.getByRole('button', { name: 'Espandi ramo' }).click();
   await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
+});
+
+test('passare sopra una scheda non la stacca dal suo ramo', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinaceae');
+  await page.getByRole('button', { name: /^Pinaceae famiglia/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  // Nothing selected, so the card shows its plain hover.
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
+  await expect(page.locator('.react-flow__node.is-lineage, .react-flow__node.is-focused, .is-selected')).toHaveCount(0);
+
+  const family = page.locator('article[aria-label="Pinaceae"]');
+  const look = () =>
+    family.evaluate((card) => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--border-strong)';
+      document.body.append(probe);
+      const strong = getComputedStyle(probe).color;
+      probe.remove();
+      const style = getComputedStyle(card);
+      const box = card.getBoundingClientRect();
+      return {
+        moving: card.getAnimations().length,
+        strong,
+        border: style.borderTopColor,
+        stripe: style.borderLeftColor,
+        shadow: style.boxShadow,
+        // Unblurred shadows spreading outside the card: they would cover the arm that arrives there.
+        rings: style.boxShadow.split(/,(?![^(]*\))/).filter((layer) => {
+          const [, , blur, spread] = (layer.match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
+          return blur === 0 && spread > 0;
+        }).length,
+        left: box.left,
+        top: box.top
+      };
+    });
+  await expect.poll(async () => (await look()).moving).toBe(0);
+  const idle = await look();
+  expect(idle.border).not.toBe(idle.strong);
+
+  await family.hover({ position: { x: 30, y: 12 } });
+  await expect.poll(look).toMatchObject({ moving: 0, border: idle.strong });
+  const hovered = await look();
+  expect(hovered.shadow).not.toBe(idle.shadow);
+  // The rank stripe the arm meets stays, nothing covers the arm, and the card does not lift off it.
+  expect(hovered).toMatchObject({ stripe: idle.stripe, rings: 0, left: idle.left, top: idle.top });
 });
 
 test('la ricerca si usa da tastiera e il percorso porta agli antenati', async ({ page }) => {
