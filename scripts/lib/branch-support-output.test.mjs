@@ -1,0 +1,365 @@
+// @vitest-environment node
+import { beforeAll, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import {
+  contentHashOf,
+  countsOf,
+  coverageProblems,
+  diffOutputs,
+  recordingHashOf,
+  renderCoverage,
+  renderPlan,
+  runtimeSchema,
+  serializeRecording,
+  serializeRuntime,
+  validateAudit,
+  validateRuntime
+} from './branch-support-output.mjs';
+import { majorityShare } from './anchors.mjs';
+import { buildLocalTree, displayName } from './local-tree.mjs';
+import { canonicalPlan, parsePlan } from './plan-notation.mjs';
+import { shapeOf, strokeOf } from './policy.mjs';
+import { REPO_ROOT, disableNetwork, repoJson } from './test-support.mjs';
+
+beforeAll(disableNetwork);
+
+const runtime = repoJson('src/data/branch-support.json');
+const audit = repoJson('data/opentree/branch-support.audit.json');
+const tree = buildLocalTree(repoJson('src/data/seed.json'));
+const clone = () => structuredClone(runtime);
+/** A copy of the runtime file after `edit`, with counts and hash recomputed (so only the edited rule can fail). */
+const edited = (edit) => {
+  const file = clone();
+  edit(file);
+  file.counts = countsOf(file.parents, file.clades, file.coverage);
+  file.contentSha256 = contentHashOf(file);
+  return file;
+};
+const problemsOf = (file) => validateRuntime(file, tree).join('\n');
+const pinopsida = 'legacy-0015';
+
+/** Evidence with `supporting` and `contesting` distinct studies (one tree each unless `trees` says otherwise). */
+const evidenceOf = (supporting, contesting, trees = 1) => {
+  const studies = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}_${i + 1}`);
+  const treesOf = (ids) => ids.flatMap((id) => Array.from({ length: trees }, (_, k) => `${id}@tree${k + 1}`));
+  const supportingStudies = studies('sup', supporting);
+  const contestingStudies = studies('con', contesting);
+  return {
+    supportingTrees: treesOf(supportingStudies),
+    contestingTrees: treesOf(contestingStudies).map((tree) => ({ tree })),
+    supportingStudies,
+    contestingStudies
+  };
+};
+
+describe('regola del tratto e della forma', () => {
+  // Hard-coded on purpose: the rule is the user's, not whatever strokeOf happens to return.
+  const EXPECTED = [
+    ['given', 'solid', 'dashed'],
+    ['supported', 'solid', 'dashed'],
+    ['taxonomy_only', 'dashed', 'dashed'],
+    ['no_direct_support', 'dashed', 'dashed'],
+    ['contradicted', 'dashed', 'dashed'],
+    ['unresolved_in_synth', 'dashed', 'dashed'],
+    ['untestable', 'dashed', 'dashed']
+  ];
+  it.each(EXPECTED)('%s: %s senza figli annidati, %s con un figlio annidato', (status, plain, nested) => {
+    expect(strokeOf(status, [], evidenceOf(8, 1))).toBe(plain);
+    expect(strokeOf(status, ['legacy-0015'], evidenceOf(8, 1))).toBe(nested);
+  });
+
+  // [supporting studies, contesting studies, stroke]: dashed unless the supporting studies outnumber the contesting.
+  const CONTESTED = [
+    [8, 1, 'solid'],
+    [2, 1, 'solid'],
+    [1, 1, 'dashed'],
+    [2, 2, 'dashed'],
+    [1, 7, 'dashed'],
+    [0, 1, 'dashed']
+  ];
+  it.each(CONTESTED)('contested, %i studi a favore e %i contro: %s', (supporting, contesting, stroke) => {
+    expect(strokeOf('contested', [], evidenceOf(supporting, contesting))).toBe(stroke);
+    expect(strokeOf('contested', ['legacy-0015'], evidenceOf(supporting, contesting))).toBe('dashed');
+  });
+
+  it('contano gli studi distinti, non gli alberi, e senza evidenze un contested è tratteggiato', () => {
+    // One study with three supporting trees against one contesting study is one against one.
+    expect(strokeOf('contested', [], evidenceOf(1, 1, 3))).toBe('dashed');
+    expect(strokeOf('contested', [], { ...evidenceOf(2, 1), supportingStudies: ['sup_1', 'sup_1'] })).toBe('dashed');
+    expect(strokeOf('contested', [])).toBe('dashed');
+    expect(strokeOf('supported', ['legacy-0015'], evidenceOf(9, 0))).toBe('dashed');
+    expect(strokeOf('contradicted', [], evidenceOf(9, 0))).toBe('dashed');
+  });
+
+  it('un contested a maggioranza resta tratteggiato se chi lo sostiene non campiona un figlio', () => {
+    expect(strokeOf('contested', [], { ...evidenceOf(8, 1), unsampledUnits: [] })).toBe('solid');
+    expect(strokeOf('contested', [], { ...evidenceOf(8, 1), unsampledUnits: ['legacy-0015'] })).toBe('dashed');
+  });
+
+  it('due bracci fanno una biforcazione, tre o più un pettine', () => {
+    expect(shapeOf(2)).toBe('fork');
+    expect(shapeOf(3)).toBe('rake');
+    expect(shapeOf(8)).toBe('rake');
+  });
+});
+
+describe('file di runtime', () => {
+  it('rispetta lo schema zod e tutti i controlli di coerenza, e l’audit lo descrive', () => {
+    expect(runtimeSchema.safeParse(runtime).success).toBe(true);
+    expect(validateRuntime(runtime, tree)).toEqual([]);
+    expect(validateAudit(audit, runtime)).toEqual([]);
+  });
+
+  it('resta ben sotto i 150 KB e porta soltanto ciò che l’app legge', () => {
+    const text = readFileSync(resolve(REPO_ROOT, 'src/data/branch-support.json'), 'utf8');
+    expect(Buffer.byteLength(text)).toBeLessThan(120_000);
+    // Trees, witnesses, synth nodes, anchors and full references stay in the audit.
+    expect(text).not.toMatch(
+      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits)"/
+    );
+    expect(Object.keys(runtime)).toEqual([
+      'schemaVersion',
+      'kind',
+      'generator',
+      'algorithmVersion',
+      'policy',
+      'input',
+      'provider',
+      'counts',
+      'parents',
+      'coverage',
+      'clades',
+      'studies',
+      'contentSha256'
+    ]);
+  });
+
+  it('il tratto e la forma seguono la regola in ogni snodo', () => {
+    let junctions = 0;
+    let majority = 0;
+    const visit = (junction) => {
+      junctions++;
+      expect(junction.shape).toBe(shapeOf(junction.arms.length));
+      expect(junction.stroke).toBe(strokeOf(junction.status, junction.nestedMembers, junction.evidence));
+      const { supportingStudies = [], contestingStudies = [] } = junction.evidence ?? {};
+      if (junction.status === 'contested' && junction.stroke === 'solid') {
+        majority++;
+        expect(supportingStudies.length).toBeGreaterThan(contestingStudies.length);
+      }
+      junction.arms.filter((arm) => !arm.childId).forEach(visit);
+    };
+    for (const record of Object.values(runtime.parents)) visit(record.root);
+    expect(junctions).toBe(115);
+    expect(majority).toBe(13);
+  });
+
+  it('l’audit accetta la quota di un nucleo al limite della maggioranza stretta e rifiuta 0,5', () => {
+    const withCore = (share) => {
+      const copy = structuredClone(audit);
+      const [child] = Object.values(copy.parents).flatMap((parent) =>
+        Object.values(parent.children).filter((item) => item.cores)
+      );
+      child.cores[0].share = share;
+      return validateAudit(copy, runtime);
+    };
+    expect(withCore(majorityShare(10001, 20001))).toEqual([]);
+    expect(withCore(0.5).join('\n')).toMatch(/quota 0\.5/);
+  });
+
+  it('contentSha256 esclude recordedOn ma copre tutto il resto', () => {
+    const moved = clone();
+    moved.provider.recordedOn = '2031-01-01';
+    expect(contentHashOf(moved)).toBe(runtime.contentSha256);
+    const changed = clone();
+    changed.parents[pinopsida].root.arms[1].evidence.supportingStudies.pop();
+    expect(contentHashOf(changed)).not.toBe(runtime.contentSha256);
+    const coverage = clone();
+    coverage.coverage[pinopsida].reason = 'no_ott_mapping';
+    expect(contentHashOf(coverage)).not.toBe(runtime.contentSha256);
+  });
+
+  it('recordingSha256 copre le proiezioni, non la data, le statistiche o i corpi grezzi', () => {
+    const recording = {
+      format: 'phylla-opentree-recording/1',
+      recordedOn: '2026-09-30',
+      entries: [{ key: 'k1', status: 200, rawSha256: 'a'.repeat(64), projection: { reference: 'Rossi 2020' } }],
+      sourceTrees: [{ tree: 'ot_1@tree1', collapsed: '(a*1,b*1)n1;' }],
+      requests: { node_info: { requests: 1 } }
+    };
+    const hash = recordingHashOf(recording);
+    const edit = structuredClone(recording);
+    edit.recordedOn = '2031-01-01';
+    edit.requests = {};
+    edit.entries[0].rawSha256 = 'b'.repeat(64);
+    expect(recordingHashOf(edit)).toBe(hash);
+    edit.entries[0].projection.reference = 'Rossi 2021';
+    expect(recordingHashOf(edit)).not.toBe(hash);
+    // One line per request and per source tree, and the same object when read back.
+    const text = serializeRecording(recording);
+    expect(text.split('\n').filter((line) => line.startsWith('    {"'))).toHaveLength(2);
+    expect(JSON.parse(text)).toEqual(recording);
+  });
+
+  it('il testo del file di runtime ha una riga per record e si rilegge uguale', () => {
+    const text = serializeRuntime(runtime);
+    expect(JSON.parse(text)).toEqual(runtime);
+    const records = text.split('\n').filter((line) => /^ {4}"[^"]+": \{".*\},?$/.test(line));
+    const expected = ['parents', 'coverage', 'clades', 'studies'].reduce(
+      (n, key) => n + Object.keys(runtime[key]).length,
+      0
+    );
+    expect(records).toHaveLength(expected);
+    expect(text).toBe(readFileSync(resolve(REPO_ROOT, 'src/data/branch-support.json'), 'utf8'));
+  });
+
+  it('i controlli rilevano tratto errato, studio mancante, id di snodo, marche e conteggi', () => {
+    expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].stroke = 'dashed')))).toMatch(
+      /tratto errato/
+    );
+    // #0177 is contested by one study against eight: dashing it breaks the rule.
+    expect(problemsOf(edited((file) => (file.parents['legacy-0177'].root.stroke = 'dashed')))).toMatch(
+      /legacy-0177\/root: tratto errato/
+    );
+    // The rule reads `unsampledUnits`: a supporting study that misses a child dashes the grouping.
+    expect(
+      problemsOf(edited((file) => file.parents['legacy-0177'].root.evidence.unsampledUnits.push('legacy-0178')))
+    ).toMatch(/legacy-0177\/root: tratto errato/);
+    expect(problemsOf(edited((file) => delete file.studies.ot_3073))).toMatch(/ot_3073 manca/);
+    expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].id = 'j00000000')))).toMatch(/id errato/);
+    expect(
+      problemsOf(edited((file) => (file.parents[pinopsida].children['legacy-0016'].integrity = 'entangled_nested')))
+    ).toMatch(/nestedMembers diversi/);
+    expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].status = 'given')))).toMatch(
+      /'given' fuori dalla radice/
+    );
+    expect(problemsOf(edited((file) => (file.clades['legacy-0177'].status = 'supported')))).toMatch(
+      /stato della radice diverso/
+    );
+    // Old or audit-level keys are refused by the schema.
+    expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].evidence.candidateTrees = 5)))).toMatch(
+      /schema/
+    );
+    expect(
+      problemsOf(edited((file) => (file.parents[pinopsida].children['legacy-0016'].anchoring = { leaves: 1 })))
+    ).toMatch(/schema/);
+    const counts = clone();
+    counts.counts.junctions.solid += 1;
+    counts.contentSha256 = contentHashOf(counts);
+    expect(problemsOf(counts)).toMatch(/counts/);
+    const hash = clone();
+    hash.contentSha256 = '0'.repeat(64);
+    expect(problemsOf(hash)).toMatch(/contentSha256/);
+  });
+
+  it('l’audit deve descrivere lo stesso file: piani, verdetti e copertura', () => {
+    const plan = edited((file) => file.parents['legacy-0177'].root.evidence.supportingStudies.pop());
+    expect(validateAudit({ ...audit, runtimeContentSha256: plan.contentSha256 }, plan).join('\n')).toMatch(
+      /il piano di legacy-0177 non è quello del file di runtime/
+    );
+    const clade = structuredClone(audit);
+    clade.clades['legacy-0177'].evidence.supportingStudies.pop();
+    expect(validateAudit(clade, runtime).join('\n')).toMatch(/legacy-0177: evidenze della radice diverse/);
+    const coverage = edited((file) => (file.coverage[pinopsida].reason = 'no_ott_mapping'));
+    expect(validateAudit({ ...audit, runtimeContentSha256: coverage.contentSha256 }, coverage).join('\n')).toMatch(
+      /copertura di legacy-0015/
+    );
+    const extra = structuredClone(audit);
+    extra.coverage['legacy-9999'] = { status: 'complete', reason: 'local_clade', evidence: {} };
+    expect(validateAudit(extra, runtime).join('\n')).toMatch(/genitori assenti dal file di runtime: legacy-9999/);
+  });
+
+  it('l’audit decide unverified_species: tutte le specie mancanti solo nelle liste di nomi, e nessuna se parziale', () => {
+    const ginkgo = 'legacy-0013';
+    const verified = structuredClone(audit);
+    verified.coverage[ginkgo].evidence.unverifiedMissing = 102;
+    expect(validateAudit(verified, runtime).join('\n')).toMatch(/legacy-0013: unverified_species con mancanti/);
+    const rosales = 'legacy-0203';
+    const unverified = structuredClone(audit);
+    unverified.coverage[rosales].evidence.unverifiedMissing = unverified.coverage[rosales].evidence.missing;
+    expect(validateAudit(unverified, runtime).join('\n')).toMatch(/legacy-0203: partial con mancanti/);
+  });
+
+  it('diffOutputs elenca i genitori cambiati con il piano prima e dopo, e le coperture cambiate', () => {
+    const next = clone();
+    next.parents[pinopsida].root.arms[1].status = 'contested';
+    next.parents[pinopsida].root.arms[1].stroke = 'dashed';
+    next.coverage['legacy-0203'] = { ...next.coverage['legacy-0203'], represented: 4 };
+    const lines = diffOutputs(runtime, next, tree);
+    expect(lines[0]).toBe(`genitore ${pinopsida}:`);
+    expect(lines[1]).toContain('(Araucariales, Cupressales)[supported]');
+    expect(lines[2]).toContain('(Araucariales, Cupressales)~[contested]');
+    expect(lines).toContain('copertura legacy-0203 (Rosales): partial 3/9 family → partial 4/9 family');
+    expect(diffOutputs(runtime, clone(), tree)).toEqual([]);
+  });
+
+  it('renderPlan usa la notazione dei piani', () => {
+    expect(renderPlan(runtime.parents[pinopsida], tree)).toBe(
+      'Pinopsida = (Pinales, (Araucariales, Cupressales)[supported])[given]'
+    );
+    // The root of an anonymous clade carries the clade's evidence, contesting studies included.
+    expect(renderPlan(runtime.parents['legacy-0177'], tree)).toBe(
+      '#0177 = (clade COM, clade azotofissatore)[contested: ot_2116]'
+    );
+    const names = [...tree.nodeById.keys()].map((id) => displayName(tree, id));
+    const parsed = parsePlan('{Crassula ovata, Crassula undulatifolia?, Crassula arborescens}[given]', names);
+    expect(canonicalPlan(parsed)).toBe('{Crassula arborescens, Crassula ovata, Crassula undulatifolia?}[given]');
+    const nested = parsePlan('(eurosidi I (fabidi)^, eurosidi II (malvidi)^)~[contested: ot_311 ot_1417]', names);
+    expect(canonicalPlan(nested)).toBe('(eurosidi I (fabidi)^, eurosidi II (malvidi)^)~[contested: ot_1417 ot_311]');
+  });
+});
+
+describe('invarianti della copertura', () => {
+  const rosales = 'legacy-0203';
+  const check = (id, entry) => coverageProblems(id, entry, tree).join('\n');
+
+  it('il file li rispetta tutti', () => {
+    for (const [id, entry] of Object.entries(runtime.coverage))
+      expect(coverageProblems(id, entry, tree), id).toEqual([]);
+    expect(renderCoverage(runtime.coverage[rosales])).toBe('partial 3/9 family');
+    expect(renderCoverage(runtime.coverage['legacy-0035'])).toBe('complete (local_clade)');
+  });
+
+  it('represented ≤ total, e complete se e solo se represented = total', () => {
+    const base = runtime.coverage[rosales];
+    expect(check(rosales, { ...base, represented: 10 })).toMatch(/represented > total/);
+    expect(check(rosales, { ...base, status: 'complete' })).toMatch(/complete se e solo se/);
+    const full = { status: 'partial', represented: 9, total: 9, childRank: 'family' };
+    expect(check(rosales, full)).toMatch(/complete se e solo se/);
+  });
+
+  it('un clade anonimo è completo per local_clade, e local_clade vale solo per lui', () => {
+    expect(check('legacy-0035', { status: 'partial', represented: 1, total: 2, childRank: 'order' })).toMatch(
+      /clade anonimo/
+    );
+    expect(check(rosales, { status: 'complete', reason: 'local_clade' })).toMatch(/'local_clade' su un nodo nominato/);
+  });
+
+  it('stati non misurati con ragione e senza numeri; esempi ed elenchi coerenti', () => {
+    expect(check(rosales, { status: 'unknown' })).toMatch(/senza reason/);
+    expect(check(rosales, { status: 'not_applicable', reason: 'no_ott_mapping' })).toMatch(/figli infraspecifici/);
+    const base = runtime.coverage[rosales];
+    expect(check(rosales, { ...base, missingExamples: base.missingExamples.slice(0, 2) })).toMatch(/missingExamples/);
+    expect(check(rosales, { ...base, outsideChildIds: ['legacy-0001'] })).toMatch(/non sono figli/);
+    expect(check(rosales, { ...base, outsideChildIds: ['legacy-0204'], excludedChildIds: ['legacy-0204'] })).toMatch(
+      /in più elenchi/
+    );
+    expect(check(rosales, { ...base, ranks: { family: 9 } })).toMatch(/ranks solo se misti/);
+    expect(check(rosales, { ...base, childRank: 'genus', ranks: { family: 8, genus: 1 } })).toMatch(/rango prevalente/);
+    // A child without any OTT taxon may be the missing one: partial only when even then the count falls short.
+    const crassula = 'legacy-0164';
+    const entry = { ...runtime.coverage[crassula] };
+    expect(check(crassula, { ...entry, total: 3, missingExamples: ['x'] })).toMatch(/partial richiede/);
+    expect(check(crassula, { ...entry, status: 'unknown', reason: 'unverified_species', total: 3 })).toMatch(
+      /unverified_species richiede/
+    );
+  });
+
+  it('unverified_species porta i numeri del conto, come unmatched_children', () => {
+    const ginkgo = 'legacy-0013';
+    expect(check(ginkgo, runtime.coverage[ginkgo])).toBe('');
+    expect(renderCoverage(runtime.coverage[ginkgo])).toBe('unknown 1/104 species (unverified_species)');
+    expect(check(ginkgo, { status: 'unknown', reason: 'unverified_species' })).toMatch(/vanno insieme/);
+    expect(check(ginkgo, { ...runtime.coverage[ginkgo], represented: 104 })).toMatch(/complete se e solo se/);
+  });
+});

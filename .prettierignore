@@ -8,3 +8,4 @@ data
 src/data
 public
 *.md
+scripts/lib/__fixtures__

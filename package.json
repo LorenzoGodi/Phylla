@@ -15,6 +15,8 @@
     "format:check": "prettier --check .",
     "migrate": "node scripts/migrate-legacy.mjs",
     "review:scientific": "node scripts/review-scientific-data.mjs && node scripts/migrate-legacy.mjs",
+    "review:branch-support": "node scripts/review-branch-support.mjs --mode=record",
+    "check:branch-support": "node scripts/review-branch-support.mjs --mode=replay --check",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test"
