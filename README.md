@@ -95,6 +95,10 @@ canonico più lungo che contiene.
 
 Le biforcazioni ortogonali occupano corsie neutre calcolate fra le colonne:
 procedono sempre verso destra e non attraversano blocchi o fasce colorate.
+Ogni biforcazione sta nella corsia subito prima della colonna del suo figlio più
+vicino, e non conta come livello: i cladi senza rango si allineano per
+annidamento, anche quando fra loro e il genitore c'è una politomia o un clade
+anonimo.
 La staffa di una diramazione è continua quando il gruppo di figli è completo;
 diventa tratteggiata quando nell'albero sono rappresentati solo alcuni figli o
 la copertura non è dimostrata, mentre il tratto entrante da sinistra resta

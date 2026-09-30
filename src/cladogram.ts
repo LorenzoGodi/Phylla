@@ -581,6 +581,12 @@ export function createAlignedIndex(ranks: RankDefinition[]): (node: ScientificNo
  * Independent junctions may share a lane; sequential junctions use ordered,
  * symmetric lanes centred inside their corridor.
  *
+ * Flexible cards take backbone columns by how many flexible cards lie above
+ * them in the same backbone region; junctions do not count, so the cards below
+ * one fork line up. Each junction sits in the corridor just before the first
+ * column that holds one of its cards (the rank column when they are all
+ * aligned), next to its children rather than to its parent.
+ *
  * A flexible node never targets a column at or before its nearest aligned
  * ancestor, so collapsing or filtering a clade cannot pull its bracket to the
  * left of the card it hangs from. Flexible nodes below the last formal rank
@@ -697,46 +703,89 @@ export function calculateCladogramGeometry(input: {
   };
   roots.forEach((root) => resolveTargetRank(root.id));
 
+  // The parent of a flexible node when it is flexible too and targets the same
+  // rank, so both are laid out in the same backbone region.
+  const flexibleParentOf = (id: string): string | undefined => {
+    const parentId = parent.get(id);
+    if (!parentId || alignedIndex(nodeById.get(id)!) != null || alignedIndex(nodeById.get(parentId)!) != null) {
+      return undefined;
+    }
+    return resolveTargetRank(parentId) === resolveTargetRank(id) ? parentId : undefined;
+  };
+
+  // Backbone column of a flexible card: how many flexible cards lie above it in
+  // the same backbone region (see flexibleParentOf). Only cards open a column: a
+  // junction draws a fork, not a level of nesting, so the cards below a fork
+  // line up however it is drawn. A junction's own depth is the column its cards
+  // take.
   const flexibleDepth = new Map<string, number>();
   const depthOf = (id: string): number => {
     const cached = flexibleDepth.get(id);
     if (cached != null) return cached;
-    const node = nodeById.get(id)!;
-    if (alignedIndex(node) != null) {
-      flexibleDepth.set(id, -1);
-      return -1;
-    }
-    const parentId = parent.get(id);
-    const parentNode = parentId ? nodeById.get(parentId) : undefined;
-    const depth =
-      parentId &&
-      parentNode &&
-      alignedIndex(parentNode) == null &&
-      resolveTargetRank(parentId) === resolveTargetRank(id)
-        ? depthOf(parentId) + 1
-        : 0;
+    const parentId = flexibleParentOf(id);
+    const depth = parentId ? depthOf(parentId) + (nodeById.get(parentId)!.kind === 'branch' ? 0 : 1) : 0;
     flexibleDepth.set(id, depth);
     return depth;
   };
-  input.nodes.forEach((node) => depthOf(node.id));
 
-  interface CorridorSlot {
+  // A junction sits in the corridor just before the first column that holds
+  // one of its cards, reached through junctions of the same target, or before
+  // the rank column when they are all aligned: every fork is drawn next to its
+  // children rather than next to its parent.
+  interface JunctionSlot {
+    /** Depth of the card column the junction's corridor precedes. */
+    beforeCardDepth: number | 'rank';
+    /** Junctions nested below it in the same corridor: outer ones take the lanes on the left. */
+    height: number;
+  }
+  const junctionSlot = new Map<string, JunctionSlot>();
+  const slotOf = (id: string): JunctionSlot => {
+    const cached = junctionSlot.get(id);
+    if (cached) return cached;
+    const sameTarget = (children.get(id) ?? []).filter((childId) => flexibleParentOf(childId) === id);
+    const junctionChildren = sameTarget.filter((childId) => nodeById.get(childId)!.kind === 'branch').map(slotOf);
+    const cardDepths = [
+      ...sameTarget.filter((childId) => nodeById.get(childId)!.kind !== 'branch').map(depthOf),
+      ...junctionChildren.flatMap((child) => (child.beforeCardDepth === 'rank' ? [] : [child.beforeCardDepth]))
+    ];
+    const beforeCardDepth = cardDepths.length ? Math.min(...cardDepths) : 'rank';
+    const nested = junctionChildren.filter((child) => child.beforeCardDepth === beforeCardDepth);
+    const slot: JunctionSlot = {
+      beforeCardDepth,
+      height: nested.length ? 1 + Math.max(...nested.map((child) => child.height)) : 0
+    };
+    junctionSlot.set(id, slot);
+    return slot;
+  };
+
+  interface CardSlot {
     depth: number;
-    kind: 'card' | 'junction';
     nodeIds: string[];
   }
-  const corridorSlots = new Map<number, Map<string, CorridorSlot>>();
+  interface JunctionGroup extends JunctionSlot {
+    nodeIds: string[];
+  }
+  const cardSlots = new Map<number, Map<number, CardSlot>>();
+  const junctionGroups = new Map<number, Map<string, JunctionGroup>>();
   for (const node of input.nodes) {
     if (alignedIndex(node) != null) continue;
     const target = resolveTargetRank(node.id);
+    if (node.kind === 'branch') {
+      const slot = slotOf(node.id);
+      const key = `${slot.beforeCardDepth}:${slot.height}`;
+      const byKey = junctionGroups.get(target) ?? new Map<string, JunctionGroup>();
+      const group = byKey.get(key) ?? { ...slot, nodeIds: [] };
+      group.nodeIds.push(node.id);
+      byKey.set(key, group);
+      junctionGroups.set(target, byKey);
+      continue;
+    }
     const depth = depthOf(node.id);
-    const kind = node.kind === 'branch' ? 'junction' : 'card';
-    const key = `${depth}:${kind}`;
-    const byKey = corridorSlots.get(target) ?? new Map<string, CorridorSlot>();
-    const slot = byKey.get(key) ?? { depth, kind, nodeIds: [] };
+    const byDepth = cardSlots.get(target) ?? new Map<number, CardSlot>();
+    const slot = byDepth.get(depth) ?? { depth, nodeIds: [] };
     slot.nodeIds.push(node.id);
-    byKey.set(key, slot);
-    corridorSlots.set(target, byKey);
+    byDepth.set(depth, slot);
+    cardSlots.set(target, byDepth);
   }
 
   const positionsX = new Map<string, number>();
@@ -796,13 +845,13 @@ export function calculateCladogramGeometry(input: {
     occupiedRight = column.right;
   };
 
-  const placeJunctionGroup = (slots: CorridorSlot[], beforeRankKey: string, left: number): number => {
-    if (!slots.length) return left + metrics.minimumGutter;
-    const laneXs = slots.map((_, index) => left + metrics.corridorMargin + index * metrics.corridorLanePitch);
-    const right = left + metrics.corridorMargin * 2 + Math.max(0, slots.length - 1) * metrics.corridorLanePitch;
-    const junctionIds = slots.flatMap((slot) => slot.nodeIds);
-    slots.forEach((slot, index) => {
-      for (const nodeId of slot.nodeIds) positionsX.set(nodeId, laneXs[index] - CLADOGRAM_JUNCTION_SIZE);
+  const placeJunctionGroup = (groups: JunctionGroup[], beforeRankKey: string, left: number): number => {
+    if (!groups.length) return left + metrics.minimumGutter;
+    const laneXs = groups.map((_, index) => left + metrics.corridorMargin + index * metrics.corridorLanePitch);
+    const right = left + metrics.corridorMargin * 2 + Math.max(0, groups.length - 1) * metrics.corridorLanePitch;
+    const junctionIds = groups.flatMap((group) => group.nodeIds);
+    groups.forEach((group, index) => {
+      for (const nodeId of group.nodeIds) positionsX.set(nodeId, laneXs[index] - CLADOGRAM_JUNCTION_SIZE);
     });
     junctionCorridors.push({
       id: `corridor:${beforeRankKey}:${junctionCorridors.length}`,
@@ -828,17 +877,12 @@ export function calculateCladogramGeometry(input: {
   };
   for (const rank of [...alignedRanks, trailingRank]) {
     const rankNodeIds = input.nodes.filter((node) => alignedIndex(node) === rank.index).map((node) => node.id);
-    const slots = [...(corridorSlots.get(rank.index)?.values() ?? [])].sort(
-      (a, b) => a.depth - b.depth || (a.kind === b.kind ? 0 : a.kind === 'card' ? -1 : 1)
-    );
-    let pendingJunctions: CorridorSlot[] = [];
+    const groups = [...(junctionGroups.get(rank.index)?.values() ?? [])];
+    const junctionsBefore = (depth: JunctionSlot['beforeCardDepth']) =>
+      groups.filter((group) => group.beforeCardDepth === depth).sort((a, b) => b.height - a.height);
+    const slots = [...(cardSlots.get(rank.index)?.values() ?? [])].sort((a, b) => a.depth - b.depth);
     for (const slot of slots) {
-      if (slot.kind === 'junction') {
-        pendingJunctions.push(slot);
-        continue;
-      }
-      occupiedRight = placeJunctionGroup(pendingJunctions, rank.key, occupiedRight);
-      pendingJunctions = [];
+      occupiedRight = placeJunctionGroup(junctionsBefore(slot.depth), rank.key, occupiedRight);
       placeCardColumn({
         key: `backbone-${neutralBandCounter++}`,
         rankKey: null,
@@ -847,8 +891,9 @@ export function calculateCladogramGeometry(input: {
         visible: false
       });
     }
-    if (pendingJunctions.length || rankNodeIds.length) {
-      occupiedRight = placeJunctionGroup(pendingJunctions, rank.key, occupiedRight);
+    const rankJunctions = junctionsBefore('rank');
+    if (rankJunctions.length || rankNodeIds.length) {
+      occupiedRight = placeJunctionGroup(rankJunctions, rank.key, occupiedRight);
     }
 
     if (rankNodeIds.length) {

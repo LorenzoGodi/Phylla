@@ -6,6 +6,7 @@ import {
   CladogramLayoutError,
   cladogramNodeHeight,
   cladogramNodeWidth,
+  createAlignedIndex,
   describeFork,
   describeLayoutIssue,
   estimateCanonicalNameCardWidth,
@@ -466,36 +467,120 @@ describe('cladogramma planare', () => {
   });
 
   it('mantiene gli invarianti con ogni ramo compresso, ogni filtro di rango ed entrambe le apparenze', () => {
-    const { children } = buildRelations(activePlacements(seed.placements));
-    const collapsible = seed.nodes.filter((node) => node.kind !== 'branch' && children.has(node.id));
-    const scenarios: Array<{ collapsedIds: string[]; rankFilter: string | null }> = [
-      { collapsedIds: [], rankFilter: null },
-      ...collapsible.map((node) => ({ collapsedIds: [node.id], rankFilter: null })),
-      ...seed.ranks.map((rank) => ({ collapsedIds: [], rankFilter: rank.key }))
-    ];
-    expect(collapsible.length).toBeGreaterThan(200);
-
-    for (const scenario of scenarios)
-      for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
-        const label = `${appearance} · ${JSON.stringify(scenario)}`;
-        const { visual, layout } = layoutScenario(scenario, appearance);
-        const degree = new Map<string, number>();
-        for (const placement of visual.placements)
-          degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
-        expect(Math.max(0, ...degree.values()), label).toBeLessThanOrEqual(2);
-        expect(Object.keys(layout.positions), label).toHaveLength(visual.nodes.length);
-        expectRightward(layout, visual, label);
-        expectForksMeet(layout, visual, label);
-        for (const position of Object.values(layout.positions)) {
-          expect(Number.isFinite(position.x) && Number.isFinite(position.y), label).toBe(true);
-        }
+    expect(collapsibleTaxa().length).toBeGreaterThan(200);
+    for (const { label, visual, layout } of sweepLayouts()) {
+      const degree = new Map<string, number>();
+      for (const placement of visual.placements)
+        degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
+      expect(Math.max(0, ...degree.values()), label).toBeLessThanOrEqual(2);
+      expect(Object.keys(layout.positions), label).toHaveLength(visual.nodes.length);
+      expectRightward(layout, visual, label);
+      expectForksMeet(layout, visual, label);
+      for (const position of Object.values(layout.positions)) {
+        expect(Number.isFinite(position.x) && Number.isFinite(position.y), label).toBe(true);
       }
+    }
 
     const collapsed = seed.nodes.find((node) => node.canonicalName === 'Gimnosperme')!;
     const { layout: collapsedLayout } = layoutScenario({ collapsedIds: [collapsed.id], rankFilter: null }, 'compact');
     expect(collapsedLayout.positions[collapsed.id].x).toBeLessThan(
       collapsedLayout.occupiedColumns.find((column) => column.rankKey != null)!.left
     );
+  });
+
+  it('nessuna colonna di blocchi fra una biforcazione e il figlio più vicino', () => {
+    let forks = 0;
+    for (const { label, visual, layout } of sweepLayouts()) {
+      forks += expectForksBesideChildren(layout, visual, label);
+      expectAlignedForksInOneCorridor(layout, visual, label);
+    }
+    // Not vacuous: more forks than layouts, however polytomies are drawn.
+    expect(forks).toBeGreaterThan(sweepLayouts().length);
+
+    // The sister pairs among the orders fork in the corridor right before the
+    // ORDINE column, not next to the class or clade they hang from.
+    const visualParent = new Map(binary.placements.map((placement) => [placement.childId, placement.parentId]));
+    const forkOf = (first: string, second: string) => {
+      const [a, b] = [first, second].map((name) => {
+        const node = binary.nodes.find((candidate) => candidate.canonicalName === name)!;
+        return visualParent.get(node.id)!;
+      });
+      expect(a, `${first}, ${second}`).toBe(b);
+      return a;
+    };
+    const sisterForks = [
+      forkOf('Araucariales', 'Cupressales'),
+      forkOf('Canellales', 'Piperales'),
+      forkOf('Laurales', 'Magnoliales'),
+      forkOf('Dioscoreales', 'Pandanales'),
+      forkOf('Commelinales', 'Zingiberales')
+    ];
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = geometryFor(appearance);
+      const orderColumn = layout.occupiedColumns.find((column) => column.rankKey === 'ordine')!;
+      for (const fork of sisterForks) {
+        const corridor = layout.junctionCorridors.find((candidate) => candidate.junctionIds.includes(fork));
+        expect(corridor?.right, `${appearance} · ${fork}`).toBe(orderColumn.left);
+      }
+    }
+  });
+
+  it('allinea i figli di una stessa diramazione: le biforcazioni non contano come livelli', () => {
+    const cladeNames = ['magnoliidi', 'monocotiledoni', 'eudicotiledoni'];
+    let aligned = 0;
+    for (const { label, visual, layout } of sweepLayouts()) {
+      expectCardsAtTheirLevel(layout, visual, label);
+      // mesangiosperme's unresolved polytomy: its three clades share one column,
+      // and every junction of its fork sits before it.
+      const clades = cladeNames.map((name) => visual.nodes.find((node) => node.canonicalName === name));
+      if (clades.some((clade) => !clade)) continue;
+      aligned += 1;
+      expect(new Set(clades.map((clade) => layout.positions[clade!.id].x)).size, label).toBe(1);
+      const column = layout.occupiedColumns.find((candidate) => candidate.nodeIds.includes(clades[0]!.id))!;
+      const mesangiosperms = visual.nodes.find((node) => node.canonicalName === 'mesangiosperme')!;
+      const rungs = visual.nodes.filter((node) => node.visualOriginId === mesangiosperms.id);
+      expect(rungs.length, label).toBeGreaterThan(0);
+      for (const rung of rungs) expect(laneOf(rung, layout), `${label} · ${rung.id}`).toBeLessThan(column.left);
+    }
+    expect(aligned).toBeGreaterThan(300);
+
+    // In the full tree those junctions take consecutive lanes of one corridor.
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = geometryFor(appearance);
+      const mesangiosperms = binary.nodes.find((node) => node.canonicalName === 'mesangiosperme')!;
+      const lanes = binary.nodes
+        .filter((node) => node.visualOriginId === mesangiosperms.id)
+        .map((node) => laneOf(node, layout))
+        .sort((a, b) => a - b);
+      expect(lanes.length, appearance).toBeGreaterThan(0);
+      for (let index = 1; index < lanes.length; index += 1) {
+        expect(lanes[index] - lanes[index - 1], appearance).toBeCloseTo(layout.metrics.corridorLanePitch, 6);
+      }
+    }
+  });
+
+  it('tiene in un solo corridoio ogni scala di figli allineati, anche con catene di cladi senza rango', () => {
+    for (const length of [3, 8]) {
+      const { nodes, placements } = withUnrankedChain(length);
+      const visual = buildBinaryCladogram(nodes, placements);
+      for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+        const label = `${length} cladi · ${appearance}`;
+        const layout = calculateCladogramGeometry({
+          appearance,
+          nodes: visual.nodes,
+          placements: visual.placements,
+          ranks: seed.ranks
+        });
+        // The chain adds its columns before FAMIGLIA to every row, but the
+        // ladders of unrelated orders stay whole in the corridor before it.
+        const checked = expectAlignedForksInOneCorridor(layout, visual, label);
+        expect(checked, label).toEqual(expect.arrayContaining(['Asparagales', 'Cupressales', 'Ericales', 'Rosales']));
+        expectForksBesideChildren(layout, visual, label);
+        expectCardsAtTheirLevel(layout, visual, label);
+        expectRightward(layout, visual, label);
+        expectForksMeet(layout, visual, label);
+      }
+    }
   });
 
   it('tiene un clade compresso sotto Angiosperme fra CLASSE e ORDINE, alla stessa x', () => {
@@ -905,6 +990,163 @@ function layoutScenario(
     ranks: seed.ranks
   });
   return { visual, layout };
+}
+
+let sweep: Array<{ label: string; visual: BinaryCladogram; layout: CladogramGeometry }> | undefined;
+
+/** The seed taxa with children, which the sweep collapses one at a time. */
+function collapsibleTaxa() {
+  const { children } = buildRelations(activePlacements(seed.placements));
+  return seed.nodes.filter((node) => node.kind !== 'branch' && children.has(node.id));
+}
+
+/** Every collapsible taxon collapsed on its own, and every rank filter, in both appearances. */
+function sweepLayouts() {
+  if (sweep) return sweep;
+  const scenarios: Array<{ collapsedIds: string[]; rankFilter: string | null }> = [
+    { collapsedIds: [], rankFilter: null },
+    ...collapsibleTaxa().map((node) => ({ collapsedIds: [node.id], rankFilter: null })),
+    ...seed.ranks.map((rank) => ({ collapsedIds: [], rankFilter: rank.key }))
+  ];
+  sweep = scenarios.flatMap((scenario) =>
+    (['compact', 'detailed'] satisfies NodeAppearance[]).map((appearance) => ({
+      label: `${appearance} · ${JSON.stringify(scenario)}`,
+      ...layoutScenario(scenario, appearance)
+    }))
+  );
+  return sweep;
+}
+
+/**
+ * The seed with `length` unranked clades between Pinales and Pinaceae, as a
+ * lineage imported from a source can bring them.
+ */
+function withUnrankedChain(length: number): { nodes: ScientificNode[]; placements: Placement[] } {
+  const pinales = seed.nodes.find((node) => node.canonicalName === 'Pinales')!;
+  const pinaceae = seed.nodes.find((node) => node.canonicalName === 'Pinaceae')!;
+  const clades: ScientificNode[] = Array.from({ length }, (_, index) => ({
+    ...pinales,
+    id: `catena-${index}`,
+    kind: 'clade',
+    rank: 'clade',
+    canonicalName: `Cladus${index}idae`
+  }));
+  const placements: Placement[] = [
+    ...activePlacements(seed.placements).map((placement) =>
+      placement.childId === pinaceae.id ? { ...placement, parentId: clades.at(-1)!.id } : placement
+    ),
+    ...clades.map((clade, index) => ({
+      id: `catena-collocazione-${index}`,
+      childId: clade.id,
+      parentId: index ? clades[index - 1].id : pinales.id,
+      order: 0,
+      status: 'active' as const,
+      sourceIds: [],
+      createdAt: pinales.createdAt
+    }))
+  ];
+  return { nodes: [...seed.nodes, ...clades], placements };
+}
+
+/** The x of a junction's lane, where its incoming branch ends and its arms start. */
+function laneOf(node: ScientificNode, layout: CladogramGeometry) {
+  return layout.positions[node.id].x + cladogramNodeWidth(node, layout.metrics, layout.nodeWidths);
+}
+
+/**
+ * Every fork is drawn next to its children: no column of cards lies between a
+ * junction's lane and its nearest child. Returns the number of forks checked.
+ */
+function expectForksBesideChildren(layout: CladogramGeometry, visual: BinaryCladogram, label: string): number {
+  const childXs = new Map<string, number[]>();
+  for (const placement of visual.placements) {
+    childXs.set(placement.parentId, [
+      ...(childXs.get(placement.parentId) ?? []),
+      layout.positions[placement.childId].x
+    ]);
+  }
+  let forks = 0;
+  for (const junction of visual.nodes.filter((node) => node.kind === 'branch')) {
+    const xs = childXs.get(junction.id);
+    if (!xs) continue;
+    const lane = laneOf(junction, layout);
+    const nearest = Math.min(...xs);
+    const between = layout.occupiedColumns.filter((column) => column.left > lane && column.right < nearest);
+    expect(
+      between.map((column) => column.key),
+      `${label} · ${junction.id}`
+    ).toEqual([]);
+    forks += 1;
+  }
+  return forks;
+}
+
+/**
+ * The junctions that draw one taxon's fork share a corridor when all of its
+ * children are aligned, whatever else widens the tree. Returns the forks checked.
+ */
+function expectAlignedForksInOneCorridor(layout: CladogramGeometry, visual: BinaryCladogram, label: string): string[] {
+  const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+  const aligned = createAlignedIndex(seed.ranks);
+  const corridorOf = new Map(
+    layout.junctionCorridors.flatMap((corridor) => corridor.junctionIds.map((id) => [id, corridor.id] as const))
+  );
+  const forks = new Map<string, Set<string>>();
+  for (const node of visual.nodes) {
+    if (node.kind !== 'branch') continue;
+    const origin = node.visualOriginId ?? node.id;
+    forks.set(origin, (forks.get(origin) ?? new Set<string>()).add(node.id));
+  }
+  const checked: string[] = [];
+  for (const [origin, junctionIds] of forks) {
+    const children = visual.placements
+      .filter((placement) => junctionIds.has(placement.parentId) && !junctionIds.has(placement.childId))
+      .map((placement) => visualNodeById.get(placement.childId)!);
+    if (!children.length || children.some((child) => aligned(child) == null)) continue;
+    const name = visualNodeById.get(origin)?.canonicalName ?? origin;
+    expect(new Set([...junctionIds].map((id) => corridorOf.get(id))).size, `${label} · ${name}`).toBe(1);
+    checked.push(name);
+  }
+  return checked;
+}
+
+/**
+ * Junctions draw forks, not levels of nesting, whether they are drawn for a
+ * polytomy or stand for an anonymous clade: an unranked card sits in the
+ * backbone column of its level, the number of unranked cards above it in the
+ * region before its rank column. Siblings and cousins of one level line up.
+ */
+function expectCardsAtTheirLevel(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {
+  const visualNodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+  const visualParent = new Map(visual.placements.map((placement) => [placement.childId, placement.parentId]));
+  const aligned = createAlignedIndex(seed.ranks);
+  // A backbone column's index sits half a rank before the column it leads to.
+  const regionOf = new Map(
+    layout.occupiedColumns.flatMap((column) => column.nodeIds.map((id) => [id, column.index] as const))
+  );
+  const xsByLevel = new Map<number, Map<number, Set<number>>>();
+  for (const node of visual.nodes) {
+    if (node.kind === 'branch' || aligned(node) != null) continue;
+    const region = regionOf.get(node.id)!;
+    let level = 0;
+    for (let id = visualParent.get(node.id); id; id = visualParent.get(id)) {
+      const ancestor = visualNodeById.get(id)!;
+      if (ancestor.kind === 'branch') continue;
+      if (aligned(ancestor) != null || regionOf.get(id) !== region) break;
+      level += 1;
+    }
+    const levels = xsByLevel.get(region) ?? new Map<number, Set<number>>();
+    levels.set(level, (levels.get(level) ?? new Set<number>()).add(layout.positions[node.id].x));
+    xsByLevel.set(region, levels);
+  }
+  for (const [region, levels] of xsByLevel) {
+    const before = `prima di ${seed.ranks.find((rank) => rank.index === region + 0.5)?.key ?? TRAILING_RANK_KEY}`;
+    const columns = [...levels].sort(([a], [b]) => a - b);
+    for (const [level, xs] of columns) expect(xs.size, `${label} · ${before} · livello ${level}`).toBe(1);
+    for (let index = 1; index < columns.length; index += 1) {
+      expect([...columns[index][1]][0], `${label} · ${before}`).toBeGreaterThan([...columns[index - 1][1]][0]);
+    }
+  }
 }
 
 function expectRightward(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {

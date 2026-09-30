@@ -358,6 +358,71 @@ test('ogni biforcazione si chiude e i rami toccano i bordi delle schede', async 
   await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
 });
 
+/**
+ * How the rendered forks sit, read like `detachedBranches`: the forks with no arm
+ * leaving their lane, the forks with a card between their lane and their nearest
+ * child, and the x of each named card.
+ */
+async function forkPlacement(page: import('@playwright/test').Page, names: string[]) {
+  return page.evaluate((names) => {
+    const cards: Array<{ name: string; left: number; right: number }> = [];
+    const lanes: Array<[number, number]> = [];
+    for (const wrapper of document.querySelectorAll<HTMLElement>('.react-flow__node-phylla')) {
+      const match = /translate\(\s*(-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)/.exec(wrapper.style.transform);
+      if (!match) continue;
+      const [x, y] = [Number(match[1]), Number(match[2])];
+      const card = wrapper.querySelector<HTMLElement>('article.taxon-node');
+      if (card) cards.push({ name: card.getAttribute('aria-label') ?? '', left: x, right: x + card.offsetWidth });
+      else {
+        const junction = wrapper.querySelector<HTMLElement>('.branch-node')!;
+        lanes.push([x + junction.offsetWidth, y + junction.offsetHeight / 2]);
+      }
+    }
+    const edges = [...document.querySelectorAll('.react-flow__edge-path')].map(
+      (path) => (path.getAttribute('d') ?? '').match(/-?[\d.]+(?:e[-+]?\d+)?/gi)?.map(Number) ?? []
+    );
+    // The x where each arm of a fork ends, at its child's left border.
+    const armEnds = lanes.map(([laneX, laneY]) =>
+      edges
+        .filter((numbers) => Math.hypot(numbers[0] - laneX, numbers[1] - laneY) < 0.01)
+        .map((numbers) => numbers.at(-2)!)
+    );
+    return {
+      forks: lanes.length,
+      armless: armEnds.filter((ends) => !ends.length).length,
+      farForks: lanes.filter(([laneX], index) => {
+        const ends = armEnds[index];
+        if (!ends.length) return false;
+        const nearest = Math.min(...ends);
+        return cards.some((card) => card.left > laneX && card.right < nearest);
+      }).length,
+      xs: names.map((name) => cards.find((card) => card.name === name)?.left)
+    };
+  }, names);
+}
+
+test('le biforcazioni stanno accanto ai figli e i cladi fratelli si allineano', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // mesangiosperme's unresolved polytomy: its three clades share one column.
+  const clades = ['magnoliidi', 'monocotiledoni', 'eudicotiledoni'];
+  for (const appearance of ['Compatti', 'Dettagliati']) {
+    if (appearance === 'Dettagliati') {
+      await page.getByRole('button', { name: appearance, exact: true }).click();
+      await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+      await expect.poll(() => page.locator('.taxon-node--detailed').count(), { timeout: 20_000 }).toBeGreaterThan(200);
+    }
+    await expect
+      .poll(async () => {
+        const { forks, armless, farForks, xs } = await forkPlacement(page, clades);
+        return { forks: forks > 0, armless, farForks, aligned: xs.every((x) => x !== undefined && x === xs[0]) };
+      })
+      .toEqual({ forks: true, armless: 0, farForks: 0, aligned: true });
+  }
+});
+
 test('il percorso resta sopra i rami attenuati e gli override restano ambra da lontano', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
