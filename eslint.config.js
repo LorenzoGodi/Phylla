@@ -24,5 +24,15 @@ export default tseslint.config(
       // The codebase idiomatically uses `cond ? a() : b()` and `cond && a()` as statements.
       '@typescript-eslint/no-unused-expressions': ['error', { allowShortCircuit: true, allowTernary: true }]
     }
+  },
+  {
+    // Node scripts (data pipelines and their tests).
+    files: ['scripts/**/*.mjs'],
+    extends: [js.configs.recommended],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: { ...globals.node }
+    }
   }
 );

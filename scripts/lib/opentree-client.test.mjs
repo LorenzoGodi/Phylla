@@ -1,0 +1,357 @@
+// @vitest-environment node
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  BudgetError,
+  HttpStatusError,
+  NetworkError,
+  PinMismatchError,
+  ReplayMissError,
+  UnknownIdsError,
+  createDevCache
+} from './http.mjs';
+import { createClient, createRecorder, requestKey } from './opentree-client.mjs';
+import { shortLabelOf } from './stages.mjs';
+import { disableNetwork } from './test-support.mjs';
+
+beforeAll(disableNetwork);
+const cacheDirs = [];
+afterAll(() => {
+  for (const dir of cacheDirs) rmSync(dir, { recursive: true, force: true });
+});
+const tempCache = (options) => {
+  const dir = mkdtempSync(join(tmpdir(), 'phylla-opentree-cache-'));
+  cacheDirs.push(dir);
+  return createDevCache(dir, options);
+};
+
+const PIN = {
+  synthId: 'opentree16.1',
+  taxonomyVersion: 'ott3.7draft3',
+  synthCreatedAt: '2025-12-20 00:55:58',
+  filteredFlags: [],
+  numSourceTrees: 1,
+  numSourceStudies: 1
+};
+
+/** Fake transport: `responses` is a queue of `{status, body, headers?}` or functions of `(url, init)`. */
+function fakeTransport(responses) {
+  const calls = [];
+  const sleeps = [];
+  return {
+    calls,
+    sleeps,
+    fetch: async (url, init) => {
+      calls.push({ url, body: init.body ? JSON.parse(init.body) : null, headers: init.headers });
+      const next = responses.shift();
+      if (!next) throw new Error('nessuna risposta preparata');
+      if (typeof next === 'function') return next(url, init);
+      const headers = next.headers ?? {};
+      return {
+        status: next.status,
+        headers: { get: (name) => headers[name.toLowerCase()] ?? null },
+        text: async () => (typeof next.body === 'string' ? next.body : JSON.stringify(next.body))
+      };
+    },
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    }
+  };
+}
+
+const makeClient = (transport, extra = {}) =>
+  createClient({ transport, synthId: 'opentree16.1', minIntervalMs: 0, ...extra });
+
+const nodeInfoElement = (query, extra = {}) => ({
+  query,
+  node_id: query,
+  num_tips: 3,
+  synth_id: 'opentree16.1',
+  supported_by: { 'pg_1@tree1': 'node1', ott3: 'x' },
+  ...extra
+});
+
+describe('client Open Tree', () => {
+  it('rispetta Retry-After su 429 e ritenta', async () => {
+    const transport = fakeTransport([
+      { status: 429, body: 'troppe richieste', headers: { 'retry-after': '2' } },
+      { status: 200, body: [nodeInfoElement('ott1')] }
+    ]);
+    const client = makeClient(transport);
+    const result = await client.nodeInfo(['ott1']);
+    expect(result.get('ott1').supported_by).toEqual(['ott3', 'pg_1@tree1']);
+    expect(transport.sleeps).toEqual([2000]);
+    expect(transport.calls[0].headers['User-Agent']).toBe('phylla-branch-support/1');
+  });
+
+  it('ritenta i 5xx con backoff esponenziale', async () => {
+    const transport = fakeTransport([
+      { status: 503, body: 'x' },
+      { status: 502, body: 'x' },
+      { status: 200, body: [nodeInfoElement('ott1')] }
+    ]);
+    await makeClient(transport).nodeInfo(['ott1']);
+    expect(transport.sleeps).toEqual([750, 1500]);
+  });
+
+  it('dopo i tentativi un timeout diventa un errore di rete (uscita 5)', async () => {
+    const hang = (url, init) =>
+      new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () =>
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        );
+      });
+    const transport = fakeTransport([hang, hang]);
+    const client = makeClient(transport, { timeouts: { api: 5, files: 5 }, maxRetries: 1 });
+    const error = await client.nodeInfo(['ott1']).catch((e) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.exitCode).toBe(5);
+    expect(transport.calls).toHaveLength(2);
+  });
+
+  it('trasforma 400 {unknown} in UnknownIdsError e lo registra', async () => {
+    const transport = fakeTransport([
+      { status: 400, body: { message: 'x', unknown: { ott4736774: 'pruned_ott_id' } } }
+    ]);
+    const recorder = createRecorder();
+    const client = makeClient(transport, { recorder });
+    const error = await client.inducedSubtree(['ott1', 'ott4736774']).catch((e) => e);
+    expect(error).toBeInstanceOf(UnknownIdsError);
+    expect(error.unknown).toEqual({ ott4736774: 'pruned_ott_id' });
+    expect(recorder.entries()[0]).toMatchObject({
+      status: 400,
+      projection: { unknown: { ott4736774: 'pruned_ott_id' } }
+    });
+  });
+
+  it('un synth_id diverso dal pin porta all’uscita 4', async () => {
+    const transport = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1', { synth_id: 'opentree16.2' })] }]);
+    const client = makeClient(transport);
+    client.setPin(PIN);
+    const error = await client.nodeInfo(['ott1']).catch((e) => e);
+    expect(error).toBeInstanceOf(PinMismatchError);
+    expect(error.exitCode).toBe(4);
+  });
+
+  it('una tassonomia TNRS diversa dal pin porta all’uscita 4', async () => {
+    const transport = fakeTransport([{ status: 200, body: { taxonomy: { source: 'ott3.8' }, results: [] } }]);
+    const client = makeClient(transport);
+    client.setPin(PIN);
+    await expect(client.matchNames(['Pinus'], 'Land plants')).rejects.toBeInstanceOf(PinMismatchError);
+  });
+
+  it('interrompe oltre il budget di richieste (uscita 6)', async () => {
+    const transport = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
+    const client = makeClient(transport, { budget: { maxRequests: 1, maxBytes: 1e9 } });
+    await client.nodeInfo(['ott1']);
+    const error = await client.nodeInfo(['ott2']).catch((e) => e);
+    expect(error).toBeInstanceOf(BudgetError);
+    expect(error.exitCode).toBe(6);
+  });
+
+  it('divide node_info in blocchi da 100 id ordinati numericamente', async () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `ott${250 - i}`);
+    const answer = (url, init) => {
+      const body = JSON.parse(init.body);
+      return {
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify(body.node_ids.map((id) => nodeInfoElement(id)))
+      };
+    };
+    const transport = fakeTransport([answer, answer, answer]);
+    const result = await makeClient(transport).nodeInfo(['mrcaott1ott2', ...ids, 'ott3']);
+    expect(transport.calls.map((call) => call.body.node_ids.length)).toEqual([100, 100, 51]);
+    expect(transport.calls[0].body.node_ids.slice(0, 3)).toEqual(['ott1', 'ott2', 'ott3']);
+    expect(transport.calls[2].body.node_ids.at(-1)).toBe('mrcaott1ott2');
+    expect(result.size).toBe(251);
+  });
+
+  it('la replica restituisce le stesse proiezioni e segnala le richieste mancanti (uscita 7)', async () => {
+    const transport = fakeTransport([
+      { status: 200, body: [nodeInfoElement('ott1', { conflicts_with: { 'ot_1@t': ['n2', 'n1'] } })] }
+    ]);
+    const recorder = createRecorder();
+    const live = await makeClient(transport, { recorder }).nodeInfo(['ott1']);
+    const replay = createClient({
+      transport: 'replay',
+      recording: { entries: recorder.entries(), recordedOn: '2026-09-29' }
+    });
+    const again = await replay.nodeInfo(['ott1']);
+    expect(again.get('ott1')).toEqual(live.get('ott1'));
+    expect(again.get('ott1').conflicts_with).toEqual({ 'ot_1@t': ['n1', 'n2'] });
+    const error = await replay.nodeInfo(['ott2']).catch((e) => e);
+    expect(error).toBeInstanceOf(ReplayMissError);
+    expect(error.exitCode).toBe(7);
+    await expect(replay.exemplifiedTree('ot_1@t')).rejects.toBeInstanceOf(ReplayMissError);
+  });
+
+  it('la chiave di cache non dipende dall’ordine delle chiavi del corpo', () => {
+    const url = 'https://api.opentreeoflife.org/v3/tnrs/match_names';
+    expect(requestKey({ method: 'POST', url, body: { names: ['a'], context_name: 'Land plants' } })).toBe(
+      requestKey({ method: 'POST', url, body: { context_name: 'Land plants', names: ['a'] } })
+    );
+    expect(requestKey({ method: 'POST', url, body: { names: ['a', 'b'] } })).not.toBe(
+      requestKey({ method: 'POST', url, body: { names: ['b', 'a'] } })
+    );
+  });
+
+  it('una citazione senza studio (find_studies vuoto, meta 404) dà lo stesso esito dal vivo e in replica', async () => {
+    // Same logic as S12.
+    const cite = async (client) => {
+      let ref = await client.findStudy('ot_999');
+      if (!ref) {
+        try {
+          ref = await client.studyMeta('ot_999');
+        } catch (error) {
+          if (!(error instanceof HttpStatusError)) throw error;
+          ref = null;
+        }
+      }
+      return shortLabelOf('ot_999', ref?.reference, ref?.year);
+    };
+    const transport = fakeTransport([
+      { status: 200, body: { matched_studies: [] } },
+      { status: 404, body: { error: 'not found' } }
+    ]);
+    const recorder = createRecorder();
+    const live = await cite(makeClient(transport, { recorder }));
+    expect(live).toBe('ot_999');
+    expect(
+      recorder
+        .entries()
+        .map((entry) => entry.status)
+        .sort()
+    ).toEqual([200, 404]);
+    const replay = createClient({
+      transport: 'replay',
+      recording: { entries: recorder.entries(), recordedOn: '2026-09-29' }
+    });
+    expect(await cite(replay)).toBe(live);
+  });
+
+  it('una risposta 200 non JSON viene registrata e la replica solleva lo stesso errore', async () => {
+    const transport = fakeTransport([{ status: 200, body: '<html>manutenzione</html>' }]);
+    const recorder = createRecorder();
+    const live = await makeClient(transport, { recorder })
+      .nodeInfo(['ott1'])
+      .catch((e) => e);
+    expect(live).toBeInstanceOf(HttpStatusError);
+    const replay = createClient({
+      transport: 'replay',
+      recording: { entries: recorder.entries(), recordedOn: '2026-09-29' }
+    });
+    const again = await replay.nodeInfo(['ott1']).catch((e) => e);
+    expect(again).toBeInstanceOf(HttpStatusError);
+    expect(again.message).toBe(live.message);
+  });
+
+  it('la cache conserva soltanto le risposte valide; --no-resume sostituisce le voci salvate', async () => {
+    const cache = tempCache();
+    const first = fakeTransport([
+      { status: 403, body: 'vietato' },
+      { status: 404, body: 'assente' },
+      { status: 200, body: [nodeInfoElement('ott2')] }
+    ]);
+    const client = makeClient(first, { cache });
+    await expect(client.nodeInfo(['ott1'])).rejects.toBeInstanceOf(HttpStatusError);
+    expect(await client.exemplifiedTree('ot_9@tree1')).toBeNull();
+    await client.nodeInfo(['ott2']);
+    expect(readdirSync(cache.dir)).toHaveLength(2);
+    // The 403 was not cached: a resumed run asks again; the 404 of a file and the 200 are served from the cache.
+    const second = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
+    const resumed = makeClient(second, { cache });
+    await resumed.nodeInfo(['ott1']);
+    expect(await resumed.exemplifiedTree('ot_9@tree1')).toBeNull();
+    await resumed.nodeInfo(['ott2']);
+    expect(second.calls).toHaveLength(1);
+    // Without resume every answer is fetched again and replaces the stored one.
+    const fresh = fakeTransport([{ status: 200, body: [nodeInfoElement('ott2', { num_tips: 9 })] }]);
+    await makeClient(fresh, { cache: createDevCache(cache.dir, { read: false }) }).nodeInfo(['ott2']);
+    const reread = await makeClient(fakeTransport([]), { cache }).nodeInfo(['ott2']);
+    expect(reread.get('ott2').num_tips).toBe(9);
+  });
+
+  it('una risposta 200 non JSON non entra nella cache: la ripresa riprova e riesce', async () => {
+    const cache = tempCache();
+    const first = fakeTransport([{ status: 200, body: '<html>portale</html>' }]);
+    await expect(makeClient(first, { cache }).nodeInfo(['ott1'])).rejects.toBeInstanceOf(HttpStatusError);
+    expect(readdirSync(cache.dir)).toEqual([]);
+    const second = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
+    const result = await makeClient(second, { cache }).nodeInfo(['ott1']);
+    expect(result.get('ott1').num_tips).toBe(3);
+    expect(second.calls).toHaveLength(1);
+    expect(readdirSync(cache.dir)).toHaveLength(1);
+  });
+
+  it('una risposta 200 con la forma sbagliata non entra nella cache: la ripresa riprova e riesce', async () => {
+    const cache = tempCache();
+    const first = fakeTransport([{ status: 200, body: { query: 'ott1' } }]);
+    const error = await makeClient(first, { cache })
+      .nodeInfo(['ott1'])
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(HttpStatusError);
+    expect(error.message).toMatch(/non è un array/);
+    expect(readdirSync(cache.dir)).toEqual([]);
+    const second = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
+    await makeClient(second, { cache }).nodeInfo(['ott1']);
+    expect(second.calls).toHaveLength(1);
+  });
+
+  it('una voce di cache non valida lasciata da una versione precedente viene riscaricata e sostituita', async () => {
+    const cache = tempCache();
+    const url = 'https://api.opentreeoflife.org/v3/tree_of_life/node_info';
+    const body = { node_ids: ['ott1'] };
+    const key = requestKey({ method: 'POST', url, body });
+    cache.put(key, { key, method: 'POST', url, status: 200, text: '<html>portale</html>', body });
+    const transport = fakeTransport([{ status: 200, body: [nodeInfoElement('ott1')] }]);
+    const lines = [];
+    const result = await makeClient(transport, { cache, log: (line) => lines.push(line) }).nodeInfo(['ott1']);
+    expect(result.get('ott1').num_tips).toBe(3);
+    expect(transport.calls).toHaveLength(1);
+    expect(lines.join('\n')).toMatch(/risposta in cache non valida/);
+    // The good answer replaced the bad one: the next resume needs no network.
+    await makeClient(fakeTransport([]), { cache }).nodeInfo(['ott1']);
+  });
+
+  it('un file di sintesi 200 che non è un albero non entra nella cache', async () => {
+    const cache = tempCache();
+    const first = fakeTransport([{ status: 200, body: '<html>portale</html>' }]);
+    await expect(makeClient(first, { cache }).exemplifiedTree('ot_9@tree1')).rejects.toBeInstanceOf(HttpStatusError);
+    expect(readdirSync(cache.dir)).toEqual([]);
+    const second = fakeTransport([{ status: 200, body: '((a_ott1,b_ott2)node1,c_ott3)node0;\n' }]);
+    expect(await makeClient(second, { cache }).exemplifiedTree('ot_9@tree1')).toMatch(/^\(\(a_ott1/);
+    expect(readdirSync(cache.dir)).toHaveLength(1);
+  });
+
+  it('un 5xx persistente conta tutti i tentativi e un errore di rete ne riporta la causa', async () => {
+    const transport = fakeTransport([
+      { status: 503, body: 'x' },
+      { status: 503, body: 'x' }
+    ]);
+    const error = await makeClient(transport, { maxRetries: 1 })
+      .nodeInfo(['ott1'])
+      .catch((e) => e);
+    expect(error.message).toMatch(/HTTP 503 dopo 2 tentativi/);
+    const dns = () => {
+      throw Object.assign(new Error('fetch failed'), {
+        cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' })
+      });
+    };
+    const offline = await makeClient(fakeTransport([dns]), { maxRetries: 0 })
+      .nodeInfo(['ott1'])
+      .catch((e) => e);
+    expect(offline).toBeInstanceOf(NetworkError);
+    expect(offline.message).toMatch(/fetch failed \(ENOTFOUND\)/);
+  });
+
+  it('restituisce null per un albero sorgente assente (404)', async () => {
+    const transport = fakeTransport([{ status: 404, body: 'not found' }]);
+    expect(await makeClient(transport).exemplifiedTree('ot_9@tree1')).toBeNull();
+    expect(transport.calls[0].url).toBe(
+      'https://files.opentreeoflife.org/synthesis/opentree16.1/output/exemplified_phylo/tree_ot_9@tree1.tre'
+    );
+  });
+});

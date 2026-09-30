@@ -1,0 +1,600 @@
+// @vitest-environment node
+// Golden test: the committed recording replays to the committed files, and the committed runtime file matches the
+// expected results of the spec (§12.3, Appendix A and Appendix B) for opentree16.1 / ott3.7draft3.
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main, parseArgs, writeAtomically } from '../review-branch-support.mjs';
+import { renderPlan } from './branch-support-output.mjs';
+import { buildLocalTree, displayName } from './local-tree.mjs';
+import { canonicalPlan, parsePlan } from './plan-notation.mjs';
+import { REPO_ROOT, disableNetwork, repoJson } from './test-support.mjs';
+
+beforeAll(disableNetwork);
+
+const quiet = () => {};
+const RECORDING = 'data/opentree/opentree16.1+ott3.7draft3.recording.json';
+const INPUTS = ['src/data/seed.json', 'src/data/scientific-review.json', RECORDING];
+const roots = [];
+const tempRoot = (withOutputs = false) => {
+  const root = mkdtempSync(join(tmpdir(), 'phylla-branch-support-'));
+  roots.push(root);
+  const files = withOutputs
+    ? [...INPUTS, 'src/data/branch-support.json', 'data/opentree/branch-support.audit.json']
+    : INPUTS;
+  for (const file of files) {
+    mkdirSync(resolve(root, file, '..'), { recursive: true });
+    copyFileSync(resolve(REPO_ROOT, file), resolve(root, file));
+  }
+  return root;
+};
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+const runtime = repoJson('src/data/branch-support.json');
+const tree = buildLocalTree(repoJson('src/data/seed.json'));
+const names = [...tree.nodeById.keys()].map((id) => displayName(tree, id));
+const nameOf = (id) => displayName(tree, id);
+
+// Appendix A of the spec (probe order of arms; compared independently of arm order).
+const APPENDIX_A = `
+Spermatophyta = (Gimnosperme, Angiosperme)[given]
+Gimnosperme = ((Pinopsida^, Gnetopsida)~[supported], (Cycadopsida, Ginkgoopsida)[supported])[given]
+Pinopsida = ((Araucariales, Cupressales)[supported], Pinales)[given]
+Araucariales = (Araucariaceae, Podocarpaceae)[given]
+Cupressales = ((Cupressaceae, Taxaceae)[supported], Sciadopityaceae)[given]
+Cupressaceae = (Cupressus, Juniperus)[given]
+Angiosperme = (Amborellales, #0035)[given]
+#0035 = (Nymphaeales, #0037)~[contested: pg_1242]
+#0037 = (Austrobaileyales, mesangiosperme)[supported]
+mesangiosperme = ((((Chloranthales, magnoliidi)~[contested: ot_2116 ot_311 pg_225], monocotiledoni)~[contested: ot_2116 ot_311 ot_502 ot_859 pg_225 pg_2539 pg_2820], Ceratophyllales)~[contested: ot_2116 ot_2304 ot_311 ot_502 ot_859 pg_2539 pg_2820], eudicotiledoni)[given]
+magnoliidi = (#0042, #0045)[given]
+#0042 = (Canellales, Piperales)~[contested: ot_311 pg_225]
+#0045 = (Laurales, Magnoliales)[supported]
+monocotiledoni = (Acorales, #0053)[given]
+#0053 = (Alismatales, #0072)[supported]
+Araceae = ((Aroideae, Zamioculcadoideae)[supported], Monsteroideae)[given]
+Monsteroideae = (Spathiphylleae, Monstereae)[given]
+Monstereae = (Monstera, Epipremnum)[given]
+#0072 = (Petrosaviales, #0074)[supported]
+#0074 = (#0075, #0078)~[contested: ot_2304]
+#0075 = (Dioscoreales, Pandanales)[supported]
+#0078 = (Liliales, #0080^)~[contested: pg_2820]
+#0080 = (Asparagales, commelinidi)~[contradicted]
+Asparagales = ((((Amaryllidaceae, Asparagaceae)[supported], Asphodelaceae)[supported], Iridaceae)~[contested: ot_1624], Orchidaceae)[given]
+Allium = (Allium sativum, Allium cepa)[given]
+Asparagaceae = ((Asparagoideae, Nolinoideae)~[contested: ot_502], Agavoideae)[given]
+Agavoideae = (Agave, Chlorophytum)[given]
+commelinidi = (Arecales, #0119)[given]
+#0119 = (Poales, #0130)~[contested: ot_2304 ot_311 ot_502 pg_2539 pg_588]
+Poales = (Poaceae, Bromeliaceae)[given]
+#0130 = (Commelinales, Zingiberales)[supported]
+Zingiberales = (Musaceae, Strelitziaceae)[given]
+eudicotiledoni = (Ranunculales, #0148)[given]
+#0148 = (Proteales, #0150)~[contested: ot_311]
+#0150 = (Trochodendrales, #0152^)~[contested: ot_311]
+#0152 = (Buxales, eudicotiledoni centrali)~[contradicted]
+eudicotiledoni centrali = (Gunnerales, Pentapetalae^)~[given]
+Pentapetalae = ((superrosidi, superasteridi^)~[contested: ot_311 ot_502 ot_535 pg_2539 pg_2820], Dilleniales)[given]
+superrosidi = (Saxifragales, rosidi^)~[given]
+Crassulaceae = (Kalanchoe, Crassula°)[given]
+Kalanchoe = (Kalanchoe delagoensis, Kalanchoe synsepala)[given]
+Crassula = {Crassula ovata, Crassula arborescens, Crassula undulatifolia?}[given]
+rosidi = (Vitales, #0174)[given]
+#0174 = (eurosidi I (fabidi)^, eurosidi II (malvidi)^)~[contested: ot_1417 ot_1489 ot_311]
+eurosidi I (fabidi) = (Zygophyllales, #0177)[given]
+#0177 = (clade COM, clade azotofissatore)~[contested: ot_2116]
+clade COM = (Celastrales, #0180^)~[given]
+#0180 = (Oxalidales, Malpighiales)~[contradicted]
+clade azotofissatore = (Fabales, #0202^)~[given]
+Faboideae = ((Laburnum, Dalbergieae)~[contested: ot_1050 ot_1828 ot_2372 ot_311], Fabeae)[given]
+#0202 = (Rosales, #0230^)~[contradicted]
+Rosales = ((Moraceae, Urticaceae)[supported], Rosaceae)[given]
+Rosaceae = (Rosoideae, Maleae)[given]
+Rosoideae = ((Rosa, Potentilleae)[supported], Rubus)[given]
+Rubus = {Rubus idaeus, Rubus ulmifolius, Rubus fruticosus?}[given]
+Maleae = (Malus, Pyrus)[given]
+Urticaceae = (Pilea, Urtica)[given]
+#0230 = (Cucurbitales, Fagales)~[contradicted]
+Cucurbitaceae = (Cucumis, Cucurbiteae)[given]
+Fagales = (Juglandaceae, Betulaceae)[given]
+eurosidi II (malvidi) = (Geraniales, #0251^)~[given]
+#0251 = (Myrtales, #0253^)~[contradicted]
+#0253 = (Crossosomatales, #0255)~[contradicted]
+#0255 = (Picramniales, #0257)~[contested: ot_1417 ot_311]
+#0257 = (Sapindales, #0261^)~[contested: ot_1417]
+#0261 = (Huerteales, #0263)~[contradicted]
+#0263 = (Brassicales, Malvales)~[contested: ot_1417 ot_311]
+Brassicales = (Brassicaceae, Caricaceae)[given]
+Brassica = (Brassica oleracea, Brassica rapa)[given]
+Malvaceae = ((Malvoideae, Bombacoideae)[supported], Byttnerioideae)[given]
+Malvoideae = (Gossypium, Hibiscus)[given]
+superasteridi = (Berberidopsidales, #0285^)~[given]
+#0285 = (Santalales, #0287^)~[contradicted]
+#0287 = (Caryophyllales, asteridi)~[contradicted]
+asteridi = (Cornales, #0298^)~[given]
+#0298 = (Ericales, #0313)~[contradicted]
+Ericales = ((Primulaceae, Ebenaceae)~[contested: ot_311], (Theaceae, Actinidiaceae)~[contested: ot_311])[given]
+Diospyros = (Diospyros mespiliformis, Diospyros kaki)[given]
+#0313 = (euasteridi I (lamiidi)^, euasteridi II (campanulidi)^)~[supported]
+euasteridi I (lamiidi) = (((Icacinales, (((Boraginales, Gentianales)~[contested: ot_1417 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], (Vahliales, Solanales)~[contested: ot_2304 ot_311 ot_502 pg_2539])~[contested: ot_1417 ot_2304 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], Lamiales)[supported])~[contested: ot_2304 ot_311], Garryales)~[contested: ot_311], Metteniusales)[given]
+Lamiales = (Lamiaceae, Oleaceae)[given]
+Solanaceae = (Solanoideae, Nicotianoideae)[given]
+Solanum = ((Solanum lycopersicum, Solanum tuberosum)[supported], Solanum melongena)[given]
+euasteridi II (campanulidi) = (Aquifoliales, #0351)[given]
+#0351 = (Asterales, #0357^)~[supported]
+#0357 = ((((Escalloniales, Paracryphiales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Dipsacales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Apiales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Bruniales)~[contradicted]
+`;
+
+// Appendix B of the spec.
+const APPENDIX_B = `
+| legacy-0035 | Angiosperme | Nymphaeales, Austrobaileyales, mesangiosperme | contested | pg_1242 |
+| legacy-0037 | Angiosperme | Austrobaileyales, mesangiosperme | supported | 8 studies |
+| legacy-0042 | magnoliidi | Canellales, Piperales | contested | ot_311, pg_225 |
+| legacy-0045 | magnoliidi | Laurales, Magnoliales | supported | 9 studies |
+| legacy-0053 | monocotiledoni | Alismatales … commelinidi (7) | supported | 8 studies |
+| legacy-0072 | monocotiledoni | Petrosaviales … commelinidi (6) | supported | 8 studies |
+| legacy-0074 | monocotiledoni | Dioscoreales, Pandanales, Liliales, Asparagales, commelinidi | contested | ot_2304 |
+| legacy-0075 | monocotiledoni | Dioscoreales, Pandanales | supported | 6 studies |
+| legacy-0078 | monocotiledoni | Liliales, Asparagales, commelinidi | contested | pg_2820 |
+| legacy-0080 | monocotiledoni | Asparagales, commelinidi | contradicted | {Liliales, Asparagales} |
+| legacy-0119 | commelinidi | Poales, Commelinales, Zingiberales | contested | ot_2304, ot_311, ot_502, pg_2539, pg_588 |
+| legacy-0130 | commelinidi | Commelinales, Zingiberales | supported | 7 studies |
+| legacy-0148 | eudicotiledoni | Proteales, Trochodendrales, Buxales, eud. centrali | contested | ot_311 |
+| legacy-0150 | eudicotiledoni | Trochodendrales, Buxales, eud. centrali | contested | ot_311 |
+| legacy-0152 | eudicotiledoni | Buxales, eud. centrali | contradicted | {Trochodendrales, Buxales} |
+| legacy-0174 | rosidi | fabidi, malvidi | contested | ot_1417, ot_1489, ot_311 |
+| legacy-0177 | eurosidi I (fabidi) | clade COM, clade azotofissatore | contested | ot_2116 |
+| legacy-0180 | clade COM | Oxalidales, Malpighiales | contradicted | {Celastrales, Malpighiales} |
+| legacy-0202 | clade azotofissatore | Rosales, Cucurbitales, Fagales | contradicted | {Fabales, Fagales} |
+| legacy-0230 | clade azotofissatore | Cucurbitales, Fagales | contradicted | {Rosales, Cucurbitales}, {Fabales, Fagales} |
+| legacy-0251 | eurosidi II (malvidi) | Myrtales … Malvales (7) | contradicted | {Geraniales, Crossosomatales} |
+| legacy-0253 | eurosidi II (malvidi) | Crossosomatales … Malvales (6) | contradicted | {Myrtales … Malvales}, {Geraniales, Crossosomatales} |
+| legacy-0255 | eurosidi II (malvidi) | Picramniales, Sapindales, Huerteales, Brassicales, Malvales | contested | ot_1417, ot_311 |
+| legacy-0257 | eurosidi II (malvidi) | Sapindales, Huerteales, Brassicales, Malvales | contested | ot_1417 |
+| legacy-0261 | eurosidi II (malvidi) | Huerteales, Brassicales, Malvales | contradicted | {Sapindales, Brassicales, Malvales} |
+| legacy-0263 | eurosidi II (malvidi) | Brassicales, Malvales | contested | ot_1417, ot_311 |
+| legacy-0285 | superasteridi | Santalales, Caryophyllales, asteridi | contradicted | {Berberidopsidales, asteridi} |
+| legacy-0287 | superasteridi | Caryophyllales, asteridi | contradicted | {Santalales, Caryophyllales}, {Berberidopsidales, asteridi} |
+| legacy-0298 | asteridi | Ericales, lamiidi, campanulidi | contradicted | {Cornales, Ericales} |
+| legacy-0313 | asteridi | lamiidi, campanulidi | supported | 10 studies |
+| legacy-0351 | euasteridi II (campanulidi) | Asterales, Escalloniales, Bruniales, Apiales, Paracryphiales, Dipsacales | supported | 7 studies |
+| legacy-0357 | euasteridi II (campanulidi) | Escalloniales, Bruniales, Apiales, Paracryphiales, Dipsacales | contradicted | {Asterales, Escalloniales, Apiales, Paracryphiales, Dipsacales} |
+`;
+
+describe('replica della registrazione', () => {
+  it('main({mode: replay, check: true}) non trova differenze', async () => {
+    const result = await main({ mode: 'replay', check: true, log: quiet });
+    expect(result.exitCode).toBe(0);
+    expect(result.diff).toEqual([]);
+  }, 300_000);
+
+  it('due repliche consecutive scrivono file identici a quelli salvati', async () => {
+    const root = tempRoot();
+    const first = await main({ mode: 'replay', root, log: quiet });
+    expect(first.exitCode).toBe(0);
+    const runtimeText = readFileSync(resolve(root, 'src/data/branch-support.json'), 'utf8');
+    const auditText = readFileSync(resolve(root, 'data/opentree/branch-support.audit.json'), 'utf8');
+    expect(runtimeText).toBe(readFileSync(resolve(REPO_ROOT, 'src/data/branch-support.json'), 'utf8'));
+    expect(auditText).toBe(readFileSync(resolve(REPO_ROOT, 'data/opentree/branch-support.audit.json'), 'utf8'));
+    const second = await main({ mode: 'replay', root, log: quiet });
+    expect(second.exitCode).toBe(0);
+    expect(readFileSync(resolve(root, 'src/data/branch-support.json'), 'utf8')).toBe(runtimeText);
+    expect(readFileSync(resolve(root, 'data/opentree/branch-support.audit.json'), 'utf8')).toBe(auditText);
+  }, 400_000);
+
+  it('una modifica di un carattere al file di runtime fa fallire il controllo con il diff per genitore', async () => {
+    const root = tempRoot(true);
+    const path = resolve(root, 'src/data/branch-support.json');
+    const text = readFileSync(path, 'utf8');
+    writeFileSync(path, text.replace('"candidateTrees": 7', '"candidateTrees": 8'));
+    const lines = [];
+    const result = await main({ mode: 'replay', check: true, root, log: (line) => lines.push(line) });
+    expect(result.exitCode).toBe(1);
+    expect(result.diff.some((line) => line.startsWith('genitore '))).toBe(true);
+    expect(lines.join('\n')).toMatch(/Controllo fallito/);
+  }, 300_000);
+
+  it('un cambio di release fra S1 e S12 esce con 4 e non scrive nulla', async () => {
+    const root = tempRoot();
+    let calls = 0;
+    const result = await main({
+      mode: 'replay',
+      root,
+      log: quiet,
+      wrapClient: (client) => ({
+        ...client,
+        about: async () => {
+          const about = await client.about();
+          return calls++ === 0 ? about : { ...about, synthCreatedAt: '2031-01-01 00:00:00' };
+        }
+      })
+    });
+    expect(result.exitCode).toBe(4);
+    expect(existsSync(resolve(root, 'src/data/branch-support.json'))).toBe(false);
+    expect(existsSync(resolve(root, 'data/opentree/branch-support.audit.json'))).toBe(false);
+  }, 300_000);
+
+  it('il controllo ignora soltanto la data della registrazione', async () => {
+    const otherDay = await main({
+      mode: 'replay',
+      check: true,
+      log: quiet,
+      wrapClient: (client) => ({ ...client, recordedOn: () => '2026-10-15' })
+    });
+    expect(otherDay.exitCode).toBe(0);
+    expect(otherDay.diff).toEqual([]);
+    expect(otherDay.runtime.provider.recordedOn).toBe('2026-10-15');
+  }, 300_000);
+
+  it('un’intestazione della registrazione diversa dalla release registrata esce con 3', async () => {
+    const root = tempRoot();
+    const path = resolve(root, RECORDING);
+    const recording = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ ...recording, synthId: 'opentree16.2', taxonomyVersion: 'ott9.9' }));
+    const result = await main({ mode: 'replay', root, log: quiet });
+    expect(result.exitCode).toBe(3);
+    expect(existsSync(resolve(root, 'src/data/branch-support.json'))).toBe(false);
+  }, 300_000);
+
+  it('--tier2=off è solo diagnostico: non scrive e non può fare da controllo', async () => {
+    const root = tempRoot();
+    const lines = [];
+    const result = await main({ mode: 'replay', tier2: 'off', root, log: (line) => lines.push(line) });
+    expect(result.exitCode).toBe(0);
+    expect(existsSync(resolve(root, 'src/data/branch-support.json'))).toBe(false);
+    expect(lines.join('\n')).toMatch(/solo diagnostica/);
+    const check = await main({ mode: 'replay', tier2: 'off', check: true, root, log: quiet });
+    expect(check.exitCode).toBe(2);
+  }, 300_000);
+
+  it('la scrittura è tutta o niente: un errore a metà rimette i file precedenti', () => {
+    const root = tempRoot();
+    const [first, second] = ['a.json', 'b.json'].map((name) => resolve(root, name));
+    writeFileSync(first, 'vecchio a');
+    writeFileSync(second, 'vecchio b');
+    let renames = 0;
+    const failing = (from, to) => {
+      // Fail on the fourth rename: a.json is already replaced, b.json has just been moved to its backup.
+      if (++renames === 4) throw new Error('disco pieno');
+      return renameSync(from, to);
+    };
+    expect(() =>
+      writeAtomically(
+        [
+          [first, 'nuovo a'],
+          [second, 'nuovo b']
+        ],
+        { rename: failing }
+      )
+    ).toThrow('disco pieno');
+    expect(readFileSync(first, 'utf8')).toBe('vecchio a');
+    expect(readFileSync(second, 'utf8')).toBe('vecchio b');
+    expect(readdirSync(root).filter((name) => /\.(tmp|bak)-/.test(name))).toEqual([]);
+    writeAtomically([
+      [first, 'nuovo a'],
+      [second, 'nuovo b']
+    ]);
+    expect(readFileSync(second, 'utf8')).toBe('nuovo b');
+  });
+
+  it('un albero sintetico diverso all’avvio esce con 3 e non scrive nulla', async () => {
+    const root = tempRoot();
+    rmSync(resolve(root, RECORDING));
+    const answers = {
+      '/tree_of_life/about': { synth_id: 'opentree17.0', taxonomy_version: '3.7draft3', date_created: 'x' },
+      '/taxonomy/about': { source: 'ott3.7draft3', version: '3.7' }
+    };
+    const transport = {
+      fetch: async (url) => {
+        const body = answers[Object.keys(answers).find((path) => url.endsWith(path))];
+        if (!body) throw new Error(`richiesta inattesa ${url}`);
+        return { status: 200, headers: { get: () => null }, text: async () => JSON.stringify(body) };
+      },
+      sleep: async () => {}
+    };
+    const result = await main({ mode: 'record', root, transport, log: quiet });
+    expect(result.exitCode).toBe(3);
+    expect(existsSync(resolve(root, 'src/data/branch-support.json'))).toBe(false);
+    expect(existsSync(resolve(root, RECORDING))).toBe(false);
+  }, 60_000);
+});
+
+describe('risultati attesi per opentree16.1 (§12.3)', () => {
+  it('conteggi', () => {
+    expect(runtime.counts).toEqual({
+      parents: 86,
+      clades: 32,
+      junctions: { total: 115, solid: 64, dashed: 51, rakes: 2 },
+      innerJunctionStatuses: { contested: 17, supported: 12 },
+      cladeStatuses: { contested: 12, contradicted: 12, supported: 8 },
+      children: { coherent: 180, entangled_nested: 20, entangled_unresolved: 1, unplaced: 2 }
+    });
+    expect(runtime.provider).toMatchObject({ synthId: 'opentree16.1', taxonomyVersion: 'ott3.7draft3' });
+    expect(runtime.input.seedTopologySha256).toBe(repoJson('src/data/scientific-review.json').input.sha256);
+  });
+
+  it('le quattro risoluzioni registrate a mano sono riprodotte', () => {
+    const byName = (name) => Object.values(runtime.parents).find((record) => record.parentName === name);
+    const inner = (record) => record.root.arms.flatMap((arm) => (arm.childId ? [] : [arm, ...inner({ root: arm })]));
+    const describe = (junction) => ({
+      members: junction.leafIds.map(nameOf),
+      status: junction.status,
+      stroke: junction.stroke,
+      supporting: junction.evidence.supportingStudies,
+      contesting: junction.evidence.contestingTrees.map((c) => c.tree)
+    });
+    expect(inner(byName('Pinopsida')).map(describe)).toEqual([
+      {
+        members: ['Araucariales', 'Cupressales'],
+        status: 'supported',
+        stroke: 'solid',
+        supporting: ['ot_2116', 'ot_3073', 'pg_1242', 'pg_225', 'pg_2820', 'pg_412'],
+        contesting: []
+      }
+    ]);
+    expect(inner(byName('Cupressales')).map(describe)).toEqual([
+      {
+        members: ['Cupressaceae', 'Taxaceae'],
+        status: 'supported',
+        stroke: 'solid',
+        supporting: ['ot_2116', 'ot_3073', 'pg_225', 'pg_412'],
+        contesting: []
+      }
+    ]);
+    const ericales = inner(byName('Ericales')).map(describe);
+    expect(ericales.map((j) => j.members)).toEqual([
+      ['Primulaceae', 'Ebenaceae'],
+      ['Theaceae', 'Actinidiaceae']
+    ]);
+    for (const junction of ericales) {
+      expect(junction).toMatchObject({
+        status: 'contested',
+        stroke: 'dashed',
+        supporting: ['ot_2304', 'ot_502', 'pg_2539', 'pg_2661'],
+        contesting: ['ot_311@tree1']
+      });
+    }
+    const solanum = inner(byName('Solanum'));
+    expect(solanum.map(describe)).toEqual([
+      {
+        members: ['Solanum lycopersicum', 'Solanum tuberosum'],
+        status: 'supported',
+        stroke: 'solid',
+        supporting: ['ot_1003', 'ot_311'],
+        contesting: []
+      }
+    ]);
+    expect(solanum[0].evidence.supportingTrees).toEqual(['ot_1003@Tr100305', 'ot_311@tree1']);
+    expect(runtime.studies.ot_311.shortLabel).toBe('Zanne et al. 2013');
+    expect(runtime.studies.ot_1003.shortLabel).toBe('Särkinen et al. 2013');
+  });
+
+  it('l’esempio Ericales jac7ec8f9 del §7.1', () => {
+    const junction = runtime.parents['legacy-0299'].root.arms.find((arm) => arm.id === 'jac7ec8f9');
+    expect(junction.evidence).toEqual({
+      synthNodeIds: ['mrcaott650ott1254', 'mrcaott650ott8984'],
+      supportingTrees: ['ot_2304@tree2', 'ot_2304@tree4', 'ot_502@tree1', 'pg_2539@tree6294', 'pg_2661@tree6198'],
+      unsampledUnits: [],
+      contestingTrees: [
+        {
+          tree: 'ot_311@tree1',
+          witness: 'node45218',
+          inside: ['legacy-0303', 'legacy-0307', 'legacy-0310'],
+          excluded: ['legacy-0300'],
+          tier2: 'done'
+        }
+      ],
+      supportingStudies: ['ot_2304', 'ot_502', 'pg_2539', 'pg_2661'],
+      contestingStudies: ['ot_311'],
+      candidateTrees: 8,
+      uninformativeTrees: 2,
+      silentTrees: 0
+    });
+  });
+
+  it('lamiidi: Metteniusales | (Garryales | (Icacinales | lamiidi principali)), forcelle interne tratteggiate', () => {
+    const record = runtime.parents['legacy-0314'];
+    const [icacinales, metteniusales, garryales, vahliales] = [
+      'legacy-0315',
+      'legacy-0316',
+      'legacy-0317',
+      'legacy-0325'
+    ];
+    expect(record.children[vahliales]).toMatchObject({
+      integrity: 'coherent',
+      placedVia: ['type_family'],
+      typeFamilies: [{ localId: vahliales, name: 'Vahliaceae', ottId: 23372, synthNode: 'ott23372' }]
+    });
+    // Icacinales is anchored at its own clade beside the core lamiids, not at the clade that also holds Garryales.
+    expect(record.children[icacinales]).toMatchObject({
+      integrity: 'coherent',
+      placedVia: ['broken_core'],
+      cores: [{ localId: icacinales, synthNode: 'mrcaott101831ott110770', share: 0.8052 }]
+    });
+    expect(record.root.arms.map((arm) => arm.childId ?? 'junction')).toEqual(['junction', metteniusales]);
+    const [withGarryales] = record.root.arms;
+    expect(withGarryales).toMatchObject({ status: 'contested', stroke: 'dashed', shape: 'fork' });
+    expect(withGarryales.arms.map((arm) => arm.childId ?? 'junction')).toEqual(['junction', garryales]);
+    expect(withGarryales.evidence.supportingStudies).toEqual(['ot_2304']);
+    expect(withGarryales.evidence.contestingTrees).toEqual([
+      expect.objectContaining({ tree: 'ot_311@tree1', excluded: [garryales], tier2: 'done' })
+    ]);
+    const [withIcacinales] = withGarryales.arms;
+    expect(withIcacinales).toMatchObject({ status: 'contested', stroke: 'dashed', shape: 'fork' });
+    expect(withIcacinales.arms[0]).toEqual({ childId: icacinales });
+    expect(withIcacinales.evidence.contestingStudies).toEqual(['ot_2304', 'ot_311']);
+    const rakes = [];
+    const walk = (junction) => {
+      if (junction.shape === 'rake') rakes.push(junction.id);
+      junction.arms.filter((arm) => !arm.childId).forEach(walk);
+    };
+    walk(record.root);
+    expect(rakes).toEqual([]);
+  });
+
+  it('#0177 (clade COM, clade azotofissatore) è contestato da Wickett et al. 2014 (ot_2116), che vede Populus', () => {
+    const verdict = runtime.clades['legacy-0177'];
+    expect(verdict.status).toBe('contested');
+    expect(verdict.evidence.contestingTrees).toEqual([
+      {
+        tree: 'ot_2116@tree1',
+        witness: 'node155',
+        inside: ['legacy-0176', 'legacy-0190'],
+        excluded: ['legacy-0178'],
+        tier2: 'done'
+      }
+    ]);
+    expect(runtime.parents['legacy-0177'].root).toMatchObject({ status: 'contested', stroke: 'dashed' });
+    // Malpighiales, broken in the synth and topmost in its unit, is anchored at its majority core as well as at its
+    // named descendants (Euphorbieae and below), so a Populus tip counts for it.
+    expect(runtime.parents['legacy-0180'].children['legacy-0185']).toMatchObject({
+      anchorLocalIds: ['legacy-0185', 'legacy-0187', 'legacy-0188', 'legacy-0189'],
+      placedVia: ['taxon', 'broken_core'],
+      cores: [{ localId: 'legacy-0185', synthNode: 'mrcaott345ott55887', share: 1 }]
+    });
+  });
+
+  it('Asparagales: il gruppo senza Orchidaceae è contestato da ot_1624, che unisce Iridaceae alle orchidee', () => {
+    const junction = runtime.parents['legacy-0081'].root.arms.find((arm) => arm.id === 'j1ff4ea29');
+    expect(junction).toMatchObject({ status: 'contested', stroke: 'dashed' });
+    expect(junction.evidence.contestingTrees).toEqual([
+      {
+        tree: 'ot_1624@Tr85668',
+        witness: 'Tn12609977',
+        inside: ['legacy-0082', 'legacy-0104'],
+        excluded: ['legacy-0087', 'legacy-0093'],
+        tier2: 'done'
+      }
+    ]);
+    // The Asparagales core was computed again once the Liliales core was known (it held it through Streptopus).
+    const audit = repoJson('data/opentree/branch-support.audit.json');
+    expect(audit.global.recomputedCores).toEqual([
+      { localId: 'legacy-0081', round: 1, before: 'mrcaott334ott1439', after: 'mrcaott334ott3355' }
+    ]);
+    expect(audit.global.impureCores).toEqual([]);
+  });
+
+  it('Monstereae: l’id OTT che include Spathiphyllum è messo da parte, decidono Monstera ed Epipremnum', () => {
+    const record = Object.values(runtime.parents).find((item) => item.parentName === 'Monsteroideae');
+    const monstereae = record.childIds.find((id) => nameOf(id) === 'Monstereae');
+    expect(record.children[monstereae].integrity).toBe('coherent');
+    expect(record.root).toMatchObject({ status: 'given', stroke: 'solid', unresolvedMembers: [], nestedMembers: [] });
+    const audit = repoJson('data/opentree/branch-support.audit.json');
+    expect(audit.parents[record.parentId].units[monstereae].setAside).toEqual(['ott61088']);
+  });
+
+  it('ogni piano coincide con l’appendice A (a meno dell’ordine dei bracci)', () => {
+    const expected = new Map(
+      APPENDIX_A.trim()
+        .split('\n')
+        .map((line) => [line.slice(0, line.indexOf(' = ')), line.slice(line.indexOf(' = ') + 3)])
+    );
+    expect(expected.size).toBe(86);
+    for (const record of Object.values(runtime.parents)) {
+      const line = renderPlan(record, tree, runtime.clades);
+      const title = line.slice(0, line.indexOf(' = '));
+      expect(expected.has(title), title).toBe(true);
+      expect(canonicalPlan(parsePlan(line.slice(title.length + 3), names)), title).toBe(
+        canonicalPlan(parsePlan(expected.get(title), names))
+      );
+    }
+  });
+
+  it('ogni verdetto di clade anonimo coincide con l’appendice B', () => {
+    const rows = APPENDIX_B.trim()
+      .split('\n')
+      .map((line) =>
+        line
+          .split('|')
+          .map((cell) => cell.trim())
+          .filter(Boolean)
+      );
+    expect(rows).toHaveLength(32);
+    const groups = (text) => [...text.matchAll(/\{([^}]*)\}/g)].map((match) => match[1].split(', '));
+    for (const [id, , , status, extra] of rows) {
+      const verdict = runtime.clades[id];
+      expect(verdict.status, id).toBe(status);
+      if (status === 'contested') expect(verdict.evidence.contestingStudies.join(', '), id).toBe(extra);
+      if (status === 'supported') expect(`${verdict.evidence.supportingStudies.length} studies`, id).toBe(extra);
+      if (status === 'contradicted') {
+        const mine = verdict.synthAlternatives.map((alternative) => alternative.units.map(nameOf));
+        const theirs = groups(extra);
+        expect(mine, id).toHaveLength(theirs.length);
+        for (const group of theirs) {
+          // "{Myrtales … Malvales}" abbreviates a longer group by its first and last unit.
+          const [first, last] = group.length === 1 && group[0].includes(' … ') ? group[0].split(' … ') : [];
+          const match = first
+            ? mine.some((units) => units[0] === first && units.at(-1) === last && units.length > 2)
+            : mine.some((units) => [...units].sort().join('|') === [...group].sort().join('|'));
+          expect(match, `${id} {${group.join(', ')}}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('studi contestanti sulle 29 affermazioni contestate', () => {
+    const counts = {};
+    let claims = 0;
+    const note = (evidence) => {
+      claims++;
+      for (const study of evidence.contestingStudies) counts[study] = (counts[study] ?? 0) + 1;
+    };
+    const visit = (junction, isRoot) => {
+      if (!isRoot && junction.status === 'contested') note(junction.evidence);
+      junction.arms.filter((arm) => !arm.childId).forEach((arm) => visit(arm, false));
+    };
+    for (const record of Object.values(runtime.parents)) visit(record.root, true);
+    for (const verdict of Object.values(runtime.clades)) if (verdict.status === 'contested') note(verdict.evidence);
+    expect(claims).toBe(29);
+    expect(counts).toMatchObject({ ot_311: 22, ot_502: 11, pg_2539: 10, pg_2820: 6, ot_1417: 6, ot_2116: 4 });
+    expect(counts.ot_2089).toBeUndefined();
+  });
+});
+
+describe('argomenti della riga di comando', () => {
+  it('legge le opzioni del §8 e ignora il separatore `--` inoltrato da pnpm', () => {
+    expect(parseArgs(['--', '--synth=opentree16.2', '--no-resume', '--concurrency=3', '--tier2=off'])).toEqual({
+      synth: 'opentree16.2',
+      resume: false,
+      concurrency: 3,
+      tier2: 'off'
+    });
+    expect(parseArgs(['--mode=replay', '--check'])).toEqual({ mode: 'replay', check: true });
+  });
+
+  it('un argomento errato esce con 2', () => {
+    for (const argv of [
+      ['--mode=live'],
+      ['--max-requests=0'],
+      ['--tier2=maybe'],
+      ['--sconosciuto'],
+      ['--check=false'],
+      ['--no-resume=x']
+    ]) {
+      expect(() => parseArgs(argv)).toThrow(expect.objectContaining({ exitCode: 2 }));
+    }
+  });
+
+  it('--synth diverso dalla release della revisione esce con 3 prima di ogni richiesta, senza stack', async () => {
+    const root = tempRoot();
+    const lines = [];
+    const result = await main({ mode: 'replay', synth: 'opentree16.2', root, log: (line) => lines.push(line) });
+    expect(result.exitCode).toBe(3);
+    expect(existsSync(resolve(root, 'src/data/branch-support.json'))).toBe(false);
+    expect(lines.join('\n')).toMatch(/Errore \(3\): --synth=opentree16\.2 diverso/);
+    expect(lines.join('\n')).not.toMatch(/\n\s+at /);
+  });
+});

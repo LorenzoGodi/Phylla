@@ -1,0 +1,845 @@
+// Stages S0–S12 of the branch-support pipeline (§4). All decisions are made by the pure modules; this file only
+// sequences them and talks to the Open Tree client (live or replay).
+import {
+  anchorOf,
+  classifySynth,
+  computeCore,
+  isInformative,
+  majoritySpine,
+  typeFamilyOf,
+  unitAnchors
+} from './anchors.mjs';
+import { compareCodeUnits, seedTopologyHash, sha256, sha256Canonical, sortedUnique } from './canonical-json.mjs';
+import {
+  buildAnchorIndex,
+  candidateTrees,
+  claimStatus,
+  makeAssigner,
+  parseCollapsedLabel,
+  tier1,
+  unitVerdict,
+  unsampledUnits
+} from './evidence.mjs';
+import {
+  PipelineError,
+  PinMismatchError,
+  ReleaseMismatchError,
+  ReplayMissError,
+  UnknownIdsError,
+  HttpStatusError,
+  NetworkError
+} from './http.mjs';
+import { buildLocalTree, isNamed } from './local-tree.mjs';
+import { indexTree, parseNewick } from './newick.mjs';
+import { compareNodeIds } from './opentree-client.mjs';
+import { mapFromLocal, resolveTnrs } from './ott-mapping.mjs';
+import { CORE_MAX_DEPTH, POLICY } from './policy.mjs';
+import { collapse, parseExemplified, tipChains, tipSynthNode, unreliableTips } from './source-trees.mjs';
+import { analyzeUnits, buildSplitTree, frontierVerdicts, properClusters } from './split-analysis.mjs';
+
+export async function mapConcurrent(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < items.length) {
+      const index = cursor++;
+      results[index] = await mapper(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, worker));
+  return results;
+}
+
+const studyOf = (tree) => tree.split('@')[0];
+const pinFields = (about, taxonomy) => ({
+  synthId: about.synthId,
+  taxonomyVersion: taxonomy.source,
+  synthCreatedAt: about.synthCreatedAt,
+  filteredFlags: about.filteredFlags,
+  numSourceTrees: about.numSourceTrees,
+  numSourceStudies: about.numSourceStudies
+});
+
+/** Short citation label: surname of the first author (initials skipped) + "et al." + year. */
+export function shortLabelOf(studyId, reference, year) {
+  const head = String(reference ?? '')
+    .split(',')[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isInitials = (word) => /^(?:\p{Lu}\.?-?)+$/u.test(word) || /^\p{Lu}{1,3}\.?$/u.test(word);
+  const words = head.split(' ').filter((word) => word && !isInitials(word));
+  const surname = words.length ? words[words.length - 1] : null;
+  if (!surname || /\d/.test(surname)) return studyId;
+  return year ? `${surname} et al. ${year}` : `${surname} et al.`;
+}
+
+/**
+ * Runs S0–S12 and returns everything the output builders need.
+ * @param {object} p
+ * @param {object} p.seed
+ * @param {object} p.review
+ * @param {ReturnType<import('./opentree-client.mjs').createClient>} p.client
+ * @param {object|null} p.recording replay only: recorded `sourceTrees`
+ */
+export async function runPipeline({
+  seed,
+  review,
+  client,
+  synth,
+  tier2 = 'on',
+  concurrency = 2,
+  recording = null,
+  log = () => {}
+}) {
+  // ---------- S0 ----------
+  const seedTopologySha256 = seedTopologyHash(seed);
+  if (seedTopologySha256 !== review.input?.sha256) {
+    throw new PipelineError(
+      'La topologia del seed non coincide con scientific-review.json: rigenerare prima `pnpm review:scientific`',
+      8
+    );
+  }
+  const policy = {
+    id: POLICY.id,
+    tier2,
+    sha256: sha256Canonical(tier2 === 'on' ? POLICY : { ...POLICY, support: { ...POLICY.support, tier2 } })
+  };
+  const tree = buildLocalTree(seed);
+  const orphans = tree.branchIds.filter((branchId) => tree.ctx(branchId) == null);
+  if (orphans.length) {
+    throw new PipelineError(`Nodi anonimi senza un antenato nominato: ${orphans.join(', ')}`, 1);
+  }
+  const reviewById = new Map((review.results ?? []).map((result) => [result.nodeId, result]));
+  const openTreeReview = review.providers?.openTree ?? {};
+  const expectedSynth = synth ?? openTreeReview.syntheticTreeVersion;
+  const expectedTaxonomy = openTreeReview.taxonomyVersion;
+
+  // ---------- S1 ----------
+  const treeAbout = await client.about();
+  const taxonomyAbout = await client.taxonomyAbout();
+  if (treeAbout.synthId !== expectedSynth) {
+    throw new ReleaseMismatchError(`Albero sintetico ${treeAbout.synthId}, atteso ${expectedSynth}`);
+  }
+  if (`ott${treeAbout.taxonomyVersion}` !== taxonomyAbout.source || taxonomyAbout.source !== expectedTaxonomy) {
+    throw new ReleaseMismatchError(
+      `Tassonomia ott${treeAbout.taxonomyVersion} / ${taxonomyAbout.source}, attesa ${expectedTaxonomy}`
+    );
+  }
+  const pin = pinFields(treeAbout, taxonomyAbout);
+  const warnings = [];
+  if (treeAbout.metadataSha256 !== openTreeReview.syntheticTreeMetadataHash) {
+    warnings.push('I metadati di /tree_of_life/about differiscono da quelli della revisione scientifica');
+  }
+  if (taxonomyAbout.metadataSha256 !== openTreeReview.taxonomyMetadataHash) {
+    warnings.push('I metadati di /taxonomy/about differiscono da quelli della revisione scientifica');
+  }
+  const metadata = {
+    syntheticTreeMetadataHash: treeAbout.metadataSha256,
+    taxonomyMetadataHash: taxonomyAbout.metadataSha256
+  };
+  client.setPin(pin);
+  log(`S1 release ${pin.synthId} / ${pin.taxonomyVersion}`);
+
+  // ---------- S2: name → OTT id ----------
+  const namedIds = [...tree.named].sort(compareCodeUnits);
+  const mappings = new Map();
+  const needTnrs = [];
+  for (const id of namedIds) {
+    const node = tree.nodeById.get(id);
+    const local = mapFromLocal(node, reviewById.get(id));
+    if (local) mappings.set(id, local);
+    else needTnrs.push(id);
+  }
+  const tnrs = needTnrs.length
+    ? await client.matchNames(
+        needTnrs.map((id) => tree.nodeById.get(id).canonicalName),
+        POLICY.tnrs.contextName
+      )
+    : new Map();
+  for (const id of needTnrs) {
+    const node = tree.nodeById.get(id);
+    mappings.set(id, resolveTnrs(node, tnrs.get(node.canonicalName)));
+  }
+  log(`S2 mappature: ${countBy([...mappings.values()], (m) => m.via ?? m.skip)}`);
+
+  // ---------- S3: synth status ----------
+  const mappedOtts = [...new Set([...mappings.values()].filter((m) => m.ottId).map((m) => m.ottId))].sort(
+    (a, b) => a - b
+  );
+  const statusInfos = await client.nodeInfo(mappedOtts.map((ott) => `ott${ott}`));
+  const synthByOtt = new Map(mappedOtts.map((ott) => [ott, classifySynth(statusInfos.get(`ott${ott}`))]));
+  const flagsByOtt = new Map();
+  for (const ott of mappedOtts) {
+    if (synthByOtt.get(ott).state !== 'pruned') continue;
+    const info = await client.taxonInfo(ott, { children: false });
+    flagsByOtt.set(ott, info.flags);
+  }
+  log(`S3 stato nel sintetico: ${countBy([...synthByOtt.values()], (s) => s.state)}`);
+
+  // ---------- S3b: a barren order is represented by its type family (ICN Art. 17.1) ----------
+  const typeFamilies = new Map();
+  const familyNameOf = new Map();
+  for (const id of namedIds) {
+    const ottId = mappings.get(id)?.ottId;
+    if (!ottId) continue;
+    const name = typeFamilyOf(tree.nodeById.get(id), tree.isLeaf(id), synthByOtt.get(ottId), flagsByOtt.get(ottId));
+    if (name) familyNameOf.set(id, name);
+  }
+  if (familyNameOf.size) {
+    const names = sortedUnique([...familyNameOf.values()]);
+    const matches = await client.matchNames(names, POLICY.tnrs.contextName);
+    const matched = new Map(
+      names.map((name) => [name, resolveTnrs({ canonicalName: name, rank: 'famiglia' }, matches.get(name))])
+    );
+    const familyOtts = [...new Set([...matched.values()].filter((m) => m.ottId).map((m) => m.ottId))].sort(
+      (a, b) => a - b
+    );
+    const familyInfos = familyOtts.length ? await client.nodeInfo(familyOtts.map((ott) => `ott${ott}`)) : new Map();
+    for (const [id, name] of familyNameOf) {
+      const match = matched.get(name);
+      const synth = match.ottId ? classifySynth(familyInfos.get(`ott${match.ottId}`)) : null;
+      const usable = synth?.state === 'in_synth' && synth.numTips > 0;
+      typeFamilies.set(id, {
+        name,
+        ottId: match.ottId ?? null,
+        synthState: synth?.state ?? null,
+        node: usable ? synth.node : null,
+        skip: match.skip ?? (usable ? undefined : 'family_not_in_synth')
+      });
+    }
+    log(`S3b famiglie tipo: ${[...typeFamilies.values()].map((f) => `${f.name}→${f.node ?? f.skip}`).join(', ')}`);
+  }
+
+  const synthOf = (id) => {
+    const mapping = mappings.get(id);
+    return mapping?.ottId ? synthByOtt.get(mapping.ottId) : null;
+  };
+  const typeFamilyFor = (id) => (typeFamilies.get(id)?.node ? typeFamilies.get(id) : null);
+  const anchorWith = (id, coreOf) =>
+    anchorOf(
+      tree.nodeById.get(id),
+      mappings.get(id),
+      synthOf(id) ?? { state: 'not_in_synth' },
+      tree.isLeaf(id),
+      coreOf,
+      {
+        typeFamily: typeFamilyFor(id)
+      }
+    );
+
+  // ---------- S4a: anchors that need no core (taxa and type families) ----------
+  const baseOwners = new Map();
+  for (const id of namedIds) {
+    if (synthOf(id)?.state === 'broken') continue;
+    const anchor = anchorWith(id, () => undefined).anchor;
+    if (!anchor) continue;
+    const list = baseOwners.get(anchor.node) ?? [];
+    list.push(id);
+    baseOwners.set(anchor.node, list);
+  }
+  const baseAnchors = [...baseOwners.keys()].sort(compareNodeIds);
+
+  // ---------- S5.1: majority cores (sequentially) ----------
+  // Every broken leaf needs one; a broken internal node needs one when it is the topmost placeable node of a unit
+  // (the unit itself, or the first node below an anonymous or unplaceable one), where its named descendants alone
+  // would narrow the unit to their own clades.
+  const unitIds = sortedUnique([
+    ...tree.multiChildParents.flatMap((parentId) => tree.children(parentId)),
+    ...tree.branchIds.flatMap((branchId) => tree.frontier(tree.ctx(branchId)))
+  ]);
+  const placeable = (id) =>
+    isNamed(tree.nodeById.get(id)) &&
+    (synthOf(id)?.state === 'broken' || anchorWith(id, () => undefined).anchor != null);
+  const topsOf = (id) => (placeable(id) ? [id] : tree.children(id).flatMap(topsOf));
+  const needCore = new Set(namedIds.filter((id) => tree.isLeaf(id) && synthOf(id)?.state === 'broken'));
+  for (const u of unitIds) for (const id of topsOf(u)) if (synthOf(id)?.state === 'broken') needCore.add(id);
+  const coreIds = [...needCore].sort(compareCodeUnits);
+  /** Local nodes that are neither inside `id` nor above it in the seed. */
+  const isForeignTo = (owner, id) => !tree.isWithin(owner, id) && !tree.isWithin(id, owner);
+  const cores = new Map();
+  /** Every core computation, in order: `{localId, ottId, extraIds, foreign}` (for the test fixtures). */
+  const coreInputs = [];
+  const computeCoreOf = async (id, extraIds, foreign) => {
+    const ottId = mappings.get(id).ottId;
+    const { core } = await coreOfTaxon(client, ottId, extraIds, foreign);
+    cores.set(ottId, { ...core, ottId, mrca: synthByOtt.get(ottId)?.mrca ?? null });
+    coreInputs.push({ localId: id, ottId, extraIds, foreign: [...foreign].sort(compareCodeUnits) });
+  };
+  for (const id of coreIds) {
+    if (cores.has(mappings.get(id).ottId)) continue;
+    await computeCoreOf(
+      id,
+      baseAnchors,
+      new Set(baseAnchors.filter((label) => baseOwners.get(label).some((owner) => isForeignTo(owner, id))))
+    );
+  }
+
+  // ---------- S4–S6: anchors, G and one global induced tree, until no core holds another taxon's anchor ----------
+  // The first cores avoid the other taxa's plain anchors; a core that still holds another core (Asparagales around
+  // the Liliales core, through members OTT misclassifies) is computed again against every anchor of G.
+  const inducedDropping = async (ids) => {
+    try {
+      return { global: await client.inducedSubtree(ids), kept: ids, dropped: [] };
+    } catch (error) {
+      if (!(error instanceof UnknownIdsError)) throw error;
+      const dropped = Object.keys(error.unknown).sort(compareCodeUnits);
+      const drop = new Set(dropped);
+      const kept = ids.filter((id) => !drop.has(id));
+      return { global: await client.inducedSubtree(kept), kept, dropped };
+    }
+  };
+  const indexChecked = (global, ids) => {
+    const index = indexTree(parseNewick(global.newick));
+    for (const id of ids) {
+      if (!index.byLabel.has(id)) throw new PipelineError(`L’albero indotto globale non contiene ${id}`, 1);
+    }
+    return index;
+  };
+  let anchorResults;
+  let owners;
+  let base;
+  let gIndex;
+  const recomputed = [];
+  for (let round = 0; ; round++) {
+    anchorResults = new Map(namedIds.map((id) => [id, anchorWith(id, (ott) => cores.get(ott))]));
+    // G: every anchor of every named node, owners merged.
+    owners = new Map();
+    for (const id of namedIds) {
+      const anchor = anchorResults.get(id).anchor;
+      if (!anchor) continue;
+      const entry = owners.get(anchor.node) ?? { localIds: [], kinds: new Set() };
+      if (!entry.localIds.includes(id)) entry.localIds.push(id);
+      entry.kinds.add(anchor.kind);
+      owners.set(anchor.node, entry);
+    }
+    for (const entry of owners.values()) entry.localIds.sort(compareCodeUnits);
+    base = await inducedDropping([...owners.keys()].sort(compareCodeUnits));
+    gIndex = indexChecked(base.global, base.kept);
+    if (round >= 2) break;
+    const anchorsOf = (id) =>
+      base.kept.filter((label) => owners.get(label).localIds.some((owner) => isForeignTo(owner, id)));
+    const offenders = coreIds.filter((id) => {
+      const anchor = anchorResults.get(id).anchor;
+      if (anchor?.kind !== 'broken_core') return false;
+      const coreNode = gIndex.byLabel.get(anchor.node);
+      return (
+        coreNode &&
+        anchorsOf(id).some((label) => label !== anchor.node && gIndex.isAncestor(coreNode, gIndex.byLabel.get(label)))
+      );
+    });
+    if (!offenders.length) break;
+    const extraIds = [...base.kept].sort(compareNodeIds);
+    let changed = false;
+    for (const id of offenders) {
+      const before = cores.get(mappings.get(id).ottId);
+      await computeCoreOf(id, extraIds, new Set(anchorsOf(id)));
+      const after = cores.get(mappings.get(id).ottId);
+      recomputed.push({ localId: id, round: round + 1, before: before.node, after: after.node ?? after.kind });
+      if (after.node !== before.node || after.kind !== before.kind) changed = true;
+    }
+    if (!changed) break;
+  }
+  log(
+    `S5 nuclei calcolati: ${cores.size} (${[...cores.values()].filter((c) => c.kind === 'core').length} maggioritari, ${recomputed.length} ricalcolati)`
+  );
+
+  // ---------- S5.2: unit anchor sets ----------
+  // A(u) is needed for every child of a multi-child parent and every frontier unit (§4.5.2).
+  const unitCache = new Map();
+  for (const u of unitIds) {
+    unitCache.set(
+      u,
+      unitAnchors(
+        tree.subtreeNamed(u).map((id) => ({ id })),
+        (id) => anchorResults.get(id)
+      )
+    );
+  }
+
+  const droppedAtQuery = base.dropped;
+  let global = base.global;
+  let queryIds = base.kept;
+
+  // ---------- S6b: member anchors of impure majority cores ----------
+  // A core that holds another named node's anchor cannot stand for its taxon in Tier 2 (every tip below it would
+  // be ambiguous), so the taxon's own members placed inside the core become member anchors.
+  const coreUses = new Map();
+  for (const id of namedIds) {
+    const anchor = anchorResults.get(id).anchor;
+    if (anchor?.kind === 'broken_core') coreUses.set(id, anchor.core);
+  }
+  const baseIds = new Set(queryIds);
+  const memberOwners = new Map();
+  const impureCores = [];
+  const isForeignAnchor = (label, localId) =>
+    (owners.get(label)?.localIds ?? []).some((owner) => isForeignTo(owner, localId));
+  for (const localId of [...coreUses.keys()].sort(compareCodeUnits)) {
+    const core = coreUses.get(localId);
+    const coreNode = gIndex.byLabel.get(core.node);
+    if (!coreNode) continue;
+    const holds = queryIds.filter(
+      (label) =>
+        label !== core.node && isForeignAnchor(label, localId) && gIndex.isAncestor(coreNode, gIndex.byLabel.get(label))
+    );
+    if (!holds.length) continue;
+    const members = core.memberNodes.filter((member) => member !== core.node);
+    impureCores.push({ localId, coreNode: core.node, holds, memberAnchors: members.length });
+    for (const member of members) {
+      const list = memberOwners.get(member) ?? [];
+      if (!list.includes(localId)) list.push(localId);
+      memberOwners.set(member, list);
+    }
+  }
+  const extra = [...memberOwners.keys()].filter((label) => !baseIds.has(label));
+  let droppedMembers = [];
+  if (extra.length) {
+    const withMembers = await inducedDropping([...queryIds, ...extra].sort(compareCodeUnits));
+    const lost = withMembers.dropped.filter((id) => baseIds.has(id));
+    if (lost.length) throw new PipelineError(`Ancore rifiutate alla seconda interrogazione: ${lost.join(', ')}`, 1);
+    droppedMembers = withMembers.dropped;
+    for (const label of droppedMembers) memberOwners.delete(label);
+    global = withMembers.global;
+    queryIds = withMembers.kept;
+    gIndex = indexChecked(global, queryIds);
+  }
+  for (const list of memberOwners.values()) list.sort(compareCodeUnits);
+  const G = new Set(queryIds);
+  log(
+    `S6 albero indotto globale: ${G.size} ancore (${extra.length - droppedMembers.length} di membri di ${impureCores.length} nuclei impuri), ${gIndex.nodes.length} nodi`
+  );
+
+  const unitInput = (u) => ({ id: u, anchors: [...unitCache.get(u).anchors.keys()] });
+  const parentAnchorOf = (id) => {
+    if (!isNamed(tree.nodeById.get(id))) return null;
+    const anchor = anchorResults.get(id)?.anchor;
+    return anchor?.kind === 'taxon' ? anchor.node : null;
+  };
+
+  // ---------- S7: children mode ----------
+  const claims = new Map();
+  const addClaim = (mode, contextId, contextUnits, placed, cluster) => {
+    const id = `${mode}|${contextId}|${cluster.key}`;
+    if (!claims.has(id)) {
+      claims.set(id, { id, mode, contextId, contextUnits, placed, X: cluster.units, pathNodes: cluster.pathNodes });
+    }
+    return id;
+  };
+  const parents = new Map();
+  for (const parentId of tree.multiChildParents) {
+    const U = tree.children(parentId);
+    const analysis = analyzeUnits(gIndex, U.map(unitInput), { parentAnchor: parentAnchorOf(parentId) });
+    const skeleton = buildSplitTree(analysis, U);
+    for (const cluster of properClusters(analysis)) addClaim('children', parentId, U, analysis.placed, cluster);
+    parents.set(parentId, { parentId, U, analysis, skeleton });
+  }
+
+  // ---------- S8: frontier mode ----------
+  const contexts = sortedUnique(tree.branchIds.map((branchId) => tree.ctx(branchId)).filter(Boolean));
+  const frontier = new Map();
+  const cladeVerdicts = new Map();
+  for (const contextId of contexts) {
+    const FQ = tree.frontier(contextId);
+    const analysis = analyzeUnits(gIndex, FQ.map(unitInput), { parentAnchor: parentAnchorOf(contextId) });
+    const locals = tree.branchIds
+      .filter((branchId) => tree.ctx(branchId) === contextId)
+      .map((branchId) => ({ id: branchId, units: tree.frontier(branchId) }));
+    const verdicts = frontierVerdicts(analysis, locals);
+    for (const local of locals) {
+      const verdict = verdicts.get(local.id);
+      const entry = { cladeId: local.id, contextId, contextUnits: FQ, units: local.units, verdict };
+      if (verdict.kind === 'cluster')
+        entry.claimId = addClaim('frontier', contextId, FQ, analysis.placed, analysis.clusters.get(verdict.key));
+      if (verdict.kind === 'contradicted') {
+        entry.alternatives = verdict.alternatives.map((alternative) => ({
+          ...alternative,
+          claimId: addClaim('frontier', contextId, FQ, analysis.placed, alternative)
+        }));
+      }
+      cladeVerdicts.set(local.id, entry);
+    }
+    frontier.set(contextId, { contextId, FQ, analysis, locals });
+  }
+  log(`S7–S8 affermazioni da verificare: ${claims.size}`);
+
+  // ---------- S9: Tier 1 ----------
+  const pathInfos = await client.nodeInfo(sortedUnique([...claims.values()].flatMap((claim) => claim.pathNodes)));
+  for (const claim of claims.values()) {
+    claim.tier1 = tier1(
+      claim.pathNodes.map((node) => {
+        const info = pathInfos.get(node);
+        if (!info || info.error) throw new PipelineError(`node_info senza dati per il nodo di percorso ${node}`, 1);
+        return info;
+      })
+    );
+    claim.candidates = candidateTrees(claim.tier1);
+  }
+  const allTrees = sortedUnique([...claims.values()].flatMap((claim) => claim.candidates));
+  log(`S9 alberi candidati: ${allTrees.length}`);
+
+  // ---------- S10: Tier 2 ----------
+  const anchorSetSha256 = sha256Canonical([...G].sort(compareCodeUnits));
+  const sourceTrees = new Map();
+  if (tier2 === 'on') {
+    const recorded = new Map(
+      (recording?.sourceTrees ?? []).map((entry) => [`${entry.tree}|${entry.anchorSetSha256}`, entry])
+    );
+    const results = await mapConcurrent(allTrees, concurrency, async (treeRef) => {
+      if (client.mode === 'replay') {
+        const entry = recorded.get(`${treeRef}|${anchorSetSha256}`);
+        if (!entry) {
+          throw new ReplayMissError({
+            key: `${treeRef}|${anchorSetSha256}`,
+            method: 'TIER2',
+            url: treeRef,
+            body: null
+          });
+        }
+        return entry;
+      }
+      const entry = await projectSourceTree(client, treeRef, G, anchorSetSha256, log);
+      log(
+        `  S10 ${treeRef}: ${entry.unavailable ? 'non disponibile' : `${entry.mappedTips} punte, ${entry.collapsedLeaves} foglie`}`
+      );
+      return entry;
+    });
+    for (const entry of results) sourceTrees.set(entry.tree, entry);
+  }
+
+  // Anchor index over Γ for the chain walk.
+  const anchorIndex = buildAnchorIndex(
+    gIndex,
+    G,
+    (label) => owners.get(label)?.localIds ?? [],
+    (label) => memberOwners.get(label) ?? []
+  );
+  const assigners = new Map();
+  const assignerFor = (contextKey, contextUnits) => {
+    if (!assigners.has(contextKey)) {
+      const unitSet = new Set(contextUnits);
+      const unitOfLocal = new Map();
+      const unitOf = (localId) => {
+        if (unitOfLocal.has(localId)) return unitOfLocal.get(localId);
+        let found = null;
+        for (let current = localId; current != null; current = tree.parentOf.get(current)) {
+          if (unitSet.has(current)) {
+            found = current;
+            break;
+          }
+        }
+        unitOfLocal.set(localId, found);
+        return found;
+      };
+      assigners.set(contextKey, makeAssigner(anchorIndex, unitOf));
+    }
+    return assigners.get(contextKey);
+  };
+  const parsedProjections = new Map();
+  const projectedTreeOf = (entry) => {
+    if (!parsedProjections.has(entry.tree))
+      parsedProjections.set(entry.tree, entry.collapsed ? parseNewick(entry.collapsed) : null);
+    return parsedProjections.get(entry.tree);
+  };
+
+  // ---------- S11: statuses ----------
+  for (const claim of claims.values()) {
+    const verdicts = [];
+    for (const treeRef of claim.candidates) {
+      const inC1 = claim.tier1.C1.has(treeRef);
+      if (tier2 !== 'on') {
+        if (inC1)
+          verdicts.push({
+            tree: treeRef,
+            verdict: 'contradicts',
+            witness: null,
+            inside: [],
+            excluded: [],
+            tier2: 'off'
+          });
+        continue;
+      }
+      const entry = sourceTrees.get(treeRef);
+      if (entry.unavailable) {
+        if (inC1) verdicts.push({ tree: treeRef, verdict: 'unavailable', tier2: 'unavailable' });
+        continue;
+      }
+      const assign = assignerFor(`${claim.mode}|${claim.contextId}`, claim.contextUnits);
+      const projected = projectedTreeOf(entry);
+      const result = projected
+        ? unitVerdict(projected, assign, claim.contextUnits, claim.X, { rogueTips: POLICY.support.rogueTips })
+        : { verdict: 'uninformative', presentX: [], presentO: [] };
+      const droppedTips = Object.entries(entry.droppedLabels ?? {}).reduce(
+        (sum, [label, count]) => sum + (assign(parseCollapsedLabel(label).anchor) != null ? count : 0),
+        0
+      );
+      verdicts.push({ tree: treeRef, ...result, droppedTips, tier2: 'done' });
+    }
+    claim.verdicts = verdicts;
+    claim.status = claimStatus(claim.tier1, verdicts, claim.placed);
+    claim.evidence = evidenceOf(claim);
+  }
+  log(`S11 esiti: ${countBy([...claims.values()], (claim) => claim.status)}`);
+
+  // ---------- S12: citations and re-pin ----------
+  // Without Tier 2 the run is diagnostic only (nothing is written), so no citation is looked up.
+  const citedStudies =
+    tier2 === 'on'
+      ? sortedUnique(
+          [...claims.values()].flatMap((claim) => [
+            ...claim.evidence.supportingStudies,
+            ...claim.evidence.contestingStudies
+          ])
+        )
+      : [];
+  const studies = new Map();
+  for (const studyId of citedStudies) {
+    let ref = await client.findStudy(studyId);
+    if (!ref) {
+      try {
+        ref = await client.studyMeta(studyId);
+      } catch (error) {
+        if (!(error instanceof HttpStatusError)) throw error;
+        ref = null;
+      }
+    }
+    studies.set(studyId, {
+      studyId,
+      shortLabel: shortLabelOf(studyId, ref?.reference, ref?.year),
+      reference: ref?.reference ?? null,
+      year: ref?.year ?? null,
+      doi: ref?.doi ?? null
+    });
+  }
+  const againTree = await client.about();
+  const againTaxonomy = await client.taxonomyAbout();
+  if (sha256Canonical(pinFields(againTree, againTaxonomy)) !== sha256Canonical(pin)) {
+    throw new PinMismatchError('La release di Open Tree è cambiata durante l’esecuzione');
+  }
+
+  return {
+    seed,
+    review,
+    tree,
+    pin,
+    metadata,
+    policy,
+    warnings,
+    seedTopologySha256,
+    mappings,
+    synthByOtt,
+    flagsByOtt,
+    tnrs,
+    cores,
+    anchorResults,
+    unitCache,
+    owners,
+    G,
+    gIndex,
+    global: { droppedAtQuery, droppedMembers, newick: global.newick },
+    recomputedCores: recomputed,
+    coreInputs,
+    typeFamilies,
+    memberOwners,
+    impureCores,
+    parents,
+    frontier,
+    cladeVerdicts,
+    claims,
+    sourceTrees,
+    anchorSetSha256,
+    studies,
+    tier2
+  };
+}
+
+/**
+ * Majority core of one broken taxon (§4.5.1): its members, the `induced_subtree` over them and `extraIds`, the synth
+ * tip counts of the majority spine (one `node_info` call) and the core itself.
+ */
+export async function coreOfTaxon(client, ottId, extraIds, foreign) {
+  const { members, inducedNewick } = await collectCoreInputs(client, ottId, extraIds);
+  const inducedTree = inducedNewick ? parseNewick(inducedNewick) : null;
+  const spine = majoritySpine({ members, inducedTree, foreign });
+  const infos = spine.length ? await client.nodeStatus(spine) : new Map();
+  const numTips = new Map(
+    spine.filter((label) => infos.get(label)?.num_tips != null).map((label) => [label, infos.get(label).num_tips])
+  );
+  return { members, inducedNewick, numTips, core: computeCore({ members, inducedTree, foreign, numTips }) };
+}
+
+/**
+ * Members of a broken taxon (§4.5.1 step 2) and the `induced_subtree` over their distinct nodes plus `extraIds`
+ * (the anchors of the seed, so the core can avoid the other taxa) (step 5).
+ * Members keep the traversal order of `taxon_info` children.
+ */
+export async function collectCoreInputs(client, ottId, extraIds = []) {
+  // Broken children are visited two at a time (the client's own limit); the results are joined in child order, so
+  // the members keep the depth-first order of a sequential walk.
+  const visit = async (id, depth) => {
+    const taxon = await client.taxonInfo(id, { children: true });
+    const kids = taxon.children.filter((child) => !child.is_suppressed_from_synth);
+    if (!kids.length) return { members: [], dropped: [] };
+    const infos = await client.nodeStatus(kids.map((child) => `ott${child.ott_id}`));
+    const parts = await mapConcurrent(kids, 2, async (child) => {
+      const element = infos.get(`ott${child.ott_id}`);
+      const state = classifySynth(element);
+      if (state.state === 'in_synth') {
+        const member = {
+          name: child.name,
+          ottId: child.ott_id,
+          node: state.node,
+          weight: Math.max(1, state.numTips),
+          informative: isInformative(element)
+        };
+        return { members: [member], dropped: [] };
+      }
+      if (state.state === 'broken' && depth < CORE_MAX_DEPTH) return visit(child.ott_id, depth + 1);
+      return { members: [], dropped: [`${child.name}:${state.state}`] };
+    });
+    return { members: parts.flatMap((part) => part.members), dropped: parts.flatMap((part) => part.dropped) };
+  };
+  const { members, dropped } = await visit(ottId, 1);
+  const distinct = [...new Set(members.map((member) => member.node))].sort(compareNodeIds);
+  if (distinct.length < 2) return { members, dropped, inducedNewick: null };
+  const ids = [...new Set([...distinct, ...extraIds])].sort(compareNodeIds);
+  let inducedNewick;
+  try {
+    inducedNewick = (await client.inducedSubtree(ids)).newick;
+  } catch (error) {
+    // Only the extra anchors may be dropped; an unknown member is an error.
+    if (!(error instanceof UnknownIdsError) || Object.keys(error.unknown).some((id) => distinct.includes(id)))
+      throw error;
+    const unknown = new Set(Object.keys(error.unknown));
+    inducedNewick = (await client.inducedSubtree(ids.filter((id) => !unknown.has(id)))).newick;
+  }
+  return { members, dropped, inducedNewick };
+}
+
+/** Tier 2 source-tree projection in record mode (§4.10 a–e). */
+export async function projectSourceTree(client, treeRef, G, anchorSetSha256, log = () => {}) {
+  const prepared = await prepareSourceTree(client, treeRef, G, log);
+  const base = { tree: treeRef, anchorSetSha256 };
+  if (prepared.unavailable) return { ...base, unavailable: true };
+  const projection = collapse(prepared.exemplified, prepared.lowestOfTip, prepared.unreliable.nodes);
+  return {
+    ...base,
+    exemplifiedSha256: sha256(prepared.exemplifiedText),
+    cleanedLogSha256: sha256(prepared.cleanedText),
+    snapshotSha256: prepared.snapshotSha256,
+    replaced: prepared.replaced,
+    duplicatedTaxa: prepared.unreliable.duplicatedTaxa,
+    nonMonophyleticTaxa: prepared.unreliable.nonMonophyleticTaxa,
+    unreliableTips: prepared.unreliable.nodes.size,
+    mappedTips: projection.mappedTips,
+    collapsedLeaves: projection.collapsedLeaves,
+    droppedLabels: projection.droppedLabels,
+    collapsed: projection.newick
+  };
+}
+
+/**
+ * Downloads and prepares one source tree: exemplified tree, cleaning log, unreliable copies (snapshot) and the
+ * lowest G anchor of every tip (one `induced_subtree` mapping call, chunked when needed).
+ */
+export async function prepareSourceTree(client, treeRef, G, log = () => {}) {
+  const exemplifiedText = await client.exemplifiedTree(treeRef);
+  if (exemplifiedText == null) return { unavailable: true };
+  const cleanedText = await client.cleanedLog(treeRef);
+  if (cleanedText == null) return { unavailable: true };
+  const cleaned = JSON.parse(cleanedText);
+  const replaced = cleaned?.replaced_by_arbitrary_node?.nodes?.length ?? 0;
+  let unreliable = { nodes: new Set(), duplicatedTaxa: 0, nonMonophyleticTaxa: 0 };
+  let snapshotSha256 = null;
+  let snapshotText = null;
+  if (replaced > 0) {
+    snapshotText = await client.snapshot(treeRef);
+    if (snapshotText == null) return { unavailable: true };
+    snapshotSha256 = sha256(snapshotText);
+    unreliable = unreliableTips(JSON.parse(snapshotText), treeRef.split('@')[1]);
+  }
+  const exemplified = parseExemplified(exemplifiedText);
+  const tipOtts = [];
+  const stack = [exemplified];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node.children.length && node.ott != null) tipOtts.push(node.ott);
+    stack.push(...node.children);
+  }
+  const anchors = [...G].sort(compareCodeUnits);
+  const tipIds = sortedUnique(tipOtts.map((ott) => `ott${ott}`)).filter((id) => !G.has(id));
+  const lowest = new Map();
+  const broken = {};
+  const mapChunk = async (ids) => {
+    let current = ids;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const result = await client.inducedSubtree([...anchors, ...current], { record: false });
+        for (const [label, anchor] of tipChains(result.newick, G)) if (!lowest.has(label)) lowest.set(label, anchor);
+        Object.assign(broken, result.broken);
+        return;
+      } catch (error) {
+        if (!(error instanceof UnknownIdsError) || attempt >= 3) throw error;
+        const unknown = new Set(Object.keys(error.unknown));
+        if (anchors.some((id) => unknown.has(id))) throw error;
+        log(`  S10 ${treeRef}: ${unknown.size} punte sconosciute al sintetico, escluse`);
+        current = current.filter((id) => !unknown.has(id));
+      }
+    }
+  };
+  const inChunks = async () => {
+    for (let i = 0; i < tipIds.length; i += 10_000) await mapChunk(tipIds.slice(i, i + 10_000));
+  };
+  if (anchors.length + tipIds.length > 50_000) await inChunks();
+  else {
+    try {
+      await mapChunk(tipIds);
+    } catch (error) {
+      const tooLarge = error instanceof HttpStatusError && error.status === 413;
+      const timedOut =
+        error instanceof NetworkError && /abort|timeout/i.test(String(error.cause?.name ?? error.message));
+      if (!tooLarge && !timedOut) throw error;
+      await inChunks();
+    }
+  }
+  const lowestOfTip = (ott) => lowest.get(tipSynthNode(ott, broken)) ?? null;
+  return { exemplifiedText, cleanedText, snapshotText, snapshotSha256, replaced, unreliable, exemplified, lowestOfTip };
+}
+
+function evidenceOf(claim) {
+  const supportingTrees = claim.verdicts
+    .filter((v) => v.verdict === 'supports')
+    .map((v) => v.tree)
+    .sort(compareCodeUnits);
+  const contesting = claim.verdicts
+    .filter((v) => v.verdict === 'contradicts' || v.verdict === 'unavailable')
+    .map((v) => ({
+      tree: v.tree,
+      witness: v.witness ?? null,
+      inside: v.inside ?? [],
+      excluded: v.excluded ?? [],
+      tier2: v.tier2
+    }))
+    .sort((a, b) => compareCodeUnits(a.tree, b.tree));
+  return {
+    synthNodeIds: [...claim.pathNodes],
+    supportingTrees,
+    unsampledUnits: supportingTrees.length ? unsampledUnits(claim.verdicts, claim.placed) : [],
+    contestingTrees: contesting,
+    supportingStudies: sortedUnique(supportingTrees.map(studyOf)),
+    contestingStudies: sortedUnique(contesting.map((c) => studyOf(c.tree))),
+    candidateTrees: claim.candidates.length,
+    uninformativeTrees: claim.verdicts.filter((v) => v.verdict === 'uninformative').length,
+    silentTrees: claim.verdicts.filter((v) => v.verdict === 'silent').length
+  };
+}
+
+export function countBy(items, keyOf) {
+  const counts = {};
+  for (const item of items) {
+    const key = keyOf(item);
+    counts[key] = (counts[key] ?? 0) + 1;
+  }
+  return Object.entries(counts)
+    .sort(([a], [b]) => compareCodeUnits(a, b))
+    .map(([key, n]) => `${key} ${n}`)
+    .join(', ');
+}

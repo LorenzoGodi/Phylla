@@ -67,6 +67,139 @@ sono uniti senza duplicati e una nota viene sostituita soltanto se è ancora
 vuota o coincide con il valore di partenza. Una nota personale divergente resta
 intatta e il conflitto viene registrato nei metadati locali.
 
+## Ordine dei rami (Open Tree)
+
+`src/data/branch-support.json` registra come si dividono i figli di ciascuno
+degli 86 nodi con almeno due figli secondo l'albero sintetico di **Open Tree of
+Life opentree16.1 / ott3.7draft3**, insieme al verdetto sui 32 cladi anonimi
+ereditati. Ogni figlio è rappresentato nel sintetico dai taxa nominati del
+proprio sottoalbero che il sintetico colloca, non dal solo identificatore OTT:
+
+- un taxon che nel sintetico non è monofiletico (rotto) è rappresentato dal suo
+  nucleo maggioritario: una foglia locale sempre, un nodo interno quando è il
+  primo nodo collocabile della sua unità (il figlio stesso, o il primo taxon
+  sotto un nodo anonimo o non collocabile), oltre che dai suoi discendenti
+  nominati. Più in basso bastano i discendenti. Così Malpighiales conta anche
+  per le punte fuori da Euphorbieae (Populus), e Orchidaceae per le orchidee
+  che non sono Phalaenopsis;
+- il nucleo maggioritario si cerca partendo dal MRCA dei membri tassonomici
+  del taxon e scendendo, finché serve, nel figlio che ne contiene la
+  maggioranza stretta del peso. Il peso di un membro sono le sue punte nel
+  sintetico; i membri innestati dalla sola tassonomia sul MRCA non contano. Il
+  nucleo è il primo clade di questa discesa che non contiene ancore di altri
+  taxa del seed e le cui punte sono per la maggior parte del taxon: tutto
+  l'ordine per Gentianales, che contiene due sole punte estranee; per
+  Icacinales il clade accanto alle lamiidi principali, non quello che contiene
+  anche Garryales. Se nessun clade soddisfa entrambe le condizioni vale il
+  primo senza altri taxa (Hibiscus, parafiletico rispetto ad altri generi,
+  senza Gossypium hirsutum), altrimenti il più profondo, segnato come impuro.
+  Un nucleo che contiene il nucleo di un altro taxon viene ricalcolato contro
+  tutte le ancore: Asparagales, che al primo giro conteneva il nucleo di
+  Liliales per via di Streptopus, che OTT classifica fra le Asparagaceae;
+- un ordine vuoto nella tassonomia OTT (`barren`, quindi potato dal
+  sintetico) è rappresentato dalla sua famiglia tipo, che per nomenclatura ne
+  fa parte (Vahliales → Vahliaceae, ICN art. 17.1); la sostituzione è
+  registrata nell'audit;
+- un'ancora che nel sintetico contiene l'ancora di un fratello non decide da
+  sola la posizione del figlio, perché riflette una circoscrizione diversa da
+  quella del seed: l'OTT Monstereae (ott61088) comprende Spathiphyllum, che il
+  seed tiene in Spathiphylleae. Se il figlio ha altre ancore quella viene messa
+  da parte (`setAside` nell'audit) e decidono le altre: Monstera ed Epipremnum,
+  che il sintetico separa nettamente da Spathiphyllum. Un figlio fatto soltanto
+  di ancore di questo tipo contiene il fratello ed è annidato (`^`).
+
+Ogni raggruppamento viene poi riverificato, a livello dei figli locali, sugli
+alberi sorgente esatti usati dalla sintesi (quelli che Open Tree indica a
+sostegno o in conflitto sui nodi del sintetico). In ciascun albero una punta
+conta per il figlio che ne contiene il nodo, con due precisazioni:
+
+- se il nucleo maggioritario di un figlio resta impuro, cioè contiene anche
+  altri figli, contano per quel figlio soltanto le punte dei suoi membri
+  tassonomici collocati nel nucleo (con opentree16.1 non succede più);
+- un figlio che in un albero sorgente non forma un clade è rappresentato dal
+  suo clade maggioritario, e le sue punte fuori da quel clade, che sono una
+  minoranza (punte vaganti), non contano. Un'incompatibilità che riguarda
+  soltanto punte vaganti viene quindi ignorata, mentre un clade maggioritario
+  annidato con un fratello conta come contraddizione.
+
+Sono scartate anche le copie di un taxon ripetuto che non formano un clade
+nell'albero originale, perché la loro posizione è arbitraria (tipicamente
+negli alberi di famiglie geniche, come Qi et al. 2013, `ot_2089`, con 58 taxa
+ripetuti). Open Tree le conta invece come conflitti: contandole, tre
+raggruppamenti oggi continui (Cycadopsida + Ginkgoopsida e due di
+Asparagales) diventerebbero tratteggiati per `ot_2089`.
+
+- **Biforcazione continua**: il raggruppamento è sostenuto da almeno uno
+  studio, nessuno studio lo contraddice, gli studi che lo sostengono
+  campionano insieme tutti i figli collocati, e nessun figlio è annidato in un
+  fratello nel sintetico. La radice di un taxon nominato è data per assunta e
+  segue la stessa regola sull'annidamento.
+- **Biforcazione tratteggiata**: il raggruppamento è incerto, perché uno studio
+  lo contraddice, lo sostiene solo la tassonomia, nessuno studio lo mette alla
+  prova o nessuno che lo sostiene campiona uno dei figli, è un raggruppamento
+  locale che il sintetico non conferma, oppure un figlio non è monofiletico
+  rispetto a un fratello nel sintetico (annidato in esso, segnato `^`).
+- **Pettine**: l'ordine di divergenza non è noto (il sintetico lascia i figli
+  irrisolti o un figlio non è collocabile); tutti i rami partono dalla stessa
+  barra e nessun annidamento viene inventato. Un figlio non collocabile
+  (`unplacedMembers`, segnato `?`) pende dal pettine della radice, ma la sua
+  posizione è ignota anche rispetto agli snodi interni: la tela dovrà
+  disegnarlo come tale. Un figlio irrisolto (`°`) ha i suoi membri sparsi in
+  una politomia del sintetico insieme a un fratello (Crassula accanto a
+  Kalanchoe dentro Crassulaceae): non inventa un ordine e non tratteggia.
+
+Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato e dai
+figli annidati, `shape` soltanto dal numero di bracci (pettine da tre in su),
+quindi un pettine può essere tratteggiato se il suo stato non è continuo.
+
+La copertura del child-set (`branchCoverage` nella revisione scientifica) resta
+un'informazione separata e non entra in questo file; `children[*].anchoring`
+conta soltanto le foglie locali di un figlio che hanno un'ancora nel
+sintetico. La tela non legge ancora il file: l'integrazione con il disegno
+arriverà in un passo successivo, e sostituirà le risoluzioni scritte a mano in
+`src/scientific-resolutions.ts` invece di affiancarle.
+
+Per rigenerarlo interrogando l'API di Open Tree (la release deve coincidere con
+quella della revisione scientifica) e poi ricontrollarlo senza rete:
+
+```bash
+pnpm review:branch-support
+pnpm check:branch-support
+```
+
+Il primo comando scrive tutti insieme, o nessuno, il file di runtime, l'audit
+`data/opentree/branch-support.audit.json` e la registrazione
+`data/opentree/opentree16.1+ott3.7draft3.recording.json` (una riga per
+richiesta); a freddo fa circa 1.700 richieste e scarica circa 100 MB in una decina di
+minuti, soprattutto per i nuclei dei taxa rotti. Le
+risposte accettate restano in `.cache/opentree/` (esclusa da git) per
+riprendere un'esecuzione interrotta: una risposta non valida (una pagina HTML
+con stato 200, una forma inattesa) non entra mai nella cache, e una voce non
+valida lasciata da una versione precedente viene riscaricata; `--no-resume`
+riscarica tutto e sostituisce la cache. Il secondo comando ripete la pipeline
+sulla sola registrazione e fallisce con un diff per genitore se i file salvati
+non coincidono. La registrazione conserva le risposte dell'API come proiezioni
+e gli alberi sorgente del Tier 2 già proiettati sulle ancore (`sourceTrees`:
+newick ridotto, punte scartate), quindi il controllo non ripete download,
+filtro delle copie ripetute, mappatura delle punte e proiezione; quelle parti
+sono coperte dai test unitari e da `scripts/lib/make-fixtures.mjs`, che
+riproietta tre alberi dalla cache e li confronta con la registrazione.
+
+Restano fuori dai confronti soltanto i campi che dipendono dal giorno o dalla
+rete: `provider.recordedOn` del file di runtime (escluso anche da
+`contentSha256`), `recordedOn` e `requests` della registrazione e `requests`
+dell'audit. `recordingSha256` copre le proiezioni delle risposte e gli alberi
+sorgente proiettati, senza `recordedOn`, `requests` e i corpi grezzi delle
+risposte (`rawSha256`, conservato come provenienza): una modifica dei metadati
+di uno studio che non cambia la proiezione non lo cambia.
+`--tier2=off` è solo diagnostico e non scrive nulla. Open Tree serve soltanto
+l'ultima sintesi, quindi la registrazione è l'unico modo per rigenerare questa
+release: con una nuova sintesi si esegue prima `pnpm review:scientific`, poi
+`pnpm review:branch-support`, e si salvano insieme seed, revisione, file di
+runtime, audit e nuova registrazione. `--synth=<id>` dichiara soltanto la
+release attesa: se non coincide con quella della revisione il comando esce con
+3 prima di ogni richiesta.
+
 ## Interfaccia Poster
 
 Phylla usa una sola tela Poster, con blocchi non trascinabili e colonne
