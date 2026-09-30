@@ -3,6 +3,7 @@ import {
   MiniMapNode,
   ReactFlow,
   useNodesState,
+  type AriaLabelConfig,
   type Edge,
   type EdgeTypes,
   type MiniMapNodeProps,
@@ -19,7 +20,7 @@ import { buildBinaryCladogram, cladogramAnchorBox, CladogramLayoutError, describ
 import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
-import { activePlacements, buildRelations, visibleNodeIds } from '../domain';
+import { activePlacements, buildRelations, cardAccessibleName, visibleNodeIds } from '../domain';
 import { cladogramAnchors } from '../edgePath';
 import { calculateLayout } from '../layout';
 import {
@@ -78,6 +79,18 @@ const ZOOM_MS = 240;
 const MORPH_MS = 420;
 
 type CanvasMotion = 'entering' | 'fading' | 'morphing' | null;
+
+// React Flow's own descriptions are English and offer dragging, arrow-key moves
+// and deleting, none of which the canvas does. Cards say what Enter and Space do
+// (see onCanvasKeyDown); React Flow shows the keyboardDisabled text while its
+// keyboard handling is on, so both keys carry it. Branches are never focused.
+// A module constant: React Flow re-merges the config whenever the prop changes.
+const CARD_DESCRIPTION = 'Premi Invio o Spazio per aprire il taxon nell’inspector.';
+const ARIA_LABEL_CONFIG: Partial<AriaLabelConfig> = {
+  'node.a11yDescription.default': CARD_DESCRIPTION,
+  'node.a11yDescription.keyboardDisabled': CARD_DESCRIPTION,
+  'edge.a11yDescription.default': ''
+};
 
 const MINIMAP_HIDDEN_CLASS = 'minimap-node--hidden';
 
@@ -357,16 +370,27 @@ export function TreeCanvas() {
           // The solver positions every node or throws, so there is no fallback.
           position: positions[node.id],
           draggable: false,
-          selectable: node.kind !== 'branch',
+          // The store's selectedNodeId is the only selection: a click or a key
+          // selects through onNodeClick / onCanvasKeyDown, never React Flow's own.
+          selectable: false,
           focusable: node.kind !== 'branch',
           zIndex: CONTENT_NODE_Z_INDEX,
-          style:
-            node.kind === 'branch'
-              ? undefined
-              : {
+          ...(node.kind === 'branch'
+            ? {
+                // A junction is a point on the drawing: no hit target (see the
+                // rank bands below), nothing to announce.
+                style: { pointerEvents: 'none' },
+                domAttributes: { 'aria-hidden': 'true' }
+              }
+            : {
+                style: {
                   width: nodeWidths[node.id] ?? metrics.cardWidth,
                   height: metrics.cardHeight
                 },
+                // The wrapper, not the article, is the Tab stop, so it carries the name.
+                ariaLabel: cardAccessibleName(node),
+                domAttributes: { 'aria-roledescription': 'taxon' }
+              }),
           data: {
             node,
             rank: node.rank ? (rankMap.get(node.rank) ?? null) : null,
@@ -395,7 +419,13 @@ export function TreeCanvas() {
               selectable: false,
               focusable: false,
               zIndex: RANK_BAND_Z_INDEX,
-              style: { width: band.width, height: bandHeight },
+              // React Flow gives every node wrapper pointer-events: all while
+              // onNodeClick is set, whatever .rank-band says, so a click on an
+              // empty rank column would hit the band and never reach the pane
+              // (which clears the selection). Inline, this comes after its value.
+              style: { width: band.width, height: bandHeight, pointerEvents: 'none' },
+              // Scenery: its watermark is already hidden from assistive technology.
+              domAttributes: { 'aria-hidden': 'true' },
               data: {
                 label: band.label,
                 color: band.color,
@@ -421,6 +451,14 @@ export function TreeCanvas() {
               source: placement.parentId,
               target: placement.childId,
               type: 'cladogram',
+              // Branches are drawing only. Unselectable, and with no onEdgeClick,
+              // React Flow marks them inactive (pointer-events: none), so a click
+              // or a drag on one reaches the pane like any empty spot. Unfocusable,
+              // they are no Tab stops, and hidden: the cards already carry the
+              // tree for assistive technology.
+              selectable: false,
+              focusable: false,
+              domAttributes: { 'aria-hidden': 'true' },
               // Colour and weight come from CSS classes so selection can restyle them.
               className: edgeClass(placement.status === 'local_override', onLineage),
               zIndex: edgeZIndex(onLineage),
@@ -428,11 +466,7 @@ export function TreeCanvas() {
                 ...(parentBox && childBox ? cladogramAnchors(parentBox, childBox) : undefined),
                 fromJunction: visualNodeById.get(placement.parentId)?.kind === 'branch',
                 branchCompleteness: placement.visualBranchCompleteness,
-                unresolved: placement.visualResolutionStatus === 'unresolved',
-                override: placement.status === 'local_override',
-                sourceLabel: placement.resolutionSource
-                  ? `Risoluzione ${placement.resolutionSource.provider} ${placement.resolutionSource.datasetVersion}`
-                  : undefined
+                override: placement.status === 'local_override'
               },
               style: {
                 strokeDasharray: placement.visualBranchCompleteness === 'partial' ? '5 4' : undefined,
@@ -586,6 +620,23 @@ export function TreeCanvas() {
 
   const onPaneClick = useCallback(() => selectNode(null), [selectNode]);
 
+  // Enter or Space on a focused card selects it, as a click does. Focus sits on
+  // React Flow's wrapper around the card, so the key is caught as it bubbles up
+  // to the canvas; keys on the card's collapse button, another target, stay its own.
+  const onCanvasKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLElement>) => {
+      if ((event.key !== 'Enter' && event.key !== ' ') || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || !target.classList.contains('react-flow__node-phylla')) return;
+      const id = target.dataset.id;
+      if (!id) return;
+      // Space would scroll.
+      event.preventDefault();
+      selectNode(id);
+    },
+    [selectNode]
+  );
+
   // A real pan or zoom by the user takes over from a running animation. React
   // Flow also reports our own controlled-viewport syncs here, with a plain
   // `{ sync: true }` object instead of a DOM event, and those must not stop it.
@@ -611,6 +662,7 @@ export function TreeCanvas() {
       data-motion={motion ?? undefined}
       data-lod={viewport.zoom < LOD_NEAR_ZOOM ? 'far' : 'near'}
       data-focus={focusOnCanvas ? 'on' : undefined}
+      onKeyDown={onCanvasKeyDown}
     >
       <ReactFlow
         nodes={flowNodes}
@@ -633,8 +685,13 @@ export function TreeCanvas() {
         preventScrolling
         nodesConnectable={false}
         deleteKeyCode={null}
-        // Cards keep one stacking level (see CONTENT_NODE_Z_INDEX) whatever React Flow selects.
+        // The app's selection (selectedNodeId) is the only one: React Flow's
+        // would draw rings and raise cards the rest of the canvas knows nothing of.
+        elementsSelectable={false}
+        edgesFocusable={false}
+        // Cards keep one stacking level (see CONTENT_NODE_Z_INDEX).
         elevateNodesOnSelect={false}
+        ariaLabelConfig={ARIA_LABEL_CONFIG}
         onlyRenderVisibleElements
         proOptions={{ hideAttribution: true }}
       >

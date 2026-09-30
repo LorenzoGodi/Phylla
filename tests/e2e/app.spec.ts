@@ -12,6 +12,11 @@ async function openSearch(page: import('@playwright/test').Page) {
   await expect(page.locator('#search-drawer')).toBeVisible();
 }
 
+/** A taxon name as a literal inside a RegExp. */
+function escapeRegExp(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 async function viewportTransform(page: import('@playwright/test').Page) {
   return page.locator('.react-flow__viewport').evaluate((element) => {
     const matrix = new DOMMatrixReadOnly(getComputedStyle(element).transform);
@@ -354,7 +359,6 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
             : 'plain';
         return {
           kind,
-          focused: edge === document.activeElement,
           // Still easing between colours: a transition starts from the old colour.
           moving: path.getAnimations().length > 0,
           stroke: style.stroke,
@@ -377,7 +381,6 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
         lod: canvas.dataset.lod,
         // A sample only counts once every branch has settled on its colour.
         settling: edges.filter((edge) => edge.moving).length,
-        focused: edges.find((edge) => edge.focused)?.kind ?? null,
         lineage: summary('lineage'),
         override: summary('override'),
         plain: summary('plain'),
@@ -396,15 +399,12 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
       };
     });
 
-  // Far away, with nothing selected, an override keeps its own colour. A focused
-  // (or clicked) branch keeps its colour too, instead of React Flow's grey.
+  // Far away, with nothing selected, an override keeps its own colour.
   const { tokens } = await strokes();
   expect(tokens.override).not.toBe(tokens.far);
-  await page.locator('.react-flow__edge:not(.cladogram-edge--override)').first().focus();
   await expect.poll(strokes, { timeout: 10_000 }).toMatchObject({
     lod: 'far',
     settling: 0,
-    focused: 'plain',
     override: { strokes: [tokens.override], opacities: ['1'] },
     plain: { strokes: [tokens.far], opacities: ['1'] }
   });
@@ -420,20 +420,251 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
   await expect(page.locator('.inspector').getByRole('heading', { name: 'Larix decidua', exact: true })).toBeVisible();
   await page.keyboard.press('f');
   await expect(page.locator('.react-flow__edge.is-lineage.cladogram-edge--override')).toHaveCount(1);
-  await page.locator('.react-flow__edge.is-lineage.cladogram-edge--override').focus();
 
-  // The whole path, overridden, focused or not, is painted in the accent above the
-  // other branches, which step back with an opaque colour, never with opacity.
-  // Cards stay above every branch.
+  // The whole path, overridden or not, is painted in the accent above the other
+  // branches, which step back with an opaque colour, never with opacity. Cards
+  // stay above every branch.
   await expect.poll(strokes, { timeout: 10_000 }).toMatchObject({
     lod: 'far',
     settling: 0,
-    focused: 'lineage',
     lineage: { strokes: [tokens.accent], opacities: ['1'], z: ['1'] },
     override: { strokes: [dimOverride], opacities: ['1'], z: ['0'] },
     plain: { strokes: [dimFar], opacities: ['1'], z: ['0'] },
     cards: ['2']
   });
+});
+
+/** Presses Tab until a card has keyboard focus, and returns its name (null if none within `max` presses). */
+async function tabToCard(page: import('@playwright/test').Page, max: number) {
+  const focusedCard = () =>
+    page.evaluate(() => {
+      const active = document.activeElement;
+      return active?.classList.contains('react-flow__node-phylla')
+        ? (active.querySelector(':scope > article.taxon-node')?.getAttribute('aria-label') ?? null)
+        : null;
+    });
+  for (let presses = 0; presses < max; presses += 1) {
+    const name = await focusedCard();
+    if (name) return name;
+    await page.keyboard.press('Tab');
+  }
+  return focusedCard();
+}
+
+/**
+ * Page points on the visible canvas, clear of every card (by 24 px) and of the
+ * floating chrome: one on a branch, and one inside a rank column away from any
+ * branch. Branch points come from the path geometry, not from hit testing.
+ */
+async function emptySpots(page: import('@playwright/test').Page) {
+  return page.evaluate(() => {
+    const flow = document.querySelector('.react-flow')!.getBoundingClientRect();
+    const view = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform);
+    const toPage = (point: DOMPoint) => ({
+      x: flow.left + view.m41 + point.x * view.m11,
+      y: flow.top + view.m42 + point.y * view.m11
+    });
+    const right = Math.min(flow.right, document.querySelector('.inspector')?.getBoundingClientRect().left ?? Infinity);
+    const onCanvas = (x: number, y: number) =>
+      x > flow.left + 40 && x < right - 40 && y > flow.top + 40 && y < flow.bottom - 90;
+    const cards = [...document.querySelectorAll('article.taxon-node')].map((card) => card.getBoundingClientRect());
+    const clearOfCards = (x: number, y: number) =>
+      cards.every((box) => x < box.left - 24 || x > box.right + 24 || y < box.top - 24 || y > box.bottom + 24);
+    const branchPoints = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].flatMap((path) => {
+      const length = path.getTotalLength();
+      return Array.from({ length: Math.ceil(length / 4) + 1 }, (_, index) =>
+        toPage(path.getPointAtLength(Math.min(length, index * 4)))
+      );
+    });
+    const branch = branchPoints.find(({ x, y }) => onCanvas(x, y) && clearOfCards(x, y)) ?? null;
+    const bands = [...document.querySelectorAll('.react-flow__node-rankBand')].map((band) =>
+      band.getBoundingClientRect()
+    );
+    let band: { x: number; y: number } | null = null;
+    for (let y = flow.top + 40; !band && y < flow.bottom - 90; y += 8) {
+      for (let x = flow.left + 40; !band && x < right - 40; x += 8) {
+        const inColumn = bands.some((box) => x > box.left + 8 && x < box.right - 8 && y > box.top && y < box.bottom);
+        const clearOfBranches = branchPoints.every((point) => Math.hypot(point.x - x, point.y - y) > 24);
+        if (inColumn && clearOfCards(x, y) && clearOfBranches) band = { x, y };
+      }
+    }
+    return { branch, band };
+  });
+}
+
+test('i rami sono solo disegno: un clic o un trascinamento su un ramo arrivano alla tela', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // No branch is a Tab stop or announced: the cards carry the tree.
+  await expect.poll(() => page.locator('.react-flow__edge').count()).toBeGreaterThan(400);
+  await expect(page.locator('.react-flow__edge[tabindex]')).toHaveCount(0);
+  await expect(page.locator('.react-flow__edge:not([aria-hidden="true"])')).toHaveCount(0);
+
+  const inspector = page.locator('.inspector');
+  const select = async (name: string, rank: string) => {
+    await openSearch(page);
+    await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill(name);
+    await page.getByRole('button', { name: new RegExp(`^${escapeRegExp(name)} ${rank}`) }).click();
+    await expect(inspector.getByRole('heading', { name, exact: true })).toBeVisible();
+    await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+    await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+  };
+  await select('Pinopsida', 'classe');
+
+  // A drag that starts on a branch pans the view, like one from any empty spot,
+  // and leaves the selection alone.
+  const start = (await emptySpots(page)).branch!;
+  expect(start).not.toBeNull();
+  const before = await viewportTransform(page);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 60, start.y + 40, { steps: 6 });
+  await page.mouse.move(start.x + 120, start.y + 80, { steps: 6 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => {
+      const after = await viewportTransform(page);
+      return Math.min(after.x - before.x, after.y - before.y);
+    })
+    .toBeGreaterThan(30);
+  await expect(inspector.getByRole('heading', { name: 'Pinopsida', exact: true })).toBeVisible();
+
+  // A click on a branch is a click on the canvas: it clears the selection.
+  const branch = (await emptySpots(page)).branch!;
+  expect(branch).not.toBeNull();
+  await page.mouse.click(branch.x, branch.y);
+  await expect(inspector).toHaveCount(0);
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
+
+  // So is a click inside a rank column, away from cards and branches, where the
+  // canvas keeps its grab cursor.
+  await select('Pinaceae', 'famiglia');
+  const column = (await emptySpots(page)).band!;
+  expect(column).not.toBeNull();
+  await page.mouse.move(column.x, column.y);
+  expect(await page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)!).cursor, column)).toBe(
+    'grab'
+  );
+  await page.mouse.click(column.x, column.y);
+  await expect(inspector).toHaveCount(0);
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
+});
+
+test('una sola selezione: l’anello segue la selezione dell’app', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinaceae');
+  await page.getByRole('button', { name: /^Pinaceae famiglia/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+
+  // Cards drawn with the selection ring (a flush 2 px spread), and React Flow's
+  // own selection, which the app does not use.
+  const selection = () =>
+    page.evaluate(() => ({
+      rings: [...document.querySelectorAll('article.taxon-node')]
+        .filter((card) =>
+          getComputedStyle(card)
+            .boxShadow.split(/,(?![^(]*\))/)
+            .some((layer) => {
+              const [, , blur, spread] = (layer.match(/-?[\d.]+px/g) ?? []).map(Number.parseFloat);
+              return blur === 0 && spread === 2;
+            })
+        )
+        .map((card) => card.getAttribute('aria-label')),
+      flowSelected: document.querySelectorAll('.react-flow__node.selected, .react-flow__edge.selected').length
+    }));
+
+  await page.locator('article[aria-label="Pinaceae"]').click();
+  await expect(page.locator('.inspector').getByRole('heading', { name: 'Pinaceae', exact: true })).toBeVisible();
+  await expect.poll(selection).toEqual({ rings: ['Pinaceae'], flowSelected: 0 });
+
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Cupressaceae');
+  await page.getByRole('button', { name: /^Cupressaceae famiglia/ }).click();
+  await expect(page.locator('.inspector').getByRole('heading', { name: 'Cupressaceae', exact: true })).toBeVisible();
+  await expect(page.locator('article[aria-label="Pinaceae"]')).toBeVisible();
+  await expect.poll(selection).toEqual({ rings: ['Cupressaceae'], flowSelected: 0 });
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.inspector')).toHaveCount(0);
+  await expect.poll(selection).toEqual({ rings: [], flowSelected: 0 });
+});
+
+test('il Tab raggiunge subito le schede, con un anello di fuoco, e Invio o Spazio le aprono', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+
+  // From the top of the page, past the top bar: the branches are no Tab stops.
+  const name = (await tabToCard(page, 10))!;
+  expect(name).toBeTruthy();
+
+  // Focus sits on React Flow's wrapper: it carries the name, and the card shows the ring.
+  const wrapper = page
+    .locator('.react-flow__node-phylla')
+    .filter({ has: page.locator(`article[aria-label="${name}"]`) });
+  await expect(wrapper).toBeFocused();
+  await expect(wrapper).toHaveAccessibleName(new RegExp(`^${escapeRegExp(name)}, `));
+  await expect(wrapper.locator('article.taxon-node')).toHaveCSS('outline-style', 'solid');
+
+  // Enter selects it as a click does; Escape closes it and leaves focus on the card.
+  const heading = page.locator('.inspector').getByRole('heading', { name, exact: true });
+  await page.keyboard.press('Enter');
+  await expect(heading).toBeVisible();
+  await expect(wrapper).toHaveClass(/\bis-focused\b/);
+  await expect(page.locator('.react-flow__node.is-focused')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.inspector')).toHaveCount(0);
+  await expect(wrapper).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(heading).toBeVisible();
+});
+
+test('da lontano la scheda col fuoco resta visibile anche nella vista dettagliata', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await page.getByRole('button', { name: 'Dettagliati', exact: true }).click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => page.locator('.taxon-node--detailed').count(), { timeout: 20_000 }).toBeGreaterThan(200);
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+  expect(await tabToCard(page, 20)).toBeTruthy();
+
+  // At the landing view a detailed card is a tile a few pixels tall, and the ring
+  // around it, held inside the gap between rows, is under a pixel. So the tile
+  // carries a frame, over a pixel wide on screen, that selection does not replace:
+  // a focused, selected tile keeps the frame around its accent centre.
+  const tile = () =>
+    page.evaluate(() => {
+      const card = document.activeElement!.querySelector(':scope > article.taxon-node')!;
+      const after = getComputedStyle(card, '::after');
+      const zoom = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform)
+        .m11;
+      const inset = after.boxShadow.includes('inset') ? (after.boxShadow.match(/-?[\d.]+px/g) ?? []) : [];
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--accent)';
+      document.body.append(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return {
+        frame: inset.length ? Number.parseFloat(inset.at(-1)!) * zoom : 0,
+        accentFill: after.backgroundColor === accent
+      };
+    });
+  const focused = await tile();
+  expect(focused.frame).toBeGreaterThan(1);
+  expect(focused.accentFill).toBe(false);
+
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.inspector')).toBeVisible();
+  await expect.poll(tile).toMatchObject({ accentFill: true });
+  expect((await tile()).frame).toBeGreaterThan(1);
 });
 
 test('drawer di ricerca e inspector sono overlay sulla tela', async ({ page }) => {
@@ -755,7 +986,9 @@ test('passare sopra una scheda non la stacca dal suo ramo', async ({ page }) => 
   // Nothing selected, so the card shows its plain hover.
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
-  await expect(page.locator('.react-flow__node.is-lineage, .react-flow__node.is-focused, .is-selected')).toHaveCount(0);
+  await expect(
+    page.locator('.react-flow__node.is-lineage, .react-flow__node.is-focused, .react-flow__node.selected')
+  ).toHaveCount(0);
 
   const family = page.locator('article[aria-label="Pinaceae"]');
   const look = () =>

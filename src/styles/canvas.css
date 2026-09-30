@@ -257,8 +257,9 @@
     stroke-width var(--dur) var(--ease);
 }
 /* At (0,4,0) and after React Flow's own sheet, this outranks its grey for a
-   focused or selected edge, so a clicked branch keeps its state. The transition
-   stays in the rule above, where data-animating can still switch it off. */
+   focused or selected edge, should a branch ever become one (they are inert, see
+   TreeCanvas). The transition stays in the rule above, where data-animating can
+   still switch it off. */
 .tree-canvas .react-flow__edge.cladogram-edge .react-flow__edge-path {
   stroke: var(--edge-stroke);
   stroke-width: var(--edge-w);
@@ -318,8 +319,7 @@
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   border-left-color: var(--accent);
 }
-.react-flow__node.is-focused .taxon-node,
-.taxon-node.is-selected {
+.react-flow__node.is-focused .taxon-node {
   border-color: var(--accent);
   border-left-color: var(--accent);
   box-shadow:
@@ -327,8 +327,19 @@
     0 0 0 7px color-mix(in srgb, var(--accent) 16%, transparent),
     var(--shadow-md);
 }
-.tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused) .taxon-node {
+/* The card under keyboard focus is not dimmed, so neither is its focus ring. */
+.tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .taxon-node {
   opacity: 0.72;
+}
+/* Keyboard focus sits on React Flow's wrapper, a plain box: the ring goes on the
+   card, so it follows the card's corners. The gap sets it apart from the
+   selection ring, which sits flush with a soft halo. */
+.tree-canvas .react-flow__node-phylla:focus-visible {
+  outline: none;
+}
+.tree-canvas .react-flow__node-phylla:focus-visible .taxon-node {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .tree-canvas[data-lod='far'] .taxon-node {
   box-shadow: none;
@@ -341,6 +352,26 @@
 }
 .tree-canvas[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
   background: var(--accent);
+}
+/* The ring is in world px, so far away it is drawn wider, still inside the gap
+   between rows: 8 px between detailed cards, 20 px between compact ones. */
+.tree-canvas[data-lod='far'] .react-flow__node-phylla:focus-visible .taxon-node {
+  outline-width: 6px;
+  outline-offset: 2px;
+}
+.tree-canvas--compact[data-lod='far'] .react-flow__node-phylla:focus-visible .taxon-node {
+  outline-width: 12px;
+  outline-offset: 4px;
+}
+/* That gap caps the ring below a screen pixel at the detailed landing view, so
+   the tile itself carries the focus too: a frame in the text colour, which no
+   fill uses, around a centre that keeps its rank, lineage or selection colour.
+   It takes about a quarter of the tile's height on each side, at any zoom. */
+.tree-canvas[data-lod='far'] .react-flow__node-phylla:focus-visible .taxon-node::after {
+  box-shadow: inset 0 0 0 40px var(--text-strong);
+}
+.tree-canvas--compact[data-lod='far'] .react-flow__node-phylla:focus-visible .taxon-node::after {
+  box-shadow: inset 0 0 0 8px var(--text-strong);
 }
 .taxon-node--clade {
   border-radius: var(--radius-lg) var(--radius-xs) var(--radius-lg) var(--radius-xs);

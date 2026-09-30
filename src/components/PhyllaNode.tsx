@@ -1,6 +1,7 @@
 import { ChevronRight, CircleAlert, Leaf } from 'lucide-react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import { RANK_WATERMARK_OFFSET, RANK_WATERMARK_PITCH } from '../constants';
+import { taxonDisplayName } from '../domain';
 import type { AssignedTaxonTag, NodeAppearance, RankDefinition, ScientificNode } from '../types';
 import { TagChip } from './TaxonTags';
 
@@ -25,7 +26,9 @@ const verificationLabels = {
   local_override: 'Override locale'
 } as const;
 
-export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
+// No `selected` prop: React Flow's own selection is off, and the selection ring
+// comes from the canvas (is-focused on the wrapper), which follows the app's.
+export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
   const { node, rank, appearance } = data;
   if (node.kind === 'branch') {
     return (
@@ -37,11 +40,11 @@ export function PhyllaNode({ data, selected }: NodeProps<PhyllaFlowNode>) {
     );
   }
 
-  const displayName = node.canonicalName?.trim() || 'Taxon senza nome';
+  const displayName = taxonDisplayName(node);
 
   return (
     <article
-      className={`taxon-node taxon-node--${node.kind} taxon-node--${appearance} ${selected ? 'is-selected' : ''}`}
+      className={`taxon-node taxon-node--${node.kind} taxon-node--${appearance}`}
       style={
         {
           '--rank-color': rank?.color ?? 'var(--rank-fallback-band)',

@@ -71,6 +71,16 @@ export function visibleNodeIds(options: {
   return visible;
 }
 
+/** The name a card shows. */
+export function taxonDisplayName(node: Pick<ScientificNode, 'canonicalName'>): string {
+  return node.canonicalName?.trim() || 'Taxon senza nome';
+}
+
+/** What assistive technology announces for a card: its name, then its rank, as search results show them. */
+export function cardAccessibleName(node: Pick<ScientificNode, 'canonicalName' | 'rank'>): string {
+  return `${taxonDisplayName(node)}, ${node.rank || 'clade'}`;
+}
+
 export function normalizeSearch(value: string): string {
   return value
     .normalize('NFD')

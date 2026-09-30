@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import curatedEnrichment from './data/curated-enrichment.json';
 import scientificReview from './data/scientific-review.json';
-import { activePlacements, visibleNodeIds } from './domain';
+import { activePlacements, cardAccessibleName, taxonDisplayName, visibleNodeIds } from './domain';
 import { seed } from './db';
 
 describe('dataset migrato', () => {
@@ -148,5 +148,16 @@ describe('dataset migrato', () => {
       rankFilter: null
     });
     expect(visible).toHaveLength(1_001);
+  });
+});
+
+describe('nomi delle schede', () => {
+  it('annuncia nome e rango, come i risultati della ricerca', () => {
+    const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
+    expect(cardAccessibleName(byName('Pinaceae'))).toBe('Pinaceae, famiglia');
+    expect(cardAccessibleName(byName('Viridiplantae'))).toBe('Viridiplantae, clade');
+    expect(cardAccessibleName({ canonicalName: ' Larix ', rank: null })).toBe('Larix, clade');
+    expect(taxonDisplayName({ canonicalName: '  ' })).toBe('Taxon senza nome');
+    expect(cardAccessibleName({ canonicalName: null, rank: 'specie' })).toBe('Taxon senza nome, specie');
   });
 });

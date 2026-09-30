@@ -25,7 +25,7 @@ import {
   seed,
   validatePlacementChange
 } from '../db';
-import { normalizeSearch } from '../domain';
+import { normalizeSearch, taxonDisplayName } from '../domain';
 import { optimizePhoto } from '../photo';
 import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
@@ -752,7 +752,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
       {tagEditor && (
         <TaxonTagEditorDialog
           taxonId={node.id}
-          taxonName={node.canonicalName || 'Taxon senza nome'}
+          taxonName={taxonDisplayName(node)}
           themes={tagThemes}
           definitions={tagDefinitions}
           assignedTagIds={tagAssignments.map((assignment) => assignment.tagId)}
