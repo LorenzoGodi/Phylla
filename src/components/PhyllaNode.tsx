@@ -26,6 +26,34 @@ export interface PhyllaNodeData extends Record<string, unknown> {
 
 export type PhyllaFlowNode = Node<PhyllaNodeData, 'phylla'>;
 
+// The wedge of a collapsed branch, in world px: long and slim, so it reads as a
+// clade fanning out rather than an arrowhead. With its gap and a three-digit count
+// (canvas.css) the marker stays narrower than the corridor margin (36 / 44 in
+// cladogram.ts), so it never reaches the first junction lane past the column.
+const COLLAPSED_WEDGE: Record<NodeAppearance, { width: number; height: number }> = {
+  compact: { width: 10, height: 6 },
+  detailed: { width: 14, height: 8 }
+};
+
+/**
+ * What a collapsed branch hides, drawn where its branches would start: the
+ * collapsed-clade wedge of tree viewers, then the number of hidden taxa. It sits
+ * in the gutter right of the card, outside the card (which clips, and which the
+ * far tile covers) and outside the layout: no node, no edge, no measured size.
+ * Hidden from assistive technology: the collapse button already says the count.
+ */
+function CollapsedMarker({ appearance, hiddenCount }: { appearance: NodeAppearance; hiddenCount: number }) {
+  const { width, height } = COLLAPSED_WEDGE[appearance];
+  return (
+    <div className={`collapsed-marker collapsed-marker--${appearance}`} aria-hidden="true">
+      <svg className="collapsed-marker__wedge" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+        <path d={`M0 ${height / 2}L${width} 0V${height}Z`} />
+      </svg>
+      <span className="collapsed-marker__count">+{hiddenCount}</span>
+    </div>
+  );
+}
+
 const verificationLabels = {
   verified_source: 'Verificato',
   legacy_review: 'Da revisionare',
@@ -53,8 +81,10 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
   const collapseLabel = data.collapsed
     ? `Espandi ramo ${displayName}, ${data.hiddenCount} ${data.hiddenCount === 1 ? 'taxon nascosto' : 'taxa nascosti'}`
     : `Comprimi ramo ${displayName}`;
+  // Collapsed with nothing below it (its children moved away), a card is a plain leaf.
+  const hidesTaxa = data.collapsed && data.hiddenCount > 0;
 
-  return (
+  const card = (
     <article
       className={`taxon-node taxon-node--${node.kind} taxon-node--${appearance}`}
       style={
@@ -67,6 +97,7 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
       data-rank={node.rank ?? 'clade'}
       data-appearance={appearance}
       data-card-width={data.cardWidth}
+      data-collapsed={hidesTaxa || undefined}
       aria-label={displayName}
       title={displayName}
     >
@@ -161,6 +192,14 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
       </div>
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </article>
+  );
+  // The marker is the card's sibling in React Flow's wrapper, placed from its edges.
+  // One shape whether it shows or not: the card, and a focused button in it, never remount.
+  return (
+    <>
+      {card}
+      {hidesTaxa && <CollapsedMarker appearance={appearance} hiddenCount={data.hiddenCount} />}
+    </>
   );
 }
 

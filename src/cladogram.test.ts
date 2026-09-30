@@ -19,7 +19,7 @@ import {
 import { seed } from './db';
 import { activePlacements, buildRelations, nextChildOrder, visibleNodeIds, visibleTree } from './domain';
 import { cladogramAnchors, type EdgeAnchors } from './edgePath';
-import { forkStatusLines } from './forkLabels';
+import { collapsedBranchLine, forkStatusLines } from './forkLabels';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
@@ -941,6 +941,20 @@ describe('diramazioni descritte', () => {
       (node) => node.kind === 'branch' && fork(node.id)?.completeness === 'complete'
     )!;
     expect(lines(fork(anonymousBinary.id)!)).toEqual(['Ramo completo']);
+  });
+
+  it('dice quanti taxa nasconde un ramo compresso, che non ha diramazione', () => {
+    const pinaceae = idOf('Pinaceae');
+    const view = visibleTree({
+      nodes: seed.nodes,
+      placements: seed.placements,
+      collapsedIds: [pinaceae],
+      rankFilter: null
+    });
+    expect(describeFork(pinaceae, view.nodes, view.placements, view)).toBeNull();
+    // The count keeps its noun with a no-break space.
+    expect(collapsedBranchLine(2)).toBe('Ramo compresso · 2\u00a0taxa nascosti');
+    expect(collapsedBranchLine(1)).toBe('Ramo compresso · 1\u00a0taxon nascosto');
   });
 });
 

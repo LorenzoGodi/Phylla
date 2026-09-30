@@ -107,6 +107,10 @@ la copertura non è dimostrata, mentre il tratto entrante da sinistra resta
 continuo. Una topologia indotta da OpenTree dimostra la relazione fra i taxa
 consultati, non l'esaustività del child-set: per questo i rami nominati restano
 tratteggiati finché una fonte non ne certifica esplicitamente la copertura.
+Un ramo compresso non si confonde con una foglia: accanto al blocco, dove
+partirebbero i suoi rami, un cuneo dice quanti taxa nasconde (**+N**), e da
+lontano la sua tessera ha una tacca sul lato destro. L'inspector lo descrive
+come ramo compresso, con lo stesso numero di taxa nascosti.
 Gli sfondi editoriali sono mostrati soltanto da **CLASSE** (ancorata a
 Angiosperme) a **GENERE**; cladi e ranghi successivi restano su fondo neutro.
 Ricerca e inspector si aprono sopra la tela, mentre minimappa e controlli di

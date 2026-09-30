@@ -1,5 +1,5 @@
 import { posterRankOf } from './ranks';
-import type { Placement, ScientificNode } from './types';
+import type { NodeKind, Placement, ScientificNode } from './types';
 
 export function activePlacements(placements: Placement[]): Placement[] {
   return placements.filter((placement) => placement.status === 'active' || placement.status === 'local_override');
@@ -37,6 +37,19 @@ export function countDescendants(
     stack.push(...(children.get(next) ?? []));
   }
   return total;
+}
+
+/**
+ * Taxa that collapsing `id` hides: its descendants in the whole tree, cards only,
+ * since anonymous junctions are no taxa. The canvas (button and wedge) and the
+ * Inspector both count with this, so they name the same number.
+ */
+export function collapsedTaxaCount(
+  children: ReadonlyMap<string, readonly string[]>,
+  id: string,
+  kindById: ReadonlyMap<string, NodeKind>
+): number {
+  return countDescendants(children, id, (descendantId) => kindById.get(descendantId) !== 'branch');
 }
 
 /** Order that appends a new child after the active children of `parentId`. */

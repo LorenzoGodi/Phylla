@@ -5,6 +5,7 @@ import {
   activePlacements,
   buildRelations,
   cardAccessibleName,
+  collapsedTaxaCount,
   countDescendants,
   hiddenBy,
   scientificParents,
@@ -223,6 +224,20 @@ describe('parentele di un taxon', () => {
       ['c', ['b']]
     ]);
     expect(countDescendants(cycle, 'a')).toBe(2);
+  });
+
+  it('conta i taxa che un ramo compresso nasconde: le schede, non gli snodi anonimi', () => {
+    const { children } = buildRelations(seed.placements);
+    const kindById = new Map(seed.nodes.map((node) => [node.id, node.kind]));
+    const hidden = (name: string) => collapsedTaxaCount(children, byName(name).id, kindById);
+    expect(hidden('Pinaceae')).toBe(2);
+    expect(hidden('Gimnosperme')).toBe(25);
+    expect(hidden('Larix decidua')).toBe(0);
+    // The anonymous clades under Angiosperme are junctions, not taxa.
+    expect(hidden('Angiosperme')).toBe(301);
+    expect(countDescendants(children, byName('Angiosperme').id)).toBeGreaterThan(301);
+    // The canvas keeps a three-digit count beside its wedge within the corridor margin.
+    expect(Math.max(...seed.nodes.map((node) => collapsedTaxaCount(children, node.id, kindById)))).toBe(334);
   });
 
   it('elenca percorso, figli e altri figli del genitore nell’ordine delle collocazioni', () => {

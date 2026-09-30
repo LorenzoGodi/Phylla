@@ -47,3 +47,12 @@ export function forkStatusLines(status: ForkStatus): string[] {
   }
   return lines;
 }
+
+/**
+ * What a collapsed branch hides, as the Inspector says it: the taxa the canvas
+ * counts beside its wedge (collapsedTaxaCount in domain.ts). Nothing below it is
+ * drawn, so there is no fork to describe.
+ */
+export function collapsedBranchLine(hiddenCount: number): string {
+  return `Ramo compresso · ${plural(hiddenCount, 'taxon nascosto', 'taxa nascosti')}`;
+}

@@ -27,6 +27,8 @@ import {
   validatePlacementChange
 } from '../db';
 import {
+  buildRelations,
+  collapsedTaxaCount,
   normalizeSearch,
   scientificParents,
   taxonDisplayName,
@@ -34,7 +36,7 @@ import {
   visibleTree,
   type TaxonRelative
 } from '../domain';
-import { forkStatusLines } from '../forkLabels';
+import { collapsedBranchLine, forkStatusLines } from '../forkLabels';
 import { optimizePhoto } from '../photo';
 import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
@@ -480,17 +482,28 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     () => (nodeId ? (buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(nodeId) ?? []) : []),
     [nodeId, tagAssignments, tagDefinitions, tagThemes]
   );
-  const { lineage, children, sisters, fork } = useMemo(() => {
-    if (!nodeId) return { lineage: [], children: [], sisters: [], fork: null };
+  const { lineage, children, sisters, forkLines, fork } = useMemo(() => {
+    if (!nodeId) return { lineage: [], children: [], sisters: [], forkLines: [], fork: null };
     const view = visibleTree({
       nodes: allNodes,
       placements,
       collapsedIds: posterLayout?.collapsedIds ?? [],
       rankFilter
     });
+    const fork = describeFork(nodeId, view.nodes, view.placements, view);
+    // A collapsed branch draws nothing below it, so it has no fork: the line says
+    // what it hides, the count the canvas shows beside its wedge.
+    const hiddenTaxa = posterLayout?.collapsedIds.includes(nodeId)
+      ? collapsedTaxaCount(
+          buildRelations(placements).children,
+          nodeId,
+          new Map(allNodes.map((candidate) => [candidate.id, candidate.kind]))
+        )
+      : 0;
     return {
       ...taxonRelations(nodeId, allNodes, placements),
-      fork: describeFork(nodeId, view.nodes, view.placements, view)
+      forkLines: hiddenTaxa > 0 ? [collapsedBranchLine(hiddenTaxa)] : fork ? forkStatusLines(fork) : [],
+      fork
     };
   }, [allNodes, placements, nodeId, posterLayout, rankFilter]);
 
@@ -598,11 +611,11 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                     : 'Radice'}
                 </dd>
               </div>
-              {fork && (
+              {forkLines.length > 0 && (
                 <div>
                   <dt>Diramazione</dt>
-                  <dd className="fork-status" data-resolution={fork.resolution ?? undefined}>
-                    {forkStatusLines(fork).map((line) => (
+                  <dd className="fork-status" data-resolution={fork?.resolution ?? undefined}>
+                    {forkLines.map((line) => (
                       <span key={line}>{line}</span>
                     ))}
                   </dd>

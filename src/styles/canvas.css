@@ -659,6 +659,66 @@
 .node-collapse svg.is-open {
   transform: rotate(90deg);
 }
+/* A collapsed branch (CollapsedMarker in PhyllaNode): the wedge and the number of
+   taxa it hides, in the gutter right of the card and centred on its branch axis.
+   It starts the drawing that is folded away, so it takes the branches' colour,
+   far colour and dimming. Pure drawing, like the branches: never a hit target. */
+.collapsed-marker {
+  --marker-color: var(--canvas-edge);
+  --marker-dim-mix: var(--canvas-edge-dim-mix);
+  position: absolute;
+  inset-block: 0;
+  left: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--marker-color);
+  /* With the wedge (COLLAPSED_WEDGE in PhyllaNode) and the gap, '+334' stays within
+     the corridor margin: under 36 px here, under 44 px in detailed. */
+  font-size: 8.5px;
+  font-weight: var(--weight-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color var(--dur) var(--ease);
+}
+.collapsed-marker--detailed {
+  gap: 3px;
+  font-size: 9.5px;
+}
+.collapsed-marker__wedge {
+  flex: none;
+  fill: currentColor;
+  fill-opacity: 0.6;
+}
+.collapsed-marker__count {
+  font-variant-numeric: tabular-nums;
+  transition: opacity var(--dur-slow) var(--ease);
+}
+.tree-canvas[data-lod='far'] .collapsed-marker {
+  --marker-color: var(--canvas-edge-far);
+  --marker-dim-mix: var(--canvas-edge-far-dim-mix);
+}
+/* Unreadable from afar, like the card's own text; the tile's notch takes over. */
+.tree-canvas[data-lod='far'] .collapsed-marker__count {
+  opacity: 0;
+}
+.tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .collapsed-marker {
+  color: color-mix(in srgb, var(--marker-color) var(--marker-dim-mix), var(--bg-canvas));
+}
+/* From afar the wedge is a speck, so a collapsed branch's tile has a notch on its
+   right, where the branches would leave: it shows the card below, in the surface
+   colour. The tile is only seen from afar, but the notch is always cut, so it
+   neither appears nor vanishes while the tile fades. */
+.taxon-node[data-collapsed]::after {
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--tile-notch)) 50%, 100% 100%, 0 100%);
+}
+.taxon-node--compact[data-collapsed]::after {
+  --tile-notch: 28px;
+}
+.taxon-node--detailed[data-collapsed]::after {
+  --tile-notch: 96px;
+}
 /* Handles exist only because React Flow draws no edge without measured handle
    bounds; paths use the layout's anchors (cladogramAnchors). They stay inert and
    zero-sized, on those same anchors, so the fallback agrees: the card's outer
@@ -734,6 +794,8 @@
 .tree-canvas[data-animating] .taxon-node__content,
 .tree-canvas[data-animating] .react-flow__edge,
 .tree-canvas[data-animating] .react-flow__edge-path,
+.tree-canvas[data-animating] .collapsed-marker,
+.tree-canvas[data-animating] .collapsed-marker__count,
 .tree-canvas[data-animating] .rank-band__watermark {
   transition: none;
 }
@@ -830,6 +892,25 @@
   .tree-canvas[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
     forced-color-adjust: none;
     background: Highlight;
+  }
+  /* The card under a collapsed tile's notch is painted as the canvas too, so the
+     notch would not show on a plain tile: that one steps towards the text colour.
+     The path's and the selection's tiles keep their colours, and their notch. */
+  .tree-canvas[data-lod='far'] .taxon-node[data-collapsed]::after {
+    forced-color-adjust: none;
+    background: color-mix(in srgb, CanvasText 35%, Canvas);
+  }
+  /* A collapsed branch's wedge and count, like the branches: the text colour, and
+     half-way to the canvas when the rest of the tree steps back. */
+  .collapsed-marker {
+    forced-color-adjust: none;
+  }
+  .collapsed-marker,
+  .tree-canvas[data-lod='far'] .collapsed-marker {
+    --marker-color: CanvasText;
+  }
+  .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .collapsed-marker {
+    color: color-mix(in srgb, CanvasText 50%, Canvas);
   }
   /* Every rank column is painted as the canvas: a thin frame keeps them apart. */
   .rank-band {

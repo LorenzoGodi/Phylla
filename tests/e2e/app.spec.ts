@@ -1474,6 +1474,130 @@ test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async
   await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
 });
 
+/**
+ * Colours of a far tile, read from a screenshot of its card: in the middle of the
+ * tile, and on its axis just inside the right edge, where a collapsed branch's
+ * tile has its notch (`notch` world px deep at the given zoom).
+ */
+async function tileColours(card: import('@playwright/test').Locator, zoom: number, notch: number) {
+  const box = (await card.boundingBox())!;
+  const png = (await card.screenshot({ animations: 'disabled' })).toString('base64');
+  return card.page().evaluate(
+    async ({ png, box, inset }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const scale = image.width / box.width;
+      const at = (x: number) => [
+        ...context.getImageData(Math.round(x * scale), Math.round((box.height / 2) * scale), 1, 1).data.slice(0, 3)
+      ];
+      return { body: at(box.width * 0.3), edge: at(box.width - inset) };
+    },
+    { png, box, inset: Math.max(1.5, notch * zoom * 0.35) }
+  );
+}
+
+const colourDistance = (a: number[], b: number[]) =>
+  a.reduce((sum, value, index) => sum + Math.abs(value - b[index]), 0);
+
+test('un ramo compresso ha il suo cuneo coi taxa nascosti, e da lontano una tessera con la tacca', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinaceae');
+  await page.getByRole('button', { name: /^Pinaceae famiglia/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+
+  const family = page.locator('article[aria-label="Pinaceae"]');
+  const leaf = page.locator('article[aria-label="Taxaceae"]');
+  const marker = page.locator('.react-flow__node-phylla').filter({ has: family }).locator('.collapsed-marker');
+  // Expanded, and a genuine leaf, have none.
+  await expect(page.locator('.collapsed-marker')).toHaveCount(0);
+  await family.getByRole('button', { name: 'Comprimi ramo' }).click();
+  await expect(family.getByRole('button', { name: 'Espandi ramo' })).toBeVisible();
+
+  // The wedge and the count of what it hides, outside the card and its box: the
+  // button already says the count, so assistive technology skips it.
+  await expect(marker).toBeVisible();
+  await expect(marker).toHaveText('+2');
+  await expect(marker).toHaveAttribute('aria-hidden', 'true');
+  await expect(family).toHaveAttribute('data-collapsed', 'true');
+  await expect(leaf).not.toHaveAttribute('data-collapsed');
+  await expect(page.locator('.collapsed-marker')).toHaveCount(1);
+  await expect(family).toHaveCSS('width', '148px');
+  // So does the inspector, where the fork would be described.
+  await expect(page.locator('.inspector .detail-list .fork-status > span')).toHaveText([
+    'Ramo compresso · 2 taxa nascosti'
+  ]);
+
+  // It starts at the card's right border, where its branches would, on their axis,
+  // stays narrower than the corridor margin (36 world px in compact), and no
+  // branch crosses it.
+  await page.waitForTimeout(800);
+  const placed = await marker.evaluate((element) => {
+    const zoom = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform)
+      .m11;
+    const card = element.parentElement!.querySelector('article')!.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const wedge = element.querySelector('svg')!.getBoundingClientRect();
+    const crossings = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].filter((path) => {
+      const matrix = path.getScreenCTM()!;
+      const length = path.getTotalLength();
+      for (let along = 0; along <= length; along += 2) {
+        const point = path.getPointAtLength(along).matrixTransform(matrix);
+        if (point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom) return true;
+      }
+      return false;
+    }).length;
+    return {
+      gap: Math.abs(wedge.left - card.right) / zoom,
+      axis: Math.abs(wedge.top + wedge.height / 2 - (card.top + card.height / 2)) / zoom,
+      width: box.width / zoom,
+      crossings
+    };
+  });
+  expect(placed.gap).toBeLessThan(0.5);
+  expect(placed.axis).toBeLessThan(0.5);
+  expect(placed.width).toBeLessThan(36);
+  expect(placed.crossings).toBe(0);
+
+  // From afar the count cannot be read and the wedge is a speck: the tile carries
+  // it, with a notch where Taxaceae's, a genuine leaf, is solid. With nothing
+  // selected, both tiles show their rank colour.
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
+  for (let step = 1; step <= 5; step += 1) {
+    await page.keyboard.press('-');
+    await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35 / 1.4 ** step, 2);
+  }
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
+  const zoom = (await viewportTransform(page)).zoom;
+  await expect(marker.locator('.collapsed-marker__count')).toHaveCSS('opacity', '0');
+  await expect
+    .poll(async () => {
+      const [collapsed, genuine] = [await tileColours(family, zoom, 28), await tileColours(leaf, zoom, 28)];
+      return {
+        notch: colourDistance(collapsed.body, collapsed.edge) > 90,
+        solid: colourDistance(genuine.body, genuine.edge) < 12,
+        sameTile: colourDistance(collapsed.body, genuine.body) < 12
+      };
+    })
+    .toEqual({ notch: true, solid: true, sameTile: true });
+
+  // The fitted landing view after a reload, which keeps the branch collapsed.
+  await page.reload();
+  await waitForPoster(page);
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
+  await expect(family).toHaveAttribute('data-collapsed', 'true');
+  await expect(marker).toHaveText('+2');
+});
+
 /** One animation frame of a relayout that keeps the view, as the canvas painted it. */
 interface MorphFrame {
   motion: string | null;

@@ -26,7 +26,7 @@ import { isEditingTarget, isModalOpen } from '../dom';
 import {
   buildRelations,
   cardAccessibleName,
-  countDescendants,
+  collapsedTaxaCount,
   hiddenBy,
   taxonDisplayName,
   visibleTree
@@ -604,7 +604,6 @@ export function TreeCanvas() {
     const { children } = buildRelations(allActivePlacements);
     const collapsedIds = new Set(layoutState.collapsedIds);
     const kindById = new Map(nodes.map((node) => [node.id, node.kind]));
-    const isCard = (id: string) => kindById.get(id) !== 'branch';
     const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements, allNodes: nodes });
 
     // The veil gets the time to rise before the old tree is swapped.
@@ -671,7 +670,7 @@ export function TreeCanvas() {
             tags: assignedTagsByTaxon.get(node.id) ?? NO_TAGS,
             collapsed: collapsedIds.has(node.id),
             hasChildren: (children.get(node.id)?.length ?? 0) > 0,
-            hiddenCount: collapsedIds.has(node.id) ? countDescendants(children, node.id, isCard) : 0,
+            hiddenCount: collapsedIds.has(node.id) ? collapsedTaxaCount(children, node.id, kindById) : 0,
             resolution: node.kind === 'branch' ? node.visualResolutionStatus : undefined,
             onToggleCollapse: toggleCollapse,
             layoutGen: gen
