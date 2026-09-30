@@ -1,17 +1,20 @@
 // @vitest-environment node
 // End-to-end on a small synthetic world: the real client (fake transport), the real pipeline and the real output
 // builders produce the statuses the committed data never reaches (taxonomy_only, no_direct_support,
-// unresolved_in_synth, untestable), and every one of them is drawn dashed.
+// unresolved_in_synth, untestable), and every one of them is drawn dashed; the coverage stage meets each of its cases
+// against a small taxonomy.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../review-branch-support.mjs';
 import {
+  buildAudit,
   buildRecording,
   buildRuntime,
   recordingHashOf,
   renderPlan,
+  validateAudit,
   validateRuntime
 } from './branch-support-output.mjs';
 import { canonicalJson, seedTopologyHash } from './canonical-json.mjs';
@@ -117,6 +120,75 @@ const SUPPORT = {
   mrcaott71ott73: { 'ott3.7draft3': 'x', 'ot_2@tree1': 'node1' }
 };
 const CONFLICTS = { mrcaott81ott82: { 'ot_3@tree1': 'node9' } };
+
+// ---------- the taxonomy (coverage) ----------
+// life ┬─ Radicidae (no rank) ─ Aales … Sales, and Zales, which the poster lacks
+//      ├─ Secondidae (no rank) ─ Tales, Vales
+//      └─ Terzidae (no rank) ─ Wales, which also holds Vcaceae (the poster keeps it in Vales)
+// Pales adds a fossil, a specimen and a family known only to name lists; Qales a family incertae sedis in it, which
+// counts, and one the synthesis prunes; Sales puts two of its families in a group without rank.
+const TAXONOMY = {
+  900: { name: 'life', rank: 'no rank' },
+  950: { name: 'Radicidae', rank: 'no rank', parent: 900 },
+  960: { name: 'Secondidae', rank: 'no rank', parent: 900 },
+  970: { name: 'Terzidae', rank: 'no rank', parent: 900 },
+  1: { name: 'Aales', rank: 'order', parent: 950 },
+  2: { name: 'Bales', rank: 'order', parent: 950 },
+  3: { name: 'Cales', rank: 'order', parent: 950 },
+  4: { name: 'Pales', rank: 'order', parent: 950 },
+  5: { name: 'Qales', rank: 'order', parent: 950 },
+  6: { name: 'Zales', rank: 'order', parent: 950 },
+  7: { name: 'Sales', rank: 'order', parent: 950 },
+  41: { name: 'Paaceae', rank: 'family', parent: 4 },
+  42: { name: 'Pbaceae', rank: 'family', parent: 4 },
+  43: { name: 'Pcaceae', rank: 'family', parent: 4 },
+  44: { name: 'Pdaceae', rank: 'family', parent: 4, flags: ['extinct'] },
+  45: { name: 'Pales sp. X', rank: 'species', parent: 4 },
+  46: { name: 'Peaceae', rank: 'family', parent: 4, sources: ['gbif', 'irmng'] },
+  51: { name: 'Qaaceae', rank: 'family', parent: 5 },
+  52: { name: 'Qbaceae', rank: 'family', parent: 5 },
+  53: { name: 'Qcaceae', rank: 'family', parent: 5 },
+  54: { name: 'Qdaceae', rank: 'family', parent: 5 },
+  55: { name: 'Qeaceae', rank: 'family', parent: 5, flags: ['incertae_sedis'] },
+  56: { name: 'Qfaceae', rank: 'family', parent: 5 },
+  70: { name: 'Salinae', rank: 'no rank', parent: 7 },
+  71: { name: 'Saaceae', rank: 'family', parent: 70 },
+  72: { name: 'Sbaceae', rank: 'family', parent: 70 },
+  73: { name: 'Scaceae', rank: 'family', parent: 7 },
+  74: { name: 'Sdaceae', rank: 'family', parent: 7 },
+  8: { name: 'Tales', rank: 'order', parent: 960 },
+  81: { name: 'Taaceae', rank: 'family', parent: 8 },
+  82: { name: 'Tbaceae', rank: 'family', parent: 8 },
+  83: { name: 'Tcaceae', rank: 'family', parent: 8 },
+  10: { name: 'Vales', rank: 'order', parent: 960 },
+  101: { name: 'Vaaceae', rank: 'family', parent: 10 },
+  102: { name: 'Vbaceae', rank: 'family', parent: 10 },
+  104: { name: 'Vdaceae', rank: 'family', parent: 10 },
+  11: { name: 'Wales', rank: 'order', parent: 970 },
+  103: { name: 'Vcaceae', rank: 'family', parent: 11 },
+  111: { name: 'Waaceae', rank: 'family', parent: 11 },
+  112: { name: 'Wbaceae', rank: 'family', parent: 11 },
+  113: { name: 'Wcaceae', rank: 'family', parent: 11, flags: ['hybrid'] }
+};
+const taxonOf = (ott) => {
+  const taxon = TAXONOMY[ott];
+  return {
+    ott_id: ott,
+    name: taxon.name,
+    rank: taxon.rank,
+    flags: taxon.flags ?? [],
+    is_suppressed_from_synth: false,
+    source: 'ott3.7draft3',
+    tax_sources: (taxon.sources ?? ['ncbi']).map((source) => `${source}:${ott}`)
+  };
+};
+const lineageOf = (ott) => {
+  const out = [];
+  for (let up = TAXONOMY[ott].parent; up != null; up = TAXONOMY[up].parent) out.push(taxonOf(up));
+  return out;
+};
+// Synth tips of the taxa the synthetic tree above does not hold; Qfaceae is pruned.
+const OTHER_TIPS = { ott6: 12, ott54: 3, ott55: 4, ott104: 2 };
 // induced_subtree refuses ott112 although node_info places it (as for a pruned id).
 const REJECTED = { ott112: 'pruned_ott_id' };
 const FILES = {
@@ -142,14 +214,30 @@ const answer = (url, body) => {
     return { taxonomy: { source: 'ott3.7draft3' }, results: body.names.map((name) => ({ name, matches: [] })) };
   }
   if (path === '/tree_of_life/node_info') {
-    return body.node_ids.map((id) => ({
-      query: id,
-      node_id: id,
-      num_tips: tipsOf(id),
-      synth_id: 'opentree16.1',
-      supported_by: SUPPORT[id] ?? { 'ott3.7draft3': 'x' },
-      conflicts_with: CONFLICTS[id] ?? {}
-    }));
+    return body.node_ids.map((id) => {
+      if (OTHER_TIPS[id]) return { query: id, node_id: id, num_tips: OTHER_TIPS[id], synth_id: 'opentree16.1' };
+      if (!synthIndex.byLabel.has(id)) return { query: id, error: 'pruned_ott_id' };
+      return {
+        query: id,
+        node_id: id,
+        num_tips: tipsOf(id),
+        synth_id: 'opentree16.1',
+        supported_by: SUPPORT[id] ?? { 'ott3.7draft3': 'x' },
+        conflicts_with: CONFLICTS[id] ?? {}
+      };
+    });
+  }
+  if (path === '/taxonomy/taxon_info') {
+    if (!TAXONOMY[body.ott_id]) throw new Error(`taxon_info inattesa: ${body.ott_id}`);
+    const out = taxonOf(body.ott_id);
+    if (body.include_lineage) out.lineage = lineageOf(body.ott_id);
+    if (body.include_children) {
+      out.children = Object.keys(TAXONOMY)
+        .map(Number)
+        .filter((ott) => TAXONOMY[ott].parent === body.ott_id)
+        .map(taxonOf);
+    }
+    return out;
   }
   if (path === '/tree_of_life/induced_subtree') {
     const rejected = body.node_ids.filter((id) => REJECTED[id]);
@@ -195,11 +283,13 @@ const live = createClient({
 });
 let result;
 let runtime;
+let audit;
 let recording;
 beforeAll(async () => {
   result = await runPipeline({ seed, review, client: live, synth: 'opentree16.1' });
   recording = buildRecording(result, { entries: recorder.entries(), recordedOn: live.recordedOn(), requests: {} });
   runtime = buildRuntime(result, { recordedOn: live.recordedOn(), recordingSha256: recordingHashOf(recording) });
+  audit = buildAudit(result, runtime, { requests: {} });
 });
 
 const inner = (record) => record.root.arms.filter((arm) => !arm.childId);
@@ -207,16 +297,18 @@ const inner = (record) => record.root.arms.filter((arm) => !arm.childId);
 describe('mondo sintetico dal vivo', () => {
   it('il file generato supera tutti i controlli', () => {
     expect(validateRuntime(runtime, result.tree)).toEqual([]);
+    expect(validateAudit(audit, runtime)).toEqual([]);
   });
 
   it('solo tassonomia: tratteggiato', () => {
-    const [junction] = inner(runtime.parents.p);
+    expect(inner(runtime.parents.p)[0]).toMatchObject({ status: 'taxonomy_only', stroke: 'dashed' });
+    const [junction] = inner(audit.parents.p);
     expect(junction).toMatchObject({ leafIds: ['p1', 'p2'], status: 'taxonomy_only', stroke: 'dashed', shape: 'fork' });
     expect(junction.evidence).toMatchObject({ candidateTrees: 0, supportingTrees: [] });
   });
 
   it('nessun sostegno diretto (l’albero non campiona il terzo figlio): tratteggiato', () => {
-    const [junction] = inner(runtime.parents.q);
+    const [junction] = inner(audit.parents.q);
     expect(junction).toMatchObject({
       leafIds: ['q1', 'q2'],
       status: 'no_direct_support',
@@ -227,7 +319,13 @@ describe('mondo sintetico dal vivo', () => {
   });
 
   it('sostegno che non campiona tutti i figli collocati: tratteggiato, con i figli mancanti', () => {
-    const [outer] = inner(runtime.parents.s);
+    // The runtime file keeps the unsampled children, which the stroke rule reads.
+    expect(inner({ root: inner(runtime.parents.s)[0] })[0].evidence).toEqual({
+      supportingStudies: ['ot_2'],
+      contestingStudies: [],
+      unsampledUnits: ['s4']
+    });
+    const [outer] = inner(audit.parents.s);
     const [pair] = inner({ root: outer });
     expect(pair).toMatchObject({ leafIds: ['s1', 's2'], status: 'no_direct_support', stroke: 'dashed' });
     expect(pair.evidence).toMatchObject({ supportingTrees: ['ot_2@tree1'], unsampledUnits: ['s4'] });
@@ -246,20 +344,19 @@ describe('mondo sintetico dal vivo', () => {
       unplacedMembers: ['u'],
       reasons: ['unplaced_members']
     });
-    expect(runtime.parents.b2.children.u).toMatchObject({ integrity: 'unplaced', unplacedReasons: ['no_ott_mapping'] });
+    expect(runtime.parents.b2.children.u).toEqual({ integrity: 'unplaced' });
+    expect(audit.parents.b2.children.u).toMatchObject({ integrity: 'unplaced', unplacedReasons: ['no_ott_mapping'] });
   });
 
   it('la radice nominata resta un pettine continuo: il sintetico non ordina i cinque figli', () => {
-    expect(renderPlan(runtime.parents.r, result.tree, runtime.clades)).toBe(
-      'Radice = {#b1°, #b2, Pales, Qales, Sales}[given]'
-    );
+    expect(renderPlan(runtime.parents.r, result.tree)).toBe('Radice = {#b1°, #b2, Pales, Qales, Sales}[given]');
     expect(runtime.parents.r.root).toMatchObject({ stroke: 'solid', shape: 'rake', unresolvedMembers: ['b1'] });
     expect(runtime.counts.innerJunctionStatuses).toEqual({ contested: 1, no_direct_support: 3, taxonomy_only: 1 });
     expect(runtime.counts.cladeStatuses).toEqual({ unresolved_in_synth: 1, untestable: 1 });
   });
 
   it('un albero in conflitto il cui file non c’è più contesta il raggruppamento (S10–S11)', () => {
-    const [junction] = inner(runtime.parents.t);
+    const [junction] = inner(audit.parents.t);
     expect(junction).toMatchObject({ leafIds: ['t1', 't2'], status: 'contested', stroke: 'dashed' });
     expect(junction.evidence.contestingTrees).toEqual([
       { tree: 'ot_3@tree1', witness: null, inside: [], excluded: [], tier2: 'unavailable' }
@@ -295,21 +392,85 @@ describe('mondo sintetico dal vivo', () => {
   });
 
   it('un figlio che il sintetico colloca fuori dal genitore non è collocato (outside_parent)', () => {
-    expect(runtime.parents.v.children.v3).toMatchObject({ integrity: 'unplaced', unplacedReasons: ['outside_parent'] });
-    expect(renderPlan(runtime.parents.v, result.tree, runtime.clades)).toBe(
-      'Vales = {Vaaceae, Vbaceae, Vcaceae?}[given]'
-    );
+    expect(audit.parents.v.children.v3).toMatchObject({ integrity: 'unplaced', unplacedReasons: ['outside_parent'] });
+    expect(renderPlan(runtime.parents.v, result.tree)).toBe('Vales = {Vaaceae, Vbaceae, Vcaceae?}[given]');
     expect(runtime.parents.v.root).toMatchObject({ unplacedMembers: ['v3'], reasons: ['unplaced_members'] });
   });
 
   it('un’ancora rifiutata da induced_subtree lascia il figlio non collocato, con la sua ragione', () => {
     expect(result.global.droppedAtQuery).toEqual(['ott112']);
     expect(result.G.has('ott112')).toBe(false);
-    expect(runtime.parents.w.children.w2).toMatchObject({
+    expect(audit.parents.w.children.w2).toMatchObject({
       integrity: 'unplaced',
       unplacedReasons: ['not_in_induced_tree']
     });
-    expect(renderPlan(runtime.parents.w, result.tree, runtime.clades)).toBe('Wales = (Waaceae, Wbaceae?)[given]');
+    expect(renderPlan(runtime.parents.w, result.tree)).toBe('Wales = (Waaceae, Wbaceae?)[given]');
+  });
+
+  it('copertura: un clade nominato è il taxon OTT più basso che ne contiene i membri, se non contiene altro', () => {
+    // Radice has no OTT name: its members' LCA, Radicidae, holds nothing else of the poster, and Zales is missing.
+    expect(runtime.coverage.r).toEqual({
+      status: 'partial',
+      represented: 6,
+      total: 7,
+      childRank: 'order',
+      missingExamples: ['Zales']
+    });
+    expect(audit.coverage.r.evidence.ott).toEqual({ ottId: 950, name: 'Radicidae', via: 'descendant_lca' });
+    // Seconda's members meet only at the root of life, which also holds Radice's.
+    expect(runtime.coverage.r2).toEqual({ status: 'unknown', reason: 'no_exclusive_ott_taxon' });
+    expect(audit.coverage.r2.evidence.lca).toEqual({ ottId: 900, name: 'life' });
+    expect(runtime.coverage.b1).toEqual({ status: 'complete', reason: 'local_clade' });
+    expect(runtime.coverage.b2).toEqual({ status: 'complete', reason: 'local_clade' });
+  });
+
+  it('copertura: fossili, esemplari, figli solo nelle liste di nomi e figli vuoti nel sintetico non contano', () => {
+    expect(runtime.coverage.p).toEqual({ status: 'complete', represented: 3, total: 3, childRank: 'family' });
+    expect(audit.coverage.p.evidence.excludedUnits).toEqual({ extinct: 1, no_ncbi_source: 1, placeholder_name: 1 });
+    // Qeaceae is incertae sedis in Qales: one of its families, whose place below the order OTT does not know.
+    expect(runtime.coverage.q).toEqual({
+      status: 'partial',
+      represented: 3,
+      total: 5,
+      childRank: 'family',
+      missingExamples: ['Qeaceae', 'Qdaceae']
+    });
+    expect(audit.coverage.q.evidence.excludedUnits).toEqual({ empty_in_synth: 1 });
+    expect(audit.coverage.q.evidence.largestMissing).toEqual([
+      { ottId: 55, name: 'Qeaceae', rank: 'family', numTips: 4, synthState: 'in_synth', sources: ['ncbi'] },
+      { ottId: 54, name: 'Qdaceae', rank: 'family', numTips: 3, synthState: 'in_synth', sources: ['ncbi'] }
+    ]);
+    expect(audit.coverage.q.evidence).toMatchObject({ missing: 2, unverifiedMissing: 0 });
+  });
+
+  it('copertura: un gruppo senza rango che la tela non disegna è sostituito dai suoi figli', () => {
+    expect(runtime.coverage.s).toEqual({ status: 'complete', represented: 4, total: 4, childRank: 'family' });
+    expect(audit.coverage.s.evidence.expanded).toEqual([{ ottId: 70, name: 'Salinae', rank: 'no rank' }]);
+    expect(runtime.coverage.t).toEqual({ status: 'complete', represented: 3, total: 3, childRank: 'family' });
+  });
+
+  it('copertura: un figlio che OTT colloca altrove è registrato e non conta', () => {
+    expect(runtime.coverage.v).toEqual({
+      status: 'partial',
+      represented: 2,
+      total: 3,
+      childRank: 'family',
+      missingExamples: ['Vdaceae'],
+      outsideChildIds: ['v3']
+    });
+    expect(audit.coverage.v.evidence.children.v3).toEqual({
+      units: [],
+      strayMembers: [{ localId: 'v3', ottId: 103, position: 'outside' }]
+    });
+    // Wales misses Vcaceae, which the poster draws in Vales; its hybrid does not count.
+    expect(runtime.coverage.w).toEqual({
+      status: 'partial',
+      represented: 2,
+      total: 3,
+      childRank: 'family',
+      missingExamples: ['Vcaceae']
+    });
+    expect(runtime.counts.coverage).toEqual({ complete: 5, partial: 4, not_applicable: 0, unknown: 1 });
   });
 
   it('un nodo anonimo senza antenato nominato è un errore esplicito', async () => {

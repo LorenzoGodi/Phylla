@@ -1,4 +1,4 @@
-// Stages S0–S12 of the branch-support pipeline. All decisions are made by the pure modules; this file only
+// Stages S0–S13 of the branch-support pipeline. All decisions are made by the pure modules; this file only
 // sequences them and talks to the Open Tree client (live or replay).
 import {
   anchorOf,
@@ -10,6 +10,7 @@ import {
   unitAnchors
 } from './anchors.mjs';
 import { compareCodeUnits, seedTopologyHash, sha256, sha256Canonical, sortedUnique } from './canonical-json.mjs';
+import { coverageOf, identifyClade, indexTaxa } from './coverage.mjs';
 import {
   buildAnchorIndex,
   candidateTrees,
@@ -33,7 +34,7 @@ import { buildLocalTree, displayName, isNamed } from './local-tree.mjs';
 import { indexTree, parseNewick } from './newick.mjs';
 import { compareNodeIds } from './opentree-client.mjs';
 import { mapFromLocal, resolveTnrs } from './ott-mapping.mjs';
-import { CORE_MAX_DEPTH, POLICY } from './policy.mjs';
+import { CORE_MAX_DEPTH, POLICY, TIP_RANKS } from './policy.mjs';
 import { collapse, parseExemplified, tipChains, tipSynthNode, unreliableTips } from './source-trees.mjs';
 import { analyzeUnits, buildSplitTree, frontierVerdicts, properClusters } from './split-analysis.mjs';
 
@@ -581,7 +582,7 @@ export async function runPipeline({
   log(`S11 esiti: ${countBy([...claims.values()], (claim) => claim.status)}`);
   warnings.push(...unavailableTreeWarnings(sourceTrees, claims, tree));
 
-  // ---------- S12: citations and re-pin ----------
+  // ---------- S12: citations ----------
   // Without Tier 2 the run is diagnostic only (nothing is written), so no citation is looked up.
   const citedStudies =
     tier2 === 'on'
@@ -611,6 +612,11 @@ export async function runPipeline({
       doi: ref?.doi ?? null
     });
   }
+  // ---------- S13: child-set coverage, from the taxonomy ----------
+  const coverage = await collectCoverage(client, tree, mappings, typeFamilies, { concurrency });
+  log(`S13 copertura: ${countBy([...coverage.byParent.values()], (entry) => entry.record.status)}`);
+
+  // ---------- re-pin ----------
   const againTree = await client.about();
   const againTaxonomy = await client.taxonomyAbout();
   if (sha256Canonical(pinFields(againTree, againTaxonomy)) !== sha256Canonical(pin)) {
@@ -649,6 +655,7 @@ export async function runPipeline({
     sourceTrees,
     anchorSetSha256,
     studies,
+    coverage,
     tier2
   };
 }
@@ -715,6 +722,78 @@ export async function collectCoreInputs(client, ottId, extraIds = []) {
     inducedNewick = (await client.inducedSubtree(ids.filter((id) => !unknown.has(id)))).newick;
   }
   return { members, dropped, inducedNewick };
+}
+
+/**
+ * Child-set coverage of every local parent (S13), from the Open Tree Taxonomy: `taxon_info` with the lineage of every
+ * mapped named node and type family (with the children for the parents), then of the OTT taxa of the named clades the
+ * mapping leaves out and of the intermediate units the coverage expands, and the `node_info` state of the units above
+ * species rank (empty ones do not count; the tip counts order the missing examples). Every decision is
+ * `coverage.mjs`'s; this only fetches what it asks for, in rounds, until nothing is missing.
+ */
+export async function collectCoverage(client, tree, mappings, typeFamilies = new Map(), { concurrency = 2 } = {}) {
+  const ottOf = (id) => mappings.get(id)?.ottId ?? null;
+  const skipOf = (id) => mappings.get(id)?.skip ?? null;
+  const extraOf = (id) => (typeFamilies.get(id)?.ottId ? [typeFamilies.get(id).ottId] : []);
+  const parentIds = [...tree.nodeById.keys()].filter((id) => tree.children(id).length).sort(compareCodeUnits);
+  const withChildren = new Set(
+    parentIds
+      .filter((id) => !TIP_RANKS.has(tree.nodeById.get(id).rank))
+      .map(ottOf)
+      .filter((ott) => ott != null)
+  );
+  const nodes = new Map();
+  let taxa = indexTaxa([]);
+  const ensure = async (otts, children) => {
+    const todo = [...new Set(otts)]
+      .filter((ott) => !nodes.has(ott) || (children && !nodes.get(ott).children))
+      .sort((a, b) => a - b);
+    await mapConcurrent(todo, concurrency, async (ott) => {
+      nodes.set(ott, await client.taxonInfo(ott, { children: children || withChildren.has(ott), lineage: true }));
+    });
+    // Answers arrive in any order; the index reads them by taxon id.
+    taxa = indexTaxa([...nodes.keys()].sort((a, b) => a - b).map((ott) => nodes.get(ott)));
+  };
+  const namedIds = [...tree.nodeById.keys()].filter((id) => isNamed(tree.nodeById.get(id))).sort(compareCodeUnits);
+  await ensure(
+    namedIds.flatMap((id) => [ottOf(id), ...extraOf(id)]).filter((ott) => ott != null),
+    false
+  );
+
+  const identified = new Map();
+  for (const id of parentIds) {
+    const node = tree.nodeById.get(id);
+    if (node.kind === 'clade' && ottOf(id) == null) identified.set(id, identifyClade(tree, id, ottOf, taxa.chainOf));
+  }
+  const synth = new Map();
+  const ctx = {
+    tree,
+    ottOf,
+    skipOf,
+    extraOf,
+    identified,
+    get taxa() {
+      return taxa;
+    },
+    synthOf: (ott) => synth.get(ott)
+  };
+  for (;;) {
+    const results = parentIds.map((id) => [id, coverageOf(id, ctx)]);
+    const needChildren = results.flatMap(([, result]) => result.needs.children);
+    const needSynth = sortedUnique(results.flatMap(([, result]) => result.needs.synth.map((ott) => `ott${ott}`)));
+    if (!needChildren.length && !needSynth.length) return { byParent: new Map(results), identified, nodes, synth };
+    if (needChildren.length) await ensure(needChildren, true);
+    if (needSynth.length) {
+      const infos = await client.nodeStatus(needSynth);
+      for (const id of needSynth) {
+        const state = classifySynth(infos.get(id));
+        synth.set(Number(id.slice(3)), {
+          state: state.state === 'in_synth' || state.state === 'broken' ? state.state : 'absent',
+          numTips: state.numTips ?? 0
+        });
+      }
+    }
+  }
 }
 
 /** Tier 2 source-tree projection in record mode: files, unreliable copies, tip mapping and collapse onto G. */

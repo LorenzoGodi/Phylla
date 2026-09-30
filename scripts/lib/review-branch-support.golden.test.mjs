@@ -1,7 +1,7 @@
 // @vitest-environment node
-// Golden test: the committed recording replays to the committed files, and the committed runtime file matches the
-// expected results for opentree16.1 / ott3.7draft3: the counts, the plan of every parent and the verdict of every
-// anonymous clade.
+// Golden test: the committed recording replays to the committed files, and the committed runtime file (with its
+// audit, which keeps the detail) matches the expected results for opentree16.1 / ott3.7draft3: the counts, the plan of
+// every parent, the verdict of every anonymous clade and the coverage of the sanity cases.
 import {
   copyFileSync,
   existsSync,
@@ -45,6 +45,7 @@ afterAll(() => {
 });
 
 const runtime = repoJson('src/data/branch-support.json');
+const audit = repoJson('data/opentree/branch-support.audit.json');
 const tree = buildLocalTree(repoJson('src/data/seed.json'));
 const names = [...tree.nodeById.keys()].map((id) => displayName(tree, id));
 const nameOf = (id) => displayName(tree, id);
@@ -202,7 +203,7 @@ describe('replica della registrazione', () => {
     const root = tempRoot(true);
     const path = resolve(root, 'src/data/branch-support.json');
     const text = readFileSync(path, 'utf8');
-    writeFileSync(path, text.replace('"candidateTrees": 7', '"candidateTrees": 8'));
+    writeFileSync(path, text.replace('"supportingStudies":["ot_2116"', '"supportingStudies":["ot_2117"'));
     const lines = [];
     const result = await main({ mode: 'replay', check: true, root, log: (line) => lines.push(line) });
     expect(result.exitCode).toBe(1);
@@ -210,7 +211,7 @@ describe('replica della registrazione', () => {
     expect(lines.join('\n')).toMatch(/Controllo fallito/);
   }, 300_000);
 
-  it('un cambio di release fra S1 e S12 esce con 4 e non scrive nulla', async () => {
+  it('un cambio di release durante l’esecuzione esce con 4 e non scrive nulla', async () => {
     const root = tempRoot();
     let calls = 0;
     const result = await main({
@@ -323,14 +324,17 @@ describe('risultati attesi per opentree16.1', () => {
       junctions: { total: 115, solid: 77, dashed: 38, rakes: 2 },
       innerJunctionStatuses: { contested: 17, supported: 12 },
       cladeStatuses: { contested: 12, contradicted: 12, supported: 8 },
-      children: { coherent: 180, entangled_nested: 20, entangled_unresolved: 1, unplaced: 2 }
+      children: { coherent: 180, entangled_nested: 20, entangled_unresolved: 1, unplaced: 2 },
+      coverage: { complete: 55, partial: 168, not_applicable: 4, unknown: 22 }
     });
     expect(runtime.provider).toMatchObject({ synthId: 'opentree16.1', taxonomyVersion: 'ott3.7draft3' });
     expect(runtime.input.seedTopologySha256).toBe(repoJson('src/data/scientific-review.json').input.sha256);
   });
 
   it('le quattro risoluzioni registrate a mano sono riprodotte', () => {
-    const byName = (name) => Object.values(runtime.parents).find((record) => record.parentName === name);
+    // The audit keeps each junction's children (`leafIds`) and its source trees.
+    const byName = (name) =>
+      audit.parents[Object.values(runtime.parents).find((record) => record.parentName === name).parentId];
     const inner = (record) => record.root.arms.flatMap((arm) => (arm.childId ? [] : [arm, ...inner({ root: arm })]));
     const describe = (junction) => ({
       members: junction.leafIds.map(nameOf),
@@ -386,8 +390,14 @@ describe('risultati attesi per opentree16.1', () => {
     expect(runtime.studies.ot_1003.shortLabel).toBe('Särkinen et al. 2013');
   });
 
-  it('l’evidenza completa dello snodo Ericales jac7ec8f9', () => {
-    const junction = runtime.parents['legacy-0299'].root.arms.find((arm) => arm.id === 'jac7ec8f9');
+  it('l’evidenza completa dello snodo Ericales jac7ec8f9 sta nell’audit, il file di runtime ne tiene gli studi', () => {
+    const slim = runtime.parents['legacy-0299'].root.arms.find((arm) => arm.id === 'jac7ec8f9');
+    expect(slim.evidence).toEqual({
+      supportingStudies: ['ot_2304', 'ot_502', 'pg_2539', 'pg_2661'],
+      contestingStudies: ['ot_311'],
+      unsampledUnits: []
+    });
+    const junction = audit.parents['legacy-0299'].root.arms.find((arm) => arm.id === 'jac7ec8f9');
     expect(junction.evidence).toEqual({
       synthNodeIds: ['mrcaott650ott1254', 'mrcaott650ott8984'],
       supportingTrees: ['ot_2304@tree2', 'ot_2304@tree4', 'ot_502@tree1', 'pg_2539@tree6294', 'pg_2661@tree6198'],
@@ -410,7 +420,8 @@ describe('risultati attesi per opentree16.1', () => {
   });
 
   it('lamiidi: Metteniusales | (Garryales | (Icacinales | lamiidi principali)), tratto a maggioranza', () => {
-    const record = runtime.parents['legacy-0314'];
+    const record = audit.parents['legacy-0314'];
+    expect(runtime.parents['legacy-0314'].root).toMatchObject({ status: 'given', stroke: 'solid', shape: 'fork' });
     const [icacinales, metteniusales, garryales, vahliales] = [
       'legacy-0315',
       'legacy-0316',
@@ -453,7 +464,8 @@ describe('risultati attesi per opentree16.1', () => {
   });
 
   it('#0177 (clade COM, clade azotofissatore) è contestato da Wickett et al. 2014 (ot_2116), che vede Populus', () => {
-    const verdict = runtime.clades['legacy-0177'];
+    expect(runtime.clades['legacy-0177']).toEqual({ status: 'contested' });
+    const verdict = audit.clades['legacy-0177'];
     expect(verdict.status).toBe('contested');
     expect(verdict.evidence.contestingTrees).toEqual([
       {
@@ -469,7 +481,8 @@ describe('risultati attesi per opentree16.1', () => {
     expect(verdict.evidence.supportingStudies).toHaveLength(8);
     // Malpighiales, broken in the synth and topmost in its unit, is anchored at its majority core as well as at its
     // named descendants (Euphorbieae and below), so a Populus tip counts for it.
-    expect(runtime.parents['legacy-0180'].children['legacy-0185']).toMatchObject({
+    expect(runtime.parents['legacy-0180'].children['legacy-0185']).toEqual({ integrity: 'coherent' });
+    expect(audit.parents['legacy-0180'].children['legacy-0185']).toMatchObject({
       anchorLocalIds: ['legacy-0185', 'legacy-0187', 'legacy-0188', 'legacy-0189'],
       placedVia: ['taxon', 'broken_core'],
       cores: [{ localId: 'legacy-0185', synthNode: 'mrcaott345ott55887', share: 1 }]
@@ -477,7 +490,7 @@ describe('risultati attesi per opentree16.1', () => {
   });
 
   it('Asparagales: il gruppo senza Orchidaceae è contestato da ot_1624, che unisce Iridaceae alle orchidee', () => {
-    const junction = runtime.parents['legacy-0081'].root.arms.find((arm) => arm.id === 'j1ff4ea29');
+    const junction = audit.parents['legacy-0081'].root.arms.find((arm) => arm.id === 'j1ff4ea29');
     // Seven supporting studies against ot_1624 alone: solid.
     expect(junction).toMatchObject({ status: 'contested', stroke: 'solid' });
     expect(junction.evidence.supportingStudies).toHaveLength(7);
@@ -491,7 +504,6 @@ describe('risultati attesi per opentree16.1', () => {
       }
     ]);
     // The Asparagales core was computed again once the Liliales core was known (it held it through Streptopus).
-    const audit = repoJson('data/opentree/branch-support.audit.json');
     expect(audit.global.recomputedCores).toEqual([
       { localId: 'legacy-0081', round: 1, before: 'mrcaott334ott1439', after: 'mrcaott334ott3355' }
     ]);
@@ -503,7 +515,6 @@ describe('risultati attesi per opentree16.1', () => {
     const monstereae = record.childIds.find((id) => nameOf(id) === 'Monstereae');
     expect(record.children[monstereae].integrity).toBe('coherent');
     expect(record.root).toMatchObject({ status: 'given', stroke: 'solid', unresolvedMembers: [], nestedMembers: [] });
-    const audit = repoJson('data/opentree/branch-support.audit.json');
     expect(audit.parents[record.parentId].units[monstereae].setAside).toEqual(['ott61088']);
   });
 
@@ -515,7 +526,7 @@ describe('risultati attesi per opentree16.1', () => {
     );
     expect(expected.size).toBe(86);
     for (const record of Object.values(runtime.parents)) {
-      const line = renderPlan(record, tree, runtime.clades);
+      const line = renderPlan(record, tree);
       const title = line.slice(0, line.indexOf(' = '));
       expect(expected.has(title), title).toBe(true);
       expect(canonicalPlan(parsePlan(line.slice(title.length + 3), names)), title).toBe(
@@ -537,9 +548,18 @@ describe('risultati attesi per opentree16.1', () => {
     const groups = (text) => [...text.matchAll(/\{([^}]*)\}/g)].map((match) => match[1].split(', '));
     for (const [id, , , status, extra] of rows) {
       const verdict = runtime.clades[id];
+      // The clade's evidence is its root's, in the runtime file too.
+      const evidence = runtime.parents[id].root.evidence;
       expect(verdict.status, id).toBe(status);
-      if (status === 'contested') expect(verdict.evidence.contestingStudies.join(', '), id).toBe(extra);
-      if (status === 'supported') expect(`${verdict.evidence.supportingStudies.length} studies`, id).toBe(extra);
+      expect(evidence, id).toEqual(
+        audit.clades[id].evidence && {
+          supportingStudies: audit.clades[id].evidence.supportingStudies,
+          contestingStudies: audit.clades[id].evidence.contestingStudies,
+          unsampledUnits: audit.clades[id].evidence.unsampledUnits
+        }
+      );
+      if (status === 'contested') expect(evidence.contestingStudies.join(', '), id).toBe(extra);
+      if (status === 'supported') expect(`${evidence.supportingStudies.length} studies`, id).toBe(extra);
       if (status === 'contradicted') {
         const mine = verdict.synthAlternatives.map((alternative) => alternative.units.map(nameOf));
         const theirs = groups(extra);
@@ -568,10 +588,236 @@ describe('risultati attesi per opentree16.1', () => {
       junction.arms.filter((arm) => !arm.childId).forEach((arm) => visit(arm, false));
     };
     for (const record of Object.values(runtime.parents)) visit(record.root, true);
-    for (const verdict of Object.values(runtime.clades)) if (verdict.status === 'contested') note(verdict.evidence);
+    for (const [id, verdict] of Object.entries(runtime.clades))
+      if (verdict.status === 'contested') note(runtime.parents[id].root.evidence);
     expect(claims).toBe(29);
     expect(counts).toMatchObject({ ot_311: 22, ot_502: 11, pg_2539: 10, pg_2820: 6, ot_1417: 6, ot_2116: 4 });
     expect(counts.ot_2089).toBeUndefined();
+  });
+});
+
+describe('copertura del child-set (ott3.7draft3)', () => {
+  const idOf = (name) => [...tree.nodeById.values()].find((node) => node.canonicalName === name).id;
+  const coverageOf = (name) => runtime.coverage[idOf(name)];
+  const evidenceOf = (name) => audit.coverage[idOf(name)].evidence;
+  const namesOf = (ids) => ids.map(nameOf);
+
+  it('un record per ogni genitore con figli; i cladi anonimi sono completi per costruzione', () => {
+    const parents = [...tree.nodeById.keys()].filter((id) => tree.children(id).length);
+    expect(Object.keys(runtime.coverage).sort()).toEqual(parents.sort());
+    expect(parents).toHaveLength(249);
+    for (const id of tree.branchIds)
+      expect(runtime.coverage[id], id).toEqual({ status: 'complete', reason: 'local_clade' });
+  });
+
+  it('stati senza segno: le ragioni attese, e i numeri solo se il conto è stato fatto', () => {
+    const byReason = {};
+    for (const [id, entry] of Object.entries(runtime.coverage)) {
+      if (entry.status !== 'unknown' && entry.status !== 'not_applicable') continue;
+      if (entry.reason === 'unverified_species') expect(entry.total, id).toBeGreaterThan(entry.represented);
+      else expect(entry.total, id).toBeUndefined();
+      (byReason[`${entry.status}/${entry.reason}`] ??= []).push(nameOf(id));
+    }
+    expect(byReason).toEqual({
+      'unknown/no_ott_mapping': [
+        'Eukaryota',
+        'Viridiplantae',
+        'Streptophyta',
+        'Monsteroideae',
+        'Spathiphylleae',
+        'Zamioculcadoideae',
+        'Ficeae',
+        'Cereinae',
+        'Salviinae'
+      ],
+      'unknown/synonym_above_tip_rank': ['Cycadopsida', 'Faboideae'],
+      // OTT's Ginkgoopsida, Pinopsida and Gnetopsida are fossil or merged containers without living children.
+      'unknown/no_comparable_children': ['Ginkgoopsida', 'Pinopsida', 'Gnetopsida'],
+      'not_applicable/infraspecific_children': [
+        'Oryza sativa',
+        'Oryza sativa subsp. japonica',
+        'Cucurbita maxima',
+        'Cereus forbesii'
+      ],
+      // Every missing species is known only to name lists: fossils and synonyms from GBIF (see below).
+      'unknown/unverified_species': ['Ginkgo', 'Carica'],
+      // OTT has no taxon for these clades: the lowest one holding their members also holds other taxa of the poster.
+      'unknown/no_exclusive_ott_taxon': [
+        'eudicotiledoni',
+        'superrosidi',
+        'rosidi',
+        'clade COM',
+        'clade azotofissatore',
+        'superasteridi'
+      ]
+    });
+  });
+
+  it('i genitori completi, e tutti gli altri nominati misurati parziali', () => {
+    const complete = Object.entries(runtime.coverage)
+      .filter(([id, entry]) => entry.status === 'complete' && tree.nodeById.get(id).kind !== 'branch')
+      .map(([id, entry]) => `${nameOf(id)} ${entry.represented}/${entry.total}`);
+    expect(complete).toEqual([
+      'Spermatophyta 2/2',
+      'Gimnosperme 4/4',
+      'Ginkgoales 1/1',
+      'Ginkgoaceae 1/1',
+      'Pinales 1/1',
+      'Araucariales 2/2',
+      'Cupressales 3/3',
+      'Angiosperme 4/4',
+      'mesangiosperme 9/9',
+      'magnoliidi 4/4',
+      'monocotiledoni 3/3',
+      'Zamioculcas 1/1',
+      'Allieae 1/1',
+      'commelinidi 4/4',
+      'Phoeniceae 1/1',
+      'eudicotiledoni centrali 2/2',
+      'Pentapetalae 9/9',
+      'eurosidi I (fabidi) 8/8',
+      'eurosidi II (malvidi) 8/8',
+      'asteridi 4/4',
+      'euasteridi I (lamiidi) 8/8',
+      'Nicotianeae 1/1',
+      'euasteridi II (campanulidi) 7/7'
+    ]);
+    const partial = Object.values(runtime.coverage).filter((entry) => entry.status === 'partial');
+    expect(partial).toHaveLength(168);
+    for (const entry of partial) expect(entry.represented).toBeLessThan(entry.total);
+  });
+
+  it('Spermatofite e gimnosperme: complete senza i fossili e i contenitori vuoti di OTT', () => {
+    expect(coverageOf('Spermatophyta')).toEqual({
+      status: 'complete',
+      represented: 2,
+      total: 2,
+      childRank: 'class',
+      ranks: { class: 1, 'no rank': 1 }
+    });
+    expect(evidenceOf('Spermatophyta').excludedUnits).toEqual({ barren: 2, not_otu: 1, placeholder_name: 1 });
+    // Gimnosperme is Acrogymnospermae: its four subclasses, once Ginkgophyta and Gnetophyta (no rank) are expanded
+    // into their children, which are fossil or empty.
+    expect(coverageOf('Gimnosperme')).toEqual({ status: 'complete', represented: 4, total: 4, childRank: 'subclass' });
+    expect(evidenceOf('Gimnosperme').ott).toEqual({ ottId: 5296507, name: 'Acrogymnospermae', via: 'descendant_lca' });
+    expect(evidenceOf('Gimnosperme').expanded.map((unit) => unit.name)).toEqual(['Gnetophyta', 'Ginkgophyta']);
+    expect(coverageOf('Angiosperme')).toMatchObject({ status: 'complete', represented: 4, total: 4 });
+    expect(evidenceOf('Angiosperme').ott.name).toBe('Magnoliopsida');
+  });
+
+  it('Ginkgo e Carica: nessun segno per i fossili e i sinonimi che OTT non segna', () => {
+    // Ginkgoites, Chiropteris, Nagrenia and Nehvizdyella are fossil genera, and Karkeniaceae, Umaltolepidaceae,
+    // Yimaiaceae and Schmeissneriaceae fossil families, known only to GBIF (and IRMNG) and not flagged `extinct`.
+    expect(coverageOf('Ginkgoaceae')).toEqual({ status: 'complete', represented: 1, total: 1, childRank: 'genus' });
+    expect(evidenceOf('Ginkgoaceae').excludedUnits).toMatchObject({ no_ncbi_source: 4 });
+    expect(coverageOf('Ginkgoales')).toEqual({ status: 'complete', represented: 1, total: 1, childRank: 'family' });
+    expect(evidenceOf('Ginkgoales').excludedUnits).toEqual({ barren: 1, no_ncbi_source: 4, suppressed_from_synth: 7 });
+    // 103 of the 104 species are fossils known only to GBIF (and IRMNG): only Ginkgo biloba has an NCBI record.
+    expect(coverageOf('Ginkgo')).toMatchObject({
+      status: 'unknown',
+      reason: 'unverified_species',
+      represented: 1,
+      total: 104,
+      childRank: 'species'
+    });
+    expect(evidenceOf('Ginkgo')).toMatchObject({ missing: 103, unverifiedMissing: 103 });
+    // Carica has a single species since Vasconcellea was split off again; the other five are names from GBIF.
+    expect(coverageOf('Carica')).toMatchObject({ status: 'unknown', reason: 'unverified_species', total: 6 });
+    expect(evidenceOf('Carica')).toMatchObject({ missing: 5, unverifiedMissing: 5 });
+  });
+
+  it('Rosoideae e Potentilleae: i generi senza tribù o sottotribù in OTT (incertae sedis) contano', () => {
+    // Rosa, Rubus and Filipendula are Rosoideae outside any tribe; the poster draws Rosa and Rubus.
+    expect(coverageOf('Rosoideae')).toEqual({
+      status: 'partial',
+      represented: 3,
+      total: 6,
+      childRank: 'genus',
+      ranks: { genus: 3, tribe: 3 },
+      missingExamples: ['Colurieae', 'Sanguisorbeae', 'Filipendula']
+    });
+    expect(evidenceOf('Rosoideae').children[idOf('Rosa')].units).toEqual([{ ottId: 259066, name: 'Rosa' }]);
+    // Potentilla, Ivesia, Horkelia and Horkeliella are outside any subtribe; Duchesnea is empty in the synthesis.
+    expect(coverageOf('Potentilleae')).toEqual({
+      status: 'partial',
+      represented: 1,
+      total: 5,
+      childRank: 'genus',
+      ranks: { genus: 4, subtribe: 1 },
+      missingExamples: ['Potentilla', 'Horkeliella', 'Horkelia', 'Ivesia']
+    });
+    expect(evidenceOf('Potentilleae').excludedUnits).toEqual({ barren: 2, empty_in_synth: 1, was_container: 1 });
+  });
+
+  it('famiglie: le sottofamiglie, non i generi fossili, ibridi o lasciati accanto a esse dalle liste di nomi', () => {
+    const numbers = (name) => {
+      const { represented, total, childRank } = coverageOf(name);
+      return `${represented}/${total} ${childRank}`;
+    };
+    expect(
+      ['Orchidaceae', 'Poaceae', 'Asteraceae', 'Rosaceae', 'Asparagaceae', 'Pinaceae'].map((name) => numbers(name))
+    ).toEqual(['1/5 subfamily', '1/12 subfamily', '1/15 subfamily', '2/3 subfamily', '3/6 subfamily', '1/11 genus']);
+    expect(coverageOf('Rosaceae').missingExamples).toEqual(['Dryadoideae']);
+    expect(evidenceOf('Rosaceae').excludedUnits).toMatchObject({ no_ncbi_source: 18 });
+  });
+
+  it('Rosales, Solanum e le lamiidi', () => {
+    expect(coverageOf('Rosales')).toEqual({
+      status: 'partial',
+      represented: 3,
+      total: 9,
+      childRank: 'family',
+      missingExamples: ['Rhamnaceae', 'Ulmaceae', 'Cannabaceae', 'Elaeagnaceae', 'Dirachmaceae']
+    });
+    // Names with a slash (`Solanum nigrum/americanum`) are either-or identifications, not species.
+    expect(coverageOf('Solanum')).toMatchObject({
+      status: 'partial',
+      represented: 3,
+      total: 1626,
+      childRank: 'species',
+      ranks: { species: 1625, subgenus: 1 }
+    });
+    // Vahliales is a barren order in OTT: it counts through its type family, as in the anchors.
+    expect(coverageOf('euasteridi I (lamiidi)')).toEqual({
+      status: 'complete',
+      represented: 8,
+      total: 8,
+      childRank: 'order',
+      ranks: { order: 7, family: 1 }
+    });
+    expect(evidenceOf('euasteridi I (lamiidi)').children[idOf('Vahliales')].units).toEqual([
+      { ottId: 23372, name: 'Vahliaceae' }
+    ]);
+    // Core_Lamiales and higher_core_Lamiales (no rank) are expanded: 24 units, not 5.
+    expect(coverageOf('Lamiales')).toMatchObject({ status: 'partial', represented: 2, total: 24 });
+  });
+
+  it('rosidi: OTT non ha un taxon, perché le sue rosids non comprendono Vitales', () => {
+    expect(coverageOf('rosidi')).toEqual({ status: 'unknown', reason: 'no_exclusive_ott_taxon' });
+    expect(evidenceOf('rosidi').lca).toEqual({ ottId: 5316182, name: 'Pentapetalae' });
+    expect(evidenceOf('rosidi').holds).toContain(idOf('Dilleniales'));
+  });
+
+  it('figli fuori dal genitore, esclusi dal conto o senza taxon OTT', () => {
+    const lists = {};
+    for (const [id, entry] of Object.entries(runtime.coverage)) {
+      for (const key of ['outsideChildIds', 'excludedChildIds', 'unmatchedChildIds'])
+        if (entry[key]) lists[`${nameOf(id)} ${key}`] = namesOf(entry[key]);
+    }
+    expect(lists).toEqual({
+      'Spathiphyllum unmatchedChildIds': ['Spathiphyllum ???'],
+      // OTT places Philodendreae in Philodendroideae.
+      'Aroideae outsideChildIds': ['Philodendreae'],
+      'Philodendron unmatchedChildIds': ['Philodendron ???'],
+      'Dracaena unmatchedChildIds': ['Dracaena reflexa var. angustifolia "marginata"'],
+      'Crassula unmatchedChildIds': ['Crassula undulatifolia'],
+      // Lathyrus oleraceus is Pisum sativum in OTT.
+      'Lathyrus outsideChildIds': ['Lathyrus oleraceus'],
+      // Fragaria × ananassa is a hybrid.
+      'Fragaria excludedChildIds': ['Fragaria x ananassa'],
+      'Rubus unmatchedChildIds': ['Rubus fruticosus']
+    });
+    expect(coverageOf('Aroideae')).toMatchObject({ status: 'partial', represented: 0, total: 10 });
   });
 });
 

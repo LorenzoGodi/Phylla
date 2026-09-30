@@ -82,9 +82,11 @@ const elementOf = (query) => {
 // ---------- type family of the barren order Vahliales ----------
 const vahliales = idOf('Vahliales');
 const vahlialesOtt = result.mappings.get(vahliales).ottId;
+// The S3 answer (flags only), not the coverage stage's one with the lineage.
 const taxonInfoOf = (ottId) =>
-  recording.entries.find((entry) => entry.url.endsWith('/taxonomy/taxon_info') && entry.body.ott_id === ottId)
-    .projection;
+  recording.entries.find(
+    (entry) => entry.url.endsWith('/taxonomy/taxon_info') && entry.body.ott_id === ottId && !entry.body.include_lineage
+  ).projection;
 const familyTnrs = tnrsEntries.find((entry) => entry.body.names.includes('Vahliaceae'));
 write('type-family.json', {
   vahliales: { node: result.tree.nodeById.get(vahliales), status: elementOf(`ott${vahlialesOtt}`) },

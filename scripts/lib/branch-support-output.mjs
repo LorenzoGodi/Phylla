@@ -1,6 +1,11 @@
 // Output builders (runtime file, audit, recording), validation and diffs for the branch-support pipeline. Pure.
+//
+// The runtime file (`src/data/branch-support.json`) carries only what the app reads; the audit
+// (`data/opentree/branch-support.audit.json`) keeps every detail behind it: the source trees and witnesses of each
+// grouping, the anchors, the synth nodes and the coverage evidence.
 import { z } from 'zod';
 import { canonicalJson, compareCodeUnits, sha256, sha256Canonical, sortedUnique } from './canonical-json.mjs';
+import { COVERAGE_STATUSES, MISSING_EXAMPLES } from './coverage.mjs';
 import { displayName } from './local-tree.mjs';
 import {
   ALGORITHM_VERSION,
@@ -15,6 +20,66 @@ import {
   strokeOf,
   studyUrl
 } from './policy.mjs';
+import { junctionId } from './split-analysis.mjs';
+
+// ---------- contract of the runtime file (schemaVersion 2) ----------
+/**
+ * @typedef {'given'|'supported'|'contested'|'taxonomy_only'|'no_direct_support'|'contradicted'|'unresolved_in_synth'|'untestable'} JunctionStatus
+ * @typedef {{childId: string}} ChildArm
+ * @typedef {object} Junction
+ * @property {string} id `root`, or `j` + 8 hex digits of the hash of its sorted child ids
+ * @property {Array<Junction|ChildArm>} arms two or more
+ * @property {JunctionStatus} status `given` only at the root of a named parent
+ * @property {'solid'|'dashed'} stroke
+ * @property {'fork'|'rake'} shape `rake` from three arms up
+ * @property {Array<'members_nested'|'members_unresolved'|'shared_anchor'|'unplaced_members'>} reasons
+ * @property {string[]} nestedMembers child arms nested in a sibling in the synth (`^`)
+ * @property {string[]} unresolvedMembers child arms scattered in a synth polytomy with a sibling (`°`)
+ * @property {string[]} unplacedMembers root only: children with nothing the synth places (`?`)
+ * @property {{supportingStudies: string[], contestingStudies: string[], unsampledUnits: string[]}} [evidence]
+ *   distinct studies (keys of `studies`); absent at the root of a named parent. `unsampledUnits` (children no
+ *   supporting study samples) stays because the stroke rule reads it.
+ * @typedef {object} ParentPlan
+ * @property {string} parentId
+ * @property {string|null} parentName
+ * @property {'taxon'|'clade'|'branch'} parentKind
+ * @property {string[]} childIds active children, local order
+ * @property {string[]} overridePlacementIds
+ * @property {Junction} root
+ * @property {Record<string, {integrity: 'coherent'|'entangled_nested'|'entangled_unresolved'|'unplaced'}>} children
+ * @typedef {'local_clade'|'infraspecific_children'|'no_ott_mapping'|'name_ambiguous'|'synonym_above_tip_rank'|'no_exclusive_ott_taxon'|'no_comparable_children'|'unmatched_children'|'unverified_species'} CoverageReason
+ * @typedef {object} Coverage one per local parent with at least one child
+ * @property {'complete'|'partial'|'not_applicable'|'unknown'} status the canvas marks only `partial`
+ * @property {CoverageReason} [reason] always for `not_applicable` and `unknown`, and for an anonymous clade
+ * @property {number} [represented] OTT children (units) holding a local child; with `total` and `childRank` whenever
+ *   measured: `complete`, `partial`, and `unknown` for `unmatched_children` or `unverified_species`
+ * @property {number} [total] comparable OTT children (units)
+ * @property {string} [childRank] OTT rank of most units (`family`, `genus`, `no rank`…); `ranks` says whether mixed
+ * @property {Record<string, number>} [ranks] units per OTT rank, only when mixed
+ * @property {string[]} [missingExamples] up to 5 units not represented, largest first
+ * @property {string[]} [outsideChildIds] local children OTT places outside the parent
+ * @property {string[]} [excludedChildIds] local children OTT places only among the units that do not count
+ * @property {string[]} [unmatchedChildIds] local children without an OTT taxon of their own
+ * @typedef {object} CladeVerdict one per anonymous clade
+ * @property {Exclude<JunctionStatus, 'given'>} status
+ * @property {Array<{units: string[], status: JunctionStatus}>} [synthAlternatives] `contradicted`: what Open Tree
+ *   groups instead (frontier units of the clade's named context)
+ * @property {string[]} [unplacedUnits] `untestable`: units with nothing the synth places
+ * @typedef {object} BranchSupportFile
+ * @property {2} schemaVersion
+ * @property {'phylla-branch-support'} kind
+ * @property {string} generator
+ * @property {string} algorithmVersion
+ * @property {{id: string, sha256: string}} policy
+ * @property {{seedDatasetVersion: string, seedTopologySha256: string, scientificReviewVersion: string}} input
+ * @property {{synthId: string, taxonomyVersion: string, recordedOn: string, recordingSha256: string}} provider
+ * @property {object} counts
+ * @property {Record<string, ParentPlan>} parents one per parent with two or more children
+ * @property {Record<string, Coverage>} coverage
+ * @property {Record<string, CladeVerdict>} clades
+ * @property {Record<string, {shortLabel: string, year: number|null, doi: string|null, url: string}>} studies
+ * @property {string} contentSha256
+ */
 
 export const RECORDING_FORMAT = 'phylla-opentree-recording/1';
 export const AUDIT_KIND = 'phylla-branch-support-audit';
@@ -34,6 +99,19 @@ const UNPLACED_PRECEDENCE = [
 const REASON_ORDER = ['members_nested', 'members_unresolved', 'shared_anchor', 'unplaced_members'];
 const INTEGRITIES = ['coherent', 'entangled_nested', 'entangled_unresolved', 'unplaced'];
 const PLACED_VIA = ['taxon', 'broken_core', 'type_family'];
+const COVERAGE_REASONS = [
+  'local_clade',
+  'infraspecific_children',
+  'no_ott_mapping',
+  'name_ambiguous',
+  'synonym_above_tip_rank',
+  'no_exclusive_ott_taxon',
+  'no_comparable_children',
+  'unmatched_children',
+  'unverified_species'
+];
+/** `unknown` reasons that come with the numbers: the count was made but cannot decide. */
+const MEASURED_UNKNOWN = new Set(['unmatched_children', 'unverified_species']);
 
 const sortObject = (object) =>
   Object.fromEntries(
@@ -66,7 +144,7 @@ export function recordingHashOf(recording) {
   return sha256Canonical(rest);
 }
 
-// ---------- runtime ----------
+// ---------- plans: every parent and clade in full (the audit), slimmed for the runtime ----------
 
 function childRecord(result, parent, childId) {
   const { tree, unitCache, anchorResults } = result;
@@ -122,7 +200,7 @@ function childRecord(result, parent, childId) {
     }
     return false;
   }).length;
-  // How many local leaves of the child sit under one of its anchors (not the child-set coverage of the review).
+  // How many local leaves of the child sit under one of its anchors (not the child-set coverage).
   record.anchoring = { anchoredLeaves, leaves: leaves.length };
   return record;
 }
@@ -176,9 +254,12 @@ function walkJunctions(junction, visit, isRoot = true) {
   for (const arm of junction.arms) if (!arm.childId) walkJunctions(arm, visit, false);
 }
 
-/** Builds `src/data/branch-support.json` from a pipeline result. */
-export function buildRuntime(result, { recordedOn, recordingSha256 }) {
-  const { tree, seed, review, pin, policy, claims, cladeVerdicts } = result;
+/**
+ * Every parent's plan and every anonymous clade's verdict with all their detail: the source trees, witnesses and
+ * synth nodes of each grouping, the anchors of each child. The audit keeps them whole; the runtime file slims them.
+ */
+export function buildPlans(result) {
+  const { tree, claims, cladeVerdicts } = result;
   const clades = {};
   for (const branchId of tree.branchIds) {
     const entry = cladeVerdicts.get(branchId);
@@ -246,23 +327,90 @@ export function buildRuntime(result, { recordedOn, recordingSha256 }) {
       root
     };
   }
+  return { parents, clades };
+}
 
-  // Studies cited by the runtime file only.
-  const cited = new Set();
-  const collectStudies = (evidence) => {
-    if (!evidence) return;
-    for (const study of [...evidence.supportingStudies, ...evidence.contestingStudies]) cited.add(study);
+/** The runtime evidence of a grouping: distinct studies, and the children no supporting study samples. */
+const slimEvidence = (evidence) => ({
+  supportingStudies: [...evidence.supportingStudies],
+  contestingStudies: [...evidence.contestingStudies],
+  unsampledUnits: [...evidence.unsampledUnits]
+});
+
+export function slimJunction(junction) {
+  const out = {
+    id: junction.id,
+    arms: junction.arms.map((arm) => (arm.childId ? { childId: arm.childId } : slimJunction(arm))),
+    status: junction.status,
+    stroke: junction.stroke,
+    shape: junction.shape,
+    reasons: [...junction.reasons],
+    nestedMembers: [...junction.nestedMembers],
+    unresolvedMembers: [...junction.unresolvedMembers],
+    unplacedMembers: [...junction.unplacedMembers]
   };
-  for (const record of Object.values(parents))
-    walkJunctions(record.root, (junction) => collectStudies(junction.evidence));
-  for (const verdict of Object.values(clades)) collectStudies(verdict.evidence);
+  if (junction.evidence) out.evidence = slimEvidence(junction.evidence);
+  return out;
+}
+
+export const slimParent = (record) => ({
+  parentId: record.parentId,
+  parentName: record.parentName,
+  parentKind: record.parentKind,
+  childIds: [...record.childIds],
+  overridePlacementIds: [...record.overridePlacementIds],
+  root: slimJunction(record.root),
+  children: Object.fromEntries(
+    Object.entries(record.children).map(([childId, child]) => [childId, { integrity: child.integrity }])
+  )
+});
+
+export function slimClade(verdict) {
+  const out = { status: verdict.status };
+  if (verdict.synthAlternatives) {
+    out.synthAlternatives = verdict.synthAlternatives.map((alternative) => ({
+      units: [...alternative.units],
+      status: alternative.status
+    }));
+  }
+  if (verdict.unplacedUnits) out.unplacedUnits = [...verdict.unplacedUnits];
+  return out;
+}
+
+/** Coverage records by parent id (every local parent with at least one child), sorted by id. */
+const coverageRecords = (result) =>
+  Object.fromEntries(
+    [...result.coverage.byParent.keys()]
+      .sort(compareCodeUnits)
+      .map((id) => [id, result.coverage.byParent.get(id).record])
+  );
+
+// ---------- runtime ----------
+
+/** Builds `src/data/branch-support.json` (schemaVersion 2) from a pipeline result. */
+export function buildRuntime(result, { recordedOn, recordingSha256 }) {
+  const { seed, review, pin, policy } = result;
+  const plans = buildPlans(result);
+  const parents = Object.fromEntries(Object.entries(plans.parents).map(([id, record]) => [id, slimParent(record)]));
+  const clades = Object.fromEntries(Object.entries(plans.clades).map(([id, verdict]) => [id, slimClade(verdict)]));
+  const coverage = coverageRecords(result);
+
+  // Studies cited by the runtime file only (every clade's evidence is also its root's).
+  const cited = new Set();
+  for (const record of Object.values(parents)) {
+    walkJunctions(record.root, (junction) => {
+      for (const study of [
+        ...(junction.evidence?.supportingStudies ?? []),
+        ...(junction.evidence?.contestingStudies ?? [])
+      ])
+        cited.add(study);
+    });
+  }
   const studies = {};
   for (const studyId of [...cited].sort(compareCodeUnits)) {
     const ref = result.studies.get(studyId);
     studies[studyId] = {
-      studyId,
       shortLabel: ref?.shortLabel ?? studyId,
-      reference: ref?.reference ?? null,
       year: ref?.year ?? null,
       doi: ref?.doi ?? null,
       url: studyUrl(studyId)
@@ -274,24 +422,21 @@ export function buildRuntime(result, { recordedOn, recordingSha256 }) {
     kind: FILE_KIND,
     generator: GENERATOR,
     algorithmVersion: ALGORITHM_VERSION,
-    policy: { id: policy.id, tier2: policy.tier2, sha256: policy.sha256 },
+    policy: { id: policy.id, sha256: policy.sha256 },
     input: {
       seedDatasetVersion: seed.datasetVersion,
       seedTopologySha256: result.seedTopologySha256,
       scientificReviewVersion: review.reviewVersion
     },
     provider: {
-      name: 'Open Tree of Life',
-      api: API_BASE,
       synthId: pin.synthId,
       taxonomyVersion: pin.taxonomyVersion,
-      synthCreatedAt: pin.synthCreatedAt,
-      releaseUrl: releaseUrl(pin.synthId),
       recordedOn,
       recordingSha256
     },
-    counts: countsOf(parents, clades),
+    counts: countsOf(parents, clades, coverage),
     parents,
+    coverage,
     clades,
     studies
   };
@@ -305,7 +450,7 @@ function orderKeys(object, keys) {
   return out;
 }
 
-export function countsOf(parents, clades) {
+export function countsOf(parents, clades, coverage = {}) {
   const junctions = { total: 0, solid: 0, dashed: 0, rakes: 0 };
   const inner = {};
   const children = Object.fromEntries(INTEGRITIES.map((kind) => [kind, 0]));
@@ -320,20 +465,40 @@ export function countsOf(parents, clades) {
   }
   const cladeStatuses = {};
   for (const verdict of Object.values(clades)) cladeStatuses[verdict.status] = (cladeStatuses[verdict.status] ?? 0) + 1;
+  const coverageStatuses = Object.fromEntries(COVERAGE_STATUSES.map((status) => [status, 0]));
+  for (const entry of Object.values(coverage)) coverageStatuses[entry.status]++;
   return {
     parents: Object.keys(parents).length,
     clades: Object.keys(clades).length,
     junctions,
     innerJunctionStatuses: sortObject(inner),
     cladeStatuses: sortObject(cladeStatuses),
-    children
+    children,
+    coverage: coverageStatuses
   };
 }
 
 // ---------- audit ----------
 
+/** Coverage evidence of one parent: its OTT taxon, the units, the children's positions and the largest missing. */
+function coverageEvidence(entry) {
+  const { record, detail } = entry;
+  const evidence = {};
+  if (detail.ottId != null) evidence.ott = { ottId: detail.ottId, name: detail.ottName, via: detail.via };
+  if (detail.lca !== undefined) evidence.lca = detail.lca;
+  if (detail.holds) evidence.holds = detail.holds;
+  if (detail.expanded) evidence.expanded = detail.expanded;
+  if (detail.excluded) evidence.excludedUnits = detail.excluded;
+  if (detail.missing !== undefined) evidence.missing = detail.missing;
+  if (detail.unverifiedMissing !== undefined) evidence.unverifiedMissing = detail.unverifiedMissing;
+  if (detail.missingExamples) evidence.largestMissing = detail.missingExamples;
+  if (detail.children) evidence.children = detail.children;
+  return { ...record, evidence };
+}
+
 export function buildAudit(result, runtime, { requests }) {
   const { tree, mappings, synthByOtt, flagsByOtt, anchorResults, cores, unitCache, claims } = result;
+  const plans = buildPlans(result);
   const mappingRows = [...tree.named].sort(compareCodeUnits).map((nodeId) => {
     const mapping = mappings.get(nodeId);
     const synth = mapping?.ottId ? synthByOtt.get(mapping.ottId) : null;
@@ -393,13 +558,16 @@ export function buildAudit(result, runtime, { requests }) {
   const parents = {};
   for (const parentId of tree.multiChildParents) {
     const { analysis, U } = result.parents.get(parentId);
+    const plan = plans.parents[parentId];
     parents[parentId] = {
       restrictedNewick: analysis.restricted?.newick() ?? null,
       clusters: [...analysis.clusters.values()].map((cluster) => ({
         units: cluster.units,
         pathNodes: cluster.pathNodes
       })),
-      units: Object.fromEntries(U.map((id) => [id, describeUnit(analysis, id)]))
+      units: Object.fromEntries(U.map((id) => [id, describeUnit(analysis, id)])),
+      children: plan.children,
+      root: plan.root
     };
   }
   const frontier = {};
@@ -465,15 +633,24 @@ export function buildAudit(result, runtime, { requests }) {
       .sort(compareCodeUnits)
       .map((id) => [id, { ...result.studies.get(id), url: studyUrl(id) }])
   );
+  const coverage = Object.fromEntries(
+    [...result.coverage.byParent.keys()]
+      .sort(compareCodeUnits)
+      .map((id) => [id, coverageEvidence(result.coverage.byParent.get(id))])
+  );
   return {
     schemaVersion: SCHEMA_VERSION,
     kind: AUDIT_KIND,
     generator: GENERATOR,
     algorithmVersion: ALGORITHM_VERSION,
+    policy: { id: result.policy.id, tier2: result.policy.tier2, sha256: result.policy.sha256 },
     provider: {
+      name: 'Open Tree of Life',
+      api: API_BASE,
       synthId: result.pin.synthId,
       taxonomyVersion: result.pin.taxonomyVersion,
       synthCreatedAt: result.pin.synthCreatedAt,
+      releaseUrl: releaseUrl(result.pin.synthId),
       filteredFlags: result.pin.filteredFlags,
       numSourceTrees: result.pin.numSourceTrees,
       numSourceStudies: result.pin.numSourceStudies,
@@ -497,9 +674,11 @@ export function buildAudit(result, runtime, { requests }) {
       )
     },
     parents,
+    clades: plans.clades,
     frontier,
     claims: claimRows,
     sourceTrees,
+    coverage,
     studies,
     requests
   };
@@ -539,32 +718,25 @@ export function serializeRecording(recording) {
   return `{\n${fields.join(',\n')}\n}\n`;
 }
 
+/**
+ * Text of a runtime file: the header fields indented as usual, then one line per parent, coverage record, clade and
+ * study, so the file stays small (the app reads it whole) and a change diffs record by record.
+ */
+export function serializeRuntime(file) {
+  const oneLinePerKey = new Set(['parents', 'coverage', 'clades', 'studies']);
+  const fields = Object.entries(file).map(([key, value]) => {
+    if (oneLinePerKey.has(key) && Object.keys(value).length) {
+      const lines = Object.entries(value).map(([id, item]) => `    ${JSON.stringify(id)}: ${JSON.stringify(item)}`);
+      return `  ${JSON.stringify(key)}: {\n${lines.join(',\n')}\n  }`;
+    }
+    return `  ${JSON.stringify(key)}: ${JSON.stringify(value, null, 2).replace(/\n/g, '\n  ')}`;
+  });
+  return `{\n${fields.join(',\n')}\n}\n`;
+}
+
 // ---------- validation ----------
 
 const idList = z.array(z.string().min(1));
-const evidenceSchema = z
-  .object({
-    synthNodeIds: idList.min(1),
-    supportingTrees: idList,
-    unsampledUnits: idList,
-    contestingTrees: z.array(
-      z
-        .object({
-          tree: z.string(),
-          witness: z.string().nullable(),
-          inside: idList,
-          excluded: idList,
-          tier2: z.enum(['done', 'unavailable', 'off'])
-        })
-        .strict()
-    ),
-    supportingStudies: idList,
-    contestingStudies: idList,
-    candidateTrees: z.number().int().nonnegative(),
-    uninformativeTrees: z.number().int().nonnegative(),
-    silentTrees: z.number().int().nonnegative()
-  })
-  .strict();
 const junctionStatus = z.enum([
   'given',
   'supported',
@@ -579,61 +751,43 @@ const junctionSchema = z.lazy(() =>
   z
     .object({
       id: z.string().regex(/^(root|j[0-9a-f]{8})$/),
-      leafIds: idList.min(2),
-      arms: z.array(z.union([z.object({ childId: z.string() }).strict(), junctionSchema])).min(2),
+      arms: z.array(z.union([z.object({ childId: z.string().min(1) }).strict(), junctionSchema])).min(2),
       status: junctionStatus,
+      stroke: z.enum(['solid', 'dashed']),
+      shape: z.enum(['fork', 'rake']),
       reasons: z.array(z.enum(['members_nested', 'members_unresolved', 'shared_anchor', 'unplaced_members'])),
       nestedMembers: idList,
       unresolvedMembers: idList,
       unplacedMembers: idList,
-      stroke: z.enum(['solid', 'dashed']),
-      shape: z.enum(['fork', 'rake']),
-      evidence: evidenceSchema.optional()
+      evidence: z
+        .object({ supportingStudies: idList, contestingStudies: idList, unsampledUnits: idList })
+        .strict()
+        .optional()
     })
     .strict()
 );
-const skipReason = z.enum([
-  'no_ott_mapping',
-  'name_ambiguous',
-  'synonym_above_tip_rank',
-  'pruned_in_synth',
-  'not_in_synth',
-  'empty_shell_in_synth',
-  'broken_internal',
-  'broken_scattered'
-]);
-const childSchema = z
+const count = z.number().int().nonnegative();
+const coverageSchema = z
   .object({
-    integrity: z.enum(['coherent', 'entangled_nested', 'entangled_unresolved', 'unplaced']),
-    entangledWith: idList.optional(),
-    unplacedReasons: z.array(z.union([skipReason, z.enum(['outside_parent', 'not_in_induced_tree'])])).optional(),
-    anchorLocalIds: idList,
-    placedVia: z.array(z.enum(['taxon', 'broken_core', 'type_family'])),
-    cores: z
-      .array(z.object({ localId: z.string(), synthNode: z.string(), share: z.number().gt(0.5).lte(1) }).strict())
-      .optional(),
-    typeFamilies: z
-      .array(
-        z
-          .object({ localId: z.string(), name: z.string(), ottId: z.number().int().positive(), synthNode: z.string() })
-          .strict()
-      )
-      .optional(),
-    namedCount: z.number().int().nonnegative(),
-    anchoring: z
-      .object({ anchoredLeaves: z.number().int().nonnegative(), leaves: z.number().int().positive() })
-      .strict()
+    status: z.enum(COVERAGE_STATUSES),
+    reason: z.enum(COVERAGE_REASONS).optional(),
+    represented: count.optional(),
+    total: z.number().int().positive().optional(),
+    childRank: z.string().min(1).optional(),
+    ranks: z.record(z.number().int().positive()).optional(),
+    missingExamples: z.array(z.string().min(1)).min(1).max(MISSING_EXAMPLES).optional(),
+    outsideChildIds: idList.min(1).optional(),
+    excludedChildIds: idList.min(1).optional(),
+    unmatchedChildIds: idList.min(1).optional()
   })
   .strict();
 export const runtimeSchema = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     kind: z.literal('phylla-branch-support'),
     generator: z.literal('scripts/review-branch-support.mjs'),
     algorithmVersion: z.literal(ALGORITHM_VERSION),
-    policy: z
-      .object({ id: z.literal(POLICY.id), tier2: z.enum(['on', 'off']), sha256: z.string().length(64) })
-      .strict(),
+    policy: z.object({ id: z.literal(POLICY.id), sha256: z.string().length(64) }).strict(),
     input: z
       .object({
         seedDatasetVersion: z.string(),
@@ -643,31 +797,23 @@ export const runtimeSchema = z
       .strict(),
     provider: z
       .object({
-        name: z.literal('Open Tree of Life'),
-        api: z.literal('https://api.opentreeoflife.org/v3'),
         synthId: z.string(),
         taxonomyVersion: z.string(),
-        synthCreatedAt: z.string(),
-        releaseUrl: z.string().url(),
         recordedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
         recordingSha256: z.string().length(64)
       })
       .strict(),
     counts: z
       .object({
-        parents: z.number().int(),
-        clades: z.number().int(),
-        junctions: z.object({ total: z.number(), solid: z.number(), dashed: z.number(), rakes: z.number() }).strict(),
-        innerJunctionStatuses: z.record(junctionStatus, z.number().int()),
-        cladeStatuses: z.record(junctionStatus, z.number().int()),
+        parents: count,
+        clades: count,
+        junctions: z.object({ total: count, solid: count, dashed: count, rakes: count }).strict(),
+        innerJunctionStatuses: z.record(junctionStatus, count),
+        cladeStatuses: z.record(junctionStatus, count),
         children: z
-          .object({
-            coherent: z.number().int(),
-            entangled_nested: z.number().int(),
-            entangled_unresolved: z.number().int(),
-            unplaced: z.number().int()
-          })
-          .strict()
+          .object({ coherent: count, entangled_nested: count, entangled_unresolved: count, unplaced: count })
+          .strict(),
+        coverage: z.object({ complete: count, partial: count, not_applicable: count, unknown: count }).strict()
       })
       .strict(),
     parents: z.record(
@@ -678,33 +824,32 @@ export const runtimeSchema = z
           parentKind: z.enum(['taxon', 'clade', 'branch']),
           childIds: idList.min(2),
           overridePlacementIds: idList,
-          children: z.record(childSchema),
-          root: junctionSchema
+          root: junctionSchema,
+          children: z.record(
+            z
+              .object({ integrity: z.enum(['coherent', 'entangled_nested', 'entangled_unresolved', 'unplaced']) })
+              .strict()
+          )
         })
         .strict()
     ),
+    coverage: z.record(coverageSchema),
     clades: z.record(
       z
         .object({
-          cladeId: z.string(),
-          contextId: z.string(),
-          contextUnits: idList,
-          units: idList.min(1),
           status: junctionStatus.exclude(['given']),
-          unplacedUnits: idList.optional(),
           synthAlternatives: z
-            .array(z.object({ units: idList.min(2), status: junctionStatus, synthNodeIds: idList.min(1) }).strict())
+            .array(z.object({ units: idList.min(2), status: junctionStatus }).strict())
+            .min(1)
             .optional(),
-          evidence: evidenceSchema.optional()
+          unplacedUnits: idList.min(1).optional()
         })
         .strict()
     ),
     studies: z.record(
       z
         .object({
-          studyId: z.string(),
           shortLabel: z.string().min(1),
-          reference: z.string().nullable(),
           year: z.number().int().nullable(),
           doi: z.string().nullable(),
           url: z.string().url()
@@ -715,10 +860,12 @@ export const runtimeSchema = z
   })
   .strict();
 
+const same = (a, b) => canonicalJson(a) === canonicalJson(b);
+const sortedIds = (ids) => [...ids].sort(compareCodeUnits);
+
 /**
  * Validates a runtime file: zod schema plus the numbered self-consistency checks below, against the local tree it
- * was built from.
- * Returns a list of problems (empty when valid).
+ * was built from. Returns a list of problems (empty when valid).
  */
 export function validateRuntime(file, tree) {
   const problems = [];
@@ -729,120 +876,206 @@ export function validateRuntime(file, tree) {
     return problems;
   }
   if (contentHashOf(file) !== file.contentSha256) problems.push('contentSha256 non corrisponde al contenuto');
-  // 1. one record per multi-child parent, one verdict per branch node.
-  const expectedParents = [...tree.multiChildParents].sort(compareCodeUnits);
-  if (canonicalJson(Object.keys(file.parents).sort(compareCodeUnits)) !== canonicalJson(expectedParents)) {
+  // 1. one plan per multi-child parent, one verdict per anonymous clade, one coverage per parent with children.
+  if (!same(sortedIds(Object.keys(file.parents)), sortedIds(tree.multiChildParents))) {
     problems.push('parents non coincide con i genitori con almeno due figli attivi');
   }
-  if (canonicalJson(Object.keys(file.clades).sort(compareCodeUnits)) !== canonicalJson([...tree.branchIds])) {
+  if (!same(sortedIds(Object.keys(file.clades)), [...tree.branchIds])) {
     problems.push('clades non coincide con i nodi anonimi');
   }
+  const withChildren = sortedIds([...tree.nodeById.keys()].filter((id) => tree.children(id).length));
+  if (!same(sortedIds(Object.keys(file.coverage)), withChildren)) {
+    problems.push('coverage non coincide con i genitori con almeno un figlio attivo');
+  }
   const cited = new Set();
-  const checkEvidence = (evidence, where) => {
-    if (!evidence) return;
-    for (const treeRef of [...evidence.supportingTrees, ...evidence.contestingTrees.map((c) => c.tree)]) {
-      const study = treeRef.split('@')[0];
-      cited.add(study);
-      if (!file.studies[study]) problems.push(`${where}: lo studio ${study} manca da studies`);
-    }
-  };
   for (const [parentId, record] of Object.entries(file.parents)) {
     const node = tree.nodeById.get(parentId);
     if (!node) {
       problems.push(`${parentId}: genitore sconosciuto`);
       continue;
     }
-    if (canonicalJson(record.childIds) !== canonicalJson(tree.children(parentId))) {
+    if (!same(record.childIds, tree.children(parentId)))
       problems.push(`${parentId}: childIds diversi dai figli attivi`);
-    }
-    if (
-      canonicalJson(Object.keys(record.children).sort(compareCodeUnits)) !==
-      canonicalJson([...record.childIds].sort(compareCodeUnits))
-    ) {
+    if (!same(sortedIds(Object.keys(record.children)), sortedIds(record.childIds))) {
       problems.push(`${parentId}: children non coincide con childIds`);
     }
-    // 2. leaf sets
-    if (canonicalJson(record.root.leafIds) !== canonicalJson(record.childIds))
-      problems.push(`${parentId}: root.leafIds ≠ childIds`);
-    const unplaced = Object.entries(record.children)
-      .filter(([, child]) => child.integrity === 'unplaced')
-      .map(([id]) => id);
+    if (record.parentKind !== node.kind || record.parentName !== (node.canonicalName ?? null)) {
+      problems.push(`${parentId}: parentKind o parentName diversi dal seed`);
+    }
+    // 2. every child is an arm exactly once; a junction's id is the hash of its children.
+    const seen = new Set();
+    const unplaced = record.childIds.filter((id) => record.children[id].integrity === 'unplaced');
     const rootChildArms = new Set(record.root.arms.filter((arm) => arm.childId).map((arm) => arm.childId));
     for (const id of unplaced)
       if (!rootChildArms.has(id)) problems.push(`${parentId}: ${id} non collocato ma non è un braccio della radice`);
-    const seen = new Set();
     const visit = (junction, isRoot) => {
       const leaves = [];
       for (const arm of junction.arms) {
         if (arm.childId) {
           if (seen.has(arm.childId)) problems.push(`${parentId}: ${arm.childId} compare in più bracci`);
+          if (!record.children[arm.childId]) problems.push(`${parentId}: ${arm.childId} non è un figlio`);
           seen.add(arm.childId);
           leaves.push(arm.childId);
         } else leaves.push(...visit(arm, false));
       }
-      if (
-        canonicalJson([...leaves].sort(compareCodeUnits)) !==
-        canonicalJson([...junction.leafIds].sort(compareCodeUnits))
-      ) {
-        problems.push(`${parentId}/${junction.id}: leafIds non è l’unione disgiunta dei bracci`);
-      }
+      const where = `${parentId}/${junction.id}`;
+      if (isRoot ? junction.id !== 'root' : junction.id !== junctionId(leaves)) problems.push(`${where}: id errato`);
       // 3. evidence and given
-      if (!isRoot && !junction.evidence) problems.push(`${parentId}/${junction.id}: snodo interno senza evidence`);
+      if (!isRoot && !junction.evidence) problems.push(`${where}: snodo interno senza evidence`);
       if (junction.status === 'given' && (!isRoot || node.kind === 'branch')) {
-        problems.push(`${parentId}/${junction.id}: 'given' fuori dalla radice di un genitore nominato`);
+        problems.push(`${where}: 'given' fuori dalla radice di un genitore nominato`);
       }
-      if (isRoot && node.kind !== 'branch' && junction.status !== 'given')
-        problems.push(`${parentId}: radice nominata non 'given'`);
+      if (isRoot && node.kind !== 'branch' && (junction.status !== 'given' || junction.evidence))
+        problems.push(`${parentId}: radice nominata non 'given' o con evidence`);
       if (isRoot && node.kind === 'branch' && junction.status !== file.clades[parentId]?.status) {
         problems.push(`${parentId}: stato della radice diverso dal verdetto del clade`);
       }
-      // The stroke of an anonymous clade's root is decided by the clade's own evidence.
-      if (
-        isRoot &&
-        node.kind === 'branch' &&
-        canonicalJson(junction.evidence ?? null) !== canonicalJson(file.clades[parentId]?.evidence ?? null)
-      ) {
-        problems.push(`${parentId}: evidenze della radice diverse da quelle del clade`);
+      // 4. shape and stroke, and the marks of the child arms
+      if (junction.shape !== shapeOf(junction.arms.length)) problems.push(`${where}: forma errata`);
+      const childArms = junction.arms.filter((arm) => arm.childId).map((arm) => arm.childId);
+      const marked = (kind) => childArms.filter((id) => record.children[id]?.integrity === kind);
+      if (!same(sortedIds(junction.nestedMembers), sortedIds(marked('entangled_nested'))))
+        problems.push(`${where}: nestedMembers diversi dai figli annidati`);
+      if (!same(sortedIds(junction.unresolvedMembers), sortedIds(marked('entangled_unresolved'))))
+        problems.push(`${where}: unresolvedMembers diversi dai figli irrisolti`);
+      if (junction.stroke !== strokeOf(junction.status, junction.nestedMembers, junction.evidence))
+        problems.push(`${where}: tratto errato`);
+      if (isRoot ? !same(sortedIds(junction.unplacedMembers), sortedIds(unplaced)) : junction.unplacedMembers.length)
+        problems.push(`${where}: unplacedMembers errati`);
+      for (const study of [
+        ...(junction.evidence?.supportingStudies ?? []),
+        ...(junction.evidence?.contestingStudies ?? [])
+      ]) {
+        cited.add(study);
+        if (!file.studies[study]) problems.push(`${where}: lo studio ${study} manca da studies`);
       }
-      // 4. shape and stroke
-      if (junction.shape !== shapeOf(junction.arms.length)) problems.push(`${parentId}/${junction.id}: forma errata`);
-      const nested = junction.nestedMembers.filter((id) => rootOrArm(junction, id));
-      if (junction.stroke !== strokeOf(junction.status, nested, junction.evidence))
-        problems.push(`${parentId}/${junction.id}: tratto errato`);
-      if (!isRoot && junction.unplacedMembers.length)
-        problems.push(`${parentId}/${junction.id}: unplacedMembers fuori dalla radice`);
-      checkEvidence(junction.evidence, `${parentId}/${junction.id}`);
       return leaves;
     };
     visit(record.root, true);
+    if (!same(sortedIds(seen), sortedIds(record.childIds))) problems.push(`${parentId}: i bracci non coprono childIds`);
   }
-  for (const [cladeId, verdict] of Object.entries(file.clades)) checkEvidence(verdict.evidence, cladeId);
   // 5. every study key is cited
   for (const studyId of Object.keys(file.studies))
     if (!cited.has(studyId)) problems.push(`studies: ${studyId} non è citato`);
-  // 6. no child-set coverage data anywhere (it stays in the scientific review)
-  const forbidden = /coverage|complete|exhaustive|partial/i;
-  const scan = (value, path) => {
-    if (Array.isArray(value)) value.forEach((item, index) => scan(item, `${path}[${index}]`));
-    else if (value && typeof value === 'object') {
-      for (const [key, inner] of Object.entries(value)) {
-        if (forbidden.test(key)) problems.push(`chiave vietata ${path}.${key}`);
-        scan(inner, `${path}.${key}`);
-      }
-    }
-  };
-  scan(file, '');
-  const recount = countsOf(file.parents, file.clades);
-  if (canonicalJson(recount) !== canonicalJson(file.counts)) problems.push('counts non corrisponde al contenuto');
+  // 6. clade verdicts: alternatives only when contradicted, unplaced units only when untestable
+  for (const [cladeId, verdict] of Object.entries(file.clades)) {
+    if ((verdict.status === 'contradicted') !== Boolean(verdict.synthAlternatives))
+      problems.push(`${cladeId}: synthAlternatives e stato contradicted non coincidono`);
+    if ((verdict.status === 'untestable') !== Boolean(verdict.unplacedUnits))
+      problems.push(`${cladeId}: unplacedUnits e stato untestable non coincidono`);
+  }
+  // 7. coverage
+  for (const [parentId, entry] of Object.entries(file.coverage))
+    problems.push(...coverageProblems(parentId, entry, tree));
+  if (!same(countsOf(file.parents, file.clades, file.coverage), file.counts)) {
+    problems.push('counts non corrisponde al contenuto');
+  }
   return problems;
 }
 
-const rootOrArm = (junction, id) => junction.arms.some((arm) => arm.childId === id);
+/** The coverage invariants of one parent's record. */
+export function coverageProblems(parentId, entry, tree) {
+  const problems = [];
+  const node = tree.nodeById.get(parentId);
+  const where = `coverage ${parentId}`;
+  if (!node) return [`${where}: genitore sconosciuto`];
+  const measured = entry.represented != null || entry.total != null;
+  const lists = ['outsideChildIds', 'excludedChildIds', 'unmatchedChildIds'].flatMap((key) => entry[key] ?? []);
+  const expectReason = { not_applicable: true, unknown: true };
+  if (node.kind === 'branch') {
+    // An anonymous clade is by construction the union of its local children.
+    if (entry.status !== 'complete' || entry.reason !== 'local_clade' || measured || lists.length)
+      problems.push(`${where}: un clade anonimo è 'complete' per 'local_clade', senza numeri`);
+    return problems;
+  }
+  if (entry.reason === 'local_clade') problems.push(`${where}: 'local_clade' su un nodo nominato`);
+  if (expectReason[entry.status] && !entry.reason) problems.push(`${where}: stato ${entry.status} senza reason`);
+  if (entry.status === 'not_applicable' && (entry.reason !== 'infraspecific_children' || measured))
+    problems.push(`${where}: not_applicable è solo per figli infraspecifici, senza numeri`);
+  const needsNumbers =
+    entry.status === 'complete' ||
+    entry.status === 'partial' ||
+    (entry.status === 'unknown' && MEASURED_UNKNOWN.has(entry.reason));
+  if (needsNumbers !== (entry.represented != null && entry.total != null && entry.childRank != null))
+    problems.push(`${where}: represented, total e childRank vanno insieme e solo sugli stati misurati`);
+  if (measured) {
+    const { represented, total } = entry;
+    if (!(represented <= total)) problems.push(`${where}: represented > total`);
+    if ((entry.status === 'complete') !== (represented === total))
+      problems.push(`${where}: complete se e solo se represented = total`);
+    const unmatched = entry.unmatchedChildIds?.length ?? 0;
+    const couldComplete = represented + unmatched >= total;
+    if ((entry.status === 'partial' || entry.reason === 'unverified_species') && couldComplete)
+      problems.push(`${where}: ${entry.reason ?? entry.status} richiede represented + figli non abbinati < total`);
+    if (entry.reason === 'unmatched_children' && !(represented < total && couldComplete))
+      problems.push(`${where}: unmatched_children richiede che i figli non abbinati possano completare il conto`);
+    const missing = total - represented;
+    const examples = entry.missingExamples?.length ?? 0;
+    if (examples !== Math.min(MISSING_EXAMPLES, missing))
+      problems.push(`${where}: missingExamples devono essere min(${MISSING_EXAMPLES}, total − represented)`);
+    const ranks = entry.ranks ?? { [entry.childRank]: total };
+    const counts = Object.values(ranks);
+    if (counts.reduce((sum, n) => sum + n, 0) !== total) problems.push(`${where}: ranks non somma a total`);
+    if (entry.ranks && Object.keys(entry.ranks).length < 2) problems.push(`${where}: ranks solo se misti`);
+    if (ranks[entry.childRank] !== Math.max(...counts)) problems.push(`${where}: childRank non è il rango prevalente`);
+  } else if (entry.missingExamples || entry.ranks) problems.push(`${where}: esempi o ranghi senza numeri`);
+  const children = new Set(tree.children(parentId));
+  if (lists.some((id) => !children.has(id))) problems.push(`${where}: figli elencati che non sono figli del genitore`);
+  if (new Set(lists).size !== lists.length) problems.push(`${where}: un figlio in più elenchi`);
+  if (lists.length && !measured) problems.push(`${where}: elenchi di figli senza numeri`);
+  return problems;
+}
+
+/**
+ * The audit against the runtime file it describes: the runtime plans, verdicts and coverage are the audit's, slimmed;
+ * the root of an anonymous clade carries the clade's own evidence, and every stroke follows the full evidence.
+ */
+export function validateAudit(audit, runtime) {
+  const problems = [];
+  if (audit.runtimeContentSha256 !== runtime.contentSha256) problems.push('audit: runtimeContentSha256 diverso');
+  for (const [parentId, record] of Object.entries(runtime.parents)) {
+    const full = audit.parents?.[parentId];
+    if (!full?.root) {
+      problems.push(`audit: piano assente per ${parentId}`);
+      continue;
+    }
+    const slim = slimParent({ ...record, children: full.children, root: full.root });
+    if (!same(slim, record)) problems.push(`audit: il piano di ${parentId} non è quello del file di runtime`);
+    // A majority core holds a strict majority of its taxon's weight (never 0.5, as rounding could make it).
+    for (const [childId, child] of Object.entries(full.children))
+      for (const core of child.cores ?? [])
+        if (!(core.share > 0.5 && core.share <= 1)) problems.push(`audit: ${parentId}/${childId} quota ${core.share}`);
+    walkJunctions(full.root, (junction) => {
+      if (junction.stroke !== strokeOf(junction.status, junction.nestedMembers, junction.evidence))
+        problems.push(`audit: ${parentId}/${junction.id} tratto errato`);
+    });
+    if (record.parentKind === 'branch' && !same(full.root.evidence ?? null, audit.clades?.[parentId]?.evidence ?? null))
+      problems.push(`audit: ${parentId}: evidenze della radice diverse da quelle del clade`);
+  }
+  for (const [cladeId, verdict] of Object.entries(runtime.clades)) {
+    if (!audit.clades?.[cladeId] || !same(slimClade(audit.clades[cladeId]), verdict))
+      problems.push(`audit: il verdetto di ${cladeId} non è quello del file di runtime`);
+  }
+  for (const [parentId, entry] of Object.entries(runtime.coverage)) {
+    const { evidence, ...full } = audit.coverage?.[parentId] ?? {};
+    if (!same(full, entry)) problems.push(`audit: la copertura di ${parentId} non è quella del file di runtime`);
+    // Only the audit knows the sources: `unverified_species` when every missing unit is a species in name lists only,
+    // `partial` when at least one is not.
+    const allUnverified = evidence?.missing > 0 && evidence.unverifiedMissing === evidence.missing;
+    if (entry.reason === 'unverified_species' && !allUnverified)
+      problems.push(`audit: ${parentId}: unverified_species con mancanti che non sono specie solo nelle liste`);
+    if (entry.status === 'partial' && allUnverified)
+      problems.push(`audit: ${parentId}: partial con mancanti che sono tutti specie solo nelle liste`);
+  }
+  const extra = Object.keys(audit.coverage ?? {}).filter((id) => !Object.hasOwn(runtime.coverage, id));
+  if (extra.length) problems.push(`audit: copertura di genitori assenti dal file di runtime: ${extra.join(', ')}`);
+  return problems;
+}
 
 // ---------- rendering and diffs ----------
 
 /** Renders a parent plan in the plan notation (parsed back by `plan-notation.mjs`). */
-export function renderPlan(record, tree, clades) {
+export function renderPlan(record, tree) {
   const children = record.children;
   const name = (id) => displayName(tree, id);
   const contesting = (evidence) =>
@@ -861,27 +1094,32 @@ export function renderPlan(record, tree, clades) {
       return `${name(arm.childId)}${mark}`;
     }
     const [open, close] = arm.shape === 'rake' ? ['{', '}'] : ['(', ')'];
-    let evidence = arm.evidence;
-    if (arm.id === 'root' && record.parentKind === 'branch') evidence = clades?.[record.parentId]?.evidence ?? evidence;
     return `${open}${arm.arms.map(render).join(', ')}${close}${arm.stroke === 'dashed' ? '~' : ''}[${arm.status}${
-      arm.status === 'contested' ? contesting(evidence) : ''
+      arm.status === 'contested' ? contesting(arm.evidence) : ''
     }]`;
   };
   return `${name(record.parentId)} = ${render(record.root)}`;
 }
 
-/** Per-parent and per-clade differences between two runtime files. */
+/** One line for a coverage record: `partial 3/9 family`, `unknown (no_ott_mapping)`. */
+export function renderCoverage(entry) {
+  if (!entry) return '—';
+  const numbers = entry.total != null ? ` ${entry.represented}/${entry.total} ${entry.childRank}` : '';
+  return `${entry.status}${numbers}${entry.reason ? ` (${entry.reason})` : ''}`;
+}
+
+/** Per-parent, per-clade and per-coverage differences between two runtime files. */
 export function diffOutputs(previous, next, tree) {
   const lines = [];
   const ids = sortedUnique([...Object.keys(previous?.parents ?? {}), ...Object.keys(next?.parents ?? {})]);
   for (const id of ids) {
     const a = previous?.parents?.[id];
     const b = next?.parents?.[id];
-    if (a && b && canonicalJson(a) === canonicalJson(b)) continue;
+    if (a && b && same(a, b)) continue;
     lines.push(`genitore ${id}:`);
-    lines.push(`  prima: ${a ? renderPlan(a, tree, previous.clades) : '—'}`);
-    lines.push(`  dopo:  ${b ? renderPlan(b, tree, next.clades) : '—'}`);
-    if (a && b && renderPlan(a, tree, previous.clades) === renderPlan(b, tree, next.clades)) {
+    lines.push(`  prima: ${a ? renderPlan(a, tree) : '—'}`);
+    lines.push(`  dopo:  ${b ? renderPlan(b, tree) : '—'}`);
+    if (a && b && renderPlan(a, tree) === renderPlan(b, tree)) {
       lines.push('  (stessa topologia; cambiano evidenze o metadati)');
     }
   }
@@ -889,10 +1127,18 @@ export function diffOutputs(previous, next, tree) {
   for (const id of cladeIds) {
     const a = previous?.clades?.[id];
     const b = next?.clades?.[id];
-    if (a && b && canonicalJson(a) === canonicalJson(b)) continue;
+    if (a && b && same(a, b)) continue;
     lines.push(
-      `clade ${id}: ${a?.status ?? '—'} → ${b?.status ?? '—'}${a && b && a.status === b.status ? ' (evidenze diverse)' : ''}`
+      `clade ${id}: ${a?.status ?? '—'} → ${b?.status ?? '—'}${a && b && a.status === b.status ? ' (dettagli diversi)' : ''}`
     );
+  }
+  const coverageIds = sortedUnique([...Object.keys(previous?.coverage ?? {}), ...Object.keys(next?.coverage ?? {})]);
+  for (const id of coverageIds) {
+    const a = previous?.coverage?.[id];
+    const b = next?.coverage?.[id];
+    if (a && b && same(a, b)) continue;
+    const text = `copertura ${id} (${displayName(tree, id)}): ${renderCoverage(a)} → ${renderCoverage(b)}`;
+    lines.push(a && b && renderCoverage(a) === renderCoverage(b) ? `${text} (esempi o elenchi diversi)` : text);
   }
   for (const key of [
     'schemaVersion',
@@ -907,7 +1153,7 @@ export function diffOutputs(previous, next, tree) {
   ]) {
     const a = key === 'provider' ? withoutRecordedOn(previous)?.provider : previous?.[key];
     const b = key === 'provider' ? withoutRecordedOn(next)?.provider : next?.[key];
-    if (canonicalJson(a ?? null) !== canonicalJson(b ?? null)) lines.push(`campo ${key} diverso`);
+    if (!same(a ?? null, b ?? null)) lines.push(`campo ${key} diverso`);
   }
   return lines;
 }

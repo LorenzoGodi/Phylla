@@ -47,6 +47,7 @@ const sortedKeys = (object) => Object.keys(object ?? {}).sort(compareCodeUnits);
 const isObject = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string';
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+const isFlag = (value) => typeof value === 'boolean';
 const optional = (value, test) => value == null || test(value);
 /** Throws the error `api` reads as a refused answer unless `ok`. */
 const demand = (ok, endpoint, reason, method = 'POST') => {
@@ -111,6 +112,34 @@ export const shapes = {
         `un figlio di ott${body.ott_id} senza ott_id intero`
       );
     }
+  },
+  /**
+   * `taxon_info` with `include_lineage` (the coverage stage): the lineage is required, and so are the children when
+   * they were asked for; every taxon in them needs an integer id, and its name, rank, flags, sources and suppression
+   * are checked when present.
+   */
+  taxonNode(body, { children }) {
+    shapes.taxonInfo(body);
+    const where = 'taxonomy/taxon_info';
+    demand(optional(body.name, isText) && optional(body.rank, isText), where, 'name o rank non testuali');
+    demand(optional(body.is_suppressed_from_synth, isFlag), where, 'is_suppressed_from_synth non è un booleano');
+    demand(Array.isArray(body.lineage), where, 'lineage non è un array');
+    if (children) demand(Array.isArray(body.children), where, 'children non è un array');
+    const texts = (list) => Array.isArray(list) && list.every(isText);
+    const taxonShape = (taxon, what) =>
+      demand(
+        isObject(taxon) &&
+          Number.isSafeInteger(taxon.ott_id) &&
+          optional(taxon.name, isText) &&
+          optional(taxon.rank, isText) &&
+          optional(taxon.flags, texts) &&
+          optional(taxon.tax_sources, texts) &&
+          optional(taxon.is_suppressed_from_synth, isFlag),
+        where,
+        `${what} di ott${body.ott_id} senza ott_id intero o con name, rank, flags, tax_sources o soppressione non validi`
+      );
+    for (const ancestor of body.lineage) taxonShape(ancestor, 'un antenato');
+    for (const child of body.children ?? []) taxonShape(child, 'un figlio');
   },
   inducedSubtree(body) {
     demand(isObject(body), 'tree_of_life/induced_subtree', 'risposta non è un oggetto');
@@ -228,6 +257,29 @@ export const projections = {
       }))
     };
   },
+  /**
+   * `taxon_info` with the lineage (the coverage stage): the taxon, its ancestors from the parent up and, when asked
+   * for, its children, each with the rank and flags that decide whether it counts and the names of its taxonomic
+   * sources (`ncbi`, `gbif`…, without the ids): a child known only to name lists does not count above species rank,
+   * and as a species it cannot prove a genus partial. `flags` and `is_suppressed_from_synth` are left out when empty
+   * or false, so the long species lists stay compact in the recording.
+   */
+  taxonNode: (body, { children = false } = {}) => {
+    shapes.taxonNode(body, { children });
+    const taxonOf = (taxon) => {
+      const out = { ott_id: taxon.ott_id, name: taxon.name ?? null, rank: taxon.rank ?? null };
+      if (taxon.flags?.length) out.flags = [...taxon.flags];
+      if (taxon.is_suppressed_from_synth === true) out.is_suppressed_from_synth = true;
+      return out;
+    };
+    const childOf = (taxon) => ({
+      ...taxonOf(taxon),
+      sources: [...new Set((taxon.tax_sources ?? []).map((source) => source.split(':')[0]))].sort(compareCodeUnits)
+    });
+    const out = { ...taxonOf(body), source: body.source ?? null, lineage: body.lineage.map(taxonOf) };
+    if (children) out.children = body.children.map(childOf);
+    return out;
+  },
   /** Slim `node_info` element for the members of a core: synth state, tips and whether a source tree places it. */
   nodeStatusElement: (element) => {
     shapes.nodeInfoElement(element);
@@ -296,7 +348,7 @@ export function createClient({
   cache = null,
   recorder = null,
   synthId,
-  budget = { maxRequests: 2500, maxBytes: 250_000_000 },
+  budget = { maxRequests: 3000, maxBytes: 250_000_000 },
   concurrency = 2,
   minIntervalMs = 100,
   timeouts = { api: 60_000, files: 300_000 },
@@ -549,12 +601,19 @@ export function createClient({
     nodeInfo: (ids) => nodeInfoAs(ids, projections.nodeInfoElement),
     /** `node_info` reduced to `nodeStatusElement` (the members of a core, the tips of its spine). */
     nodeStatus: (ids) => nodeInfoAs(ids, projections.nodeStatusElement, 'status'),
-    async taxonInfo(ottId, { children = false } = {}) {
+    /**
+     * `taxon_info` of one taxon. With `lineage` (the coverage stage) the answer also carries the ancestors, and the
+     * projection keeps the rank and flags of the taxon, its ancestors and its children (`projections.taxonNode`);
+     * without it the body and the projection are those the cores have always used.
+     */
+    async taxonInfo(ottId, { children = false, lineage = false } = {}) {
+      const body = { ott_id: ottId, include_children: children };
+      if (lineage) body.include_lineage = true;
       const projection = await api(
         'taxon_info',
         '/taxonomy/taxon_info',
-        { ott_id: ottId, include_children: children },
-        projections.taxonInfo
+        body,
+        lineage ? (answer) => projections.taxonNode(answer, { children }) : projections.taxonInfo
       );
       checkTaxonomy(projection.source, `taxon_info ${ottId}`);
       return projection;

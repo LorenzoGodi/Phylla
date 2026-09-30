@@ -1,4 +1,5 @@
-// Verifies against the Open Tree synthetic tree how every group of local children splits, and writes
+// Verifies against the Open Tree synthetic tree how every group of local children splits, measures against the Open
+// Tree Taxonomy how much of each parent's children the poster shows (coverage), and writes
 // src/data/branch-support.json (runtime), data/opentree/branch-support.audit.json (audit) and the recording used
 // for offline replay. See README («Ordine dei rami»).
 //
@@ -17,6 +18,8 @@ import {
   recordingHashOf,
   RECORDING_FORMAT,
   serializeRecording,
+  serializeRuntime,
+  validateAudit,
   validateRuntime,
   withoutRecordedOn
 } from './lib/branch-support-output.mjs';
@@ -35,7 +38,7 @@ export const DEFAULTS = Object.freeze({
   recording: null,
   resume: true,
   concurrency: 2,
-  maxRequests: 2500,
+  maxRequests: 3000,
   maxBytes: 250_000_000,
   tier2: 'on'
 });
@@ -244,7 +247,7 @@ export async function main(input = {}) {
         : buildRecording(result, { entries: recorder.entries(), recordedOn, requests });
     const runtime = buildRuntime(result, { recordedOn, recordingSha256: recordingHashOf(recordingOut) });
     const audit = buildAudit(result, runtime, { requests });
-    const problems = validateRuntime(runtime, result.tree);
+    const problems = [...validateRuntime(runtime, result.tree), ...validateAudit(audit, runtime)];
     if (problems.length) throw new PipelineError(`Il file generato non è valido:\n  ${problems.join('\n  ')}`, 1);
 
     const previous = existsSync(paths.runtime) ? readJson(paths.runtime) : null;
@@ -265,7 +268,7 @@ export async function main(input = {}) {
         if (previous && previous.contentSha256 !== runtime.contentSha256) {
           log(`  contentSha256 salvato ${previous.contentSha256}, ricalcolato ${runtime.contentSha256}`);
         }
-        for (const line of diff.length ? diff : ['  (differenza fuori da genitori e cladi)']) log(line);
+        for (const line of diff.length ? diff : ['  (differenza fuori da genitori, cladi e copertura)']) log(line);
       }
       if (!auditSame) log('  il file di audit differisce');
       return { exitCode: 1, runtime, audit, recording: recordingOut, diff };
@@ -274,7 +277,7 @@ export async function main(input = {}) {
     if (options.tier2 === 'off') log('--tier2=off: esecuzione solo diagnostica, nessun file scritto.');
     else if (options.write !== false) {
       const files = [
-        [paths.runtime, pretty(runtime)],
+        [paths.runtime, serializeRuntime(runtime)],
         [paths.audit, pretty(audit)]
       ];
       if (options.mode === 'record') files.push([paths.recording, serializeRecording(recordingOut)]);
@@ -317,6 +320,7 @@ function summaryOf(runtime, client, elapsedMs) {
     `  snodi interni: ${list(counts.innerJunctionStatuses)}`,
     `  cladi anonimi: ${list(counts.cladeStatuses)}`,
     `  figli: ${list(counts.children)}`,
+    `  copertura: ${list(counts.coverage)}`,
     `  richieste ${requests} (di rete ${network}), ${(elapsedMs / 1000).toFixed(1)} s`
   ].join('\n');
 }

@@ -356,6 +356,34 @@ describe('client Open Tree', () => {
       (taxon) => expect(taxon.children.map((child) => child.ott_id)).toEqual([2])
     ],
     [
+      'taxonomy/taxon_info (con lignaggio)',
+      (client) => client.taxonInfo(1, { children: true, lineage: true }),
+      { ott_id: 1, children: [{ ott_id: 2, name: 'Pinus sylvestris' }] },
+      { ott_id: 1, lineage: [{ ott_id: 9 }], children: [{ ott_id: 2, name: 'Pinus sylvestris', rank: 'species' }] },
+      (taxon) => expect(taxon.lineage.map((ancestor) => ancestor.ott_id)).toEqual([9])
+    ],
+    [
+      'taxonomy/taxon_info (figli senza forma)',
+      (client) => client.taxonInfo(1, { children: true, lineage: true }),
+      { ott_id: 1, lineage: [], children: [{ ott_id: 2, flags: 'extinct' }] },
+      { ott_id: 1, lineage: [], children: [{ ott_id: 2, flags: ['extinct'] }] },
+      (taxon) => expect(taxon.children[0].flags).toEqual(['extinct'])
+    ],
+    [
+      'taxonomy/taxon_info (soppressione non booleana)',
+      (client) => client.taxonInfo(1, { children: true, lineage: true }),
+      { ott_id: 1, lineage: [], children: [{ ott_id: 2, is_suppressed_from_synth: 'true' }] },
+      { ott_id: 1, lineage: [], children: [{ ott_id: 2, is_suppressed_from_synth: true }] },
+      (taxon) => expect(taxon.children[0].is_suppressed_from_synth).toBe(true)
+    ],
+    [
+      'taxonomy/taxon_info (figli chiesti e assenti)',
+      (client) => client.taxonInfo(1, { children: true, lineage: true }),
+      { ott_id: 1, lineage: [] },
+      { ott_id: 1, lineage: [], children: [] },
+      (taxon) => expect(taxon.children).toEqual([])
+    ],
+    [
       'tree_of_life/induced_subtree',
       (client) => client.inducedSubtree(['ott1', 'ott2']),
       { newick: '(ott1,ott2)mrcaott1ott2' },
@@ -404,6 +432,70 @@ describe('client Open Tree', () => {
     expect(await client.taxonInfo(1)).toMatchObject({ ott_id: 1, flags: [], children: [] });
     expect(await client.findStudy('ot_1')).toBeNull();
     expect(await client.about()).toMatchObject({ filteredFlags: [], numSourceTrees: undefined });
+  });
+
+  it('taxon_info con il lignaggio: il corpo lo chiede, la proiezione tiene rango, flag e fonti dei figli', async () => {
+    const answer = {
+      ott_id: 1,
+      name: 'Pinus',
+      rank: 'genus',
+      flags: [],
+      is_suppressed_from_synth: false,
+      source: 'ott3.7draft3',
+      synonyms: ['Strobus'],
+      lineage: [{ ott_id: 9, name: 'Pinaceae', rank: 'family', flags: ['sibling_higher'], unique_name: 'Pinaceae' }],
+      children: [
+        { ott_id: 2, name: 'Pinus sylvestris', rank: 'species', flags: [], tax_sources: ['ncbi:1', 'gbif:2'] },
+        {
+          ott_id: 3,
+          name: 'Pinus subg. Strobus',
+          rank: 'subgenus',
+          flags: ['incertae_sedis_inherited'],
+          is_suppressed_from_synth: true,
+          tax_sources: ['ncbi:1', 'gbif:2', 'gbif:3']
+        }
+      ]
+    };
+    const transport = fakeTransport([
+      { status: 200, body: answer },
+      { status: 200, body: { ott_id: 1, children: [] } }
+    ]);
+    const recorder = createRecorder();
+    const client = makeClient(transport, { recorder });
+    client.setPin(PIN);
+    expect(await client.taxonInfo(1, { children: true, lineage: true })).toEqual({
+      ott_id: 1,
+      name: 'Pinus',
+      rank: 'genus',
+      source: 'ott3.7draft3',
+      lineage: [{ ott_id: 9, name: 'Pinaceae', rank: 'family', flags: ['sibling_higher'] }],
+      // The names of the sources, without ids; empty flags and false are left out.
+      children: [
+        { ott_id: 2, name: 'Pinus sylvestris', rank: 'species', sources: ['gbif', 'ncbi'] },
+        {
+          ott_id: 3,
+          name: 'Pinus subg. Strobus',
+          rank: 'subgenus',
+          flags: ['incertae_sedis_inherited'],
+          is_suppressed_from_synth: true,
+          sources: ['gbif', 'ncbi']
+        }
+      ]
+    });
+    // Without the lineage the body is the one the cores have always sent, so their recorded keys do not change.
+    await client.taxonInfo(1, { children: true });
+    expect(transport.calls.map((call) => call.body)).toEqual([
+      { ott_id: 1, include_children: true, include_lineage: true },
+      { ott_id: 1, include_children: true }
+    ]);
+    expect(recorder.entries().map((entry) => entry.body)).toContainEqual({ ott_id: 1, include_children: true });
+  });
+
+  it('taxon_info con il lignaggio: una tassonomia diversa dal pin porta all’uscita 4', async () => {
+    const transport = fakeTransport([{ status: 200, body: { ott_id: 1, source: 'ott3.6', lineage: [] } }]);
+    const client = makeClient(transport);
+    client.setPin(PIN);
+    await expect(client.taxonInfo(1, { lineage: true })).rejects.toBeInstanceOf(PinMismatchError);
   });
 
   it('una voce di cache non valida lasciata da una versione precedente viene riscaricata e sostituita', async () => {

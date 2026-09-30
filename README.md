@@ -72,7 +72,9 @@ intatta e il conflitto viene registrato nei metadati locali.
 `src/data/branch-support.json` registra come si dividono i figli di ciascuno
 degli 86 nodi con almeno due figli secondo l'albero sintetico di **Open Tree of
 Life opentree16.1 / ott3.7draft3**, insieme al verdetto sui 32 cladi anonimi
-ereditati. Ogni figlio è rappresentato nel sintetico dai taxa nominati del
+ereditati e, per ciascuno dei 249 nodi con almeno un figlio, a quanta parte dei
+suoi figli nella tassonomia di Open Tree mostra il poster (la copertura,
+descritta più sotto). Ogni figlio è rappresentato nel sintetico dai taxa nominati del
 proprio sottoalbero che il sintetico colloca, non dal solo identificatore OTT:
 
 - un taxon che nel sintetico non è monofiletico (rotto) è rappresentato dal suo
@@ -174,12 +176,115 @@ figli annidati e, per un raggruppamento contestato, dal conto degli studi;
 `shape` soltanto dal numero di bracci (pettine da tre in su), quindi un pettine
 può essere tratteggiato se il suo stato non è continuo.
 
-La copertura del child-set (`branchCoverage` nella revisione scientifica) resta
-un'informazione separata e non entra in questo file; `children[*].anchoring`
-conta soltanto le foglie locali di un figlio che hanno un'ancora nel
-sintetico. La tela non legge ancora il file: l'integrazione con il disegno
+### Copertura dei figli
+
+Per ogni nodo con almeno un figlio il file misura anche se il poster ne mostra
+tutti i membri: confronta i figli locali con i figli del taxon nella tassonomia
+di Open Tree (`taxonomy/taxon_info` con figli e lignaggio). Un figlio OTT è
+rappresentato se contiene almeno un nodo nominato del sottoalbero di un figlio
+locale; un clade anonimo conta con i suoi discendenti nominati, un ordine vuoto
+in OTT con la sua famiglia tipo (Vahliales → Vahliaceae, come per le ancore).
+
+Non contano i figli OTT segnati `barren`, `environmental`, `extinct`,
+`extinct_inherited`, `hidden`, `hybrid`, `inconsistent`, `infraspecific`,
+`merged`, `not_otu`, `unplaced`, `viral` o `was_container`, quelli esclusi
+dalla sintesi (`is_suppressed_from_synth`, che in questa release copre anche
+`major_rank_conflict`), i terminali senza rango, i nomi di esemplari (`sp.`,
+`aff.`, `environmental sample`, `hybr`) o con la barra (miscugli, incroci e
+identificazioni alternative: `Solanum nigrum/americanum`) e, sopra la specie, i
+taxa che la sintesi pota o lascia senza punte e quelli che OTT conosce soltanto
+dalle liste di nomi (GBIF, IRMNG, WoRMS), senza NCBI né una fonte curata come la
+classificazione delle Lamiales (`study713`, che dà Core_Lamiales e Mazoideae):
+famiglie e generi fossili che OTT non segna come estinti (Karkeniaceae fra le
+Ginkgoales, Laricopsis fra le Pinaceae), notogeneri e sinonimi (Sorbopyrus,
+Roulinia), insetti schedati sotto la pianta ospite (Scythris fra le Malvaceae)
+e i generi che GBIF lascia nella famiglia accanto alle sottofamiglie che li
+contengono (82 nelle Orchidaceae, che ora contano soltanto le 5 sottofamiglie).
+Il prezzo è qualche genere vivente che NCBI non ha (Triceratella e Tapheocarpa
+fra le Commelinaceae): un totale di generi può essere un po' basso.
+
+`incertae_sedis` e `incertae_sedis_inherited`, invece, non escludono, benché
+fossero nell'elenco di partenza: OTT colloca un figlio `incertae_sedis` nel
+genitore senza sapere dove al suo interno, quindi è uno dei suoi membri.
+Potentilla, Ivesia, Horkelia e Horkeliella stanno nelle Potentilleae fuori da
+ogni sottotribù, perché NCBI non ne dà una, e Rosa, Rubus e Filipendula nelle
+Rosoideae fuori da ogni tribù: escluderli rendeva complete le Potentilleae con
+la sola Fragaria. `incertae_sedis_inherited` dice solo che un antenato è
+incertae sedis (tutte le specie di Rosa), mentre `extinct_inherited` esclude,
+perché OTT lo dà anche a fossili dentro gruppi viventi (Annulites fra le
+Orchidaceae); `sibling_higher` descrive la classificazione, non il taxon.
+
+Un figlio OTT senza rango che la tela non disegna (Core_Lamiales, il clade BOP
+delle Poaceae) o che contiene due figli locali senza essere uno di loro è
+sostituito dai suoi figli: così Lamiales mostra 2 figli su 24 (23 famiglie e una
+tribù), non 2 su 5. Un clade nominato che la mappatura dei nomi non trova in
+OTT (`lamiidi`, `Gimnosperme`) è il taxon OTT più basso che ne contiene i
+membri, purché non contenga altri nodi del poster: le lamiidi sono le `lamiids`
+e le gimnosperme le `Acrogymnospermae`, mentre restano senza taxon `rosidi`,
+perché le `rosids` di OTT non comprendono Vitales, ed `eudicotiledoni`, perché
+Ranunculales, Proteales, Trochodendrales e Buxales stanno in OTT direttamente
+nelle Mesangiospermae, fuori dalle `eudicotyledons`.
+
+Ogni voce di `coverage` ha uno di quattro stati:
+
+- `complete`: sono rappresentati tutti i figli OTT che contano
+  (`represented` = `total`); un clade anonimo lo è per costruzione
+  (`reason: "local_clade"`), perché è l'unione dei suoi figli locali;
+- `partial`: ne manca almeno uno, anche contando come presenti i figli locali
+  senza un taxon OTT proprio (`unmatchedChildIds`), e fra i mancanti c'è un
+  taxon sopra la specie o una specie nota anche fuori dalle liste di nomi;
+- `not_applicable`: i figli sono sottospecie o cultivar;
+- `unknown`: il nodo non ha un taxon OTT utilizzabile, il suo taxon non ha
+  figli che contano (Pinopsida, Ginkgoopsida e Gnetopsida di OTT sono
+  contenitori fossili o fusi), i figli senza taxon potrebbero completare il
+  conto (`unmatched_children`) oppure mancano soltanto specie note unicamente
+  alle liste di nomi (`unverified_species`). A livello di specie la tassonomia
+  non distingue un fossile o un sinonimo da una specie vivente mai sequenziata,
+  quindi quel conto non basta né a dire parziale un genere né a dirlo completo:
+  è il caso di Ginkgo (103 delle 104 specie sono fossili noti soltanto a GBIF)
+  e di Carica (cinque nomi di GBIF accanto a Carica papaya). `reason` dice quale
+  caso; con `unmatched_children` e `unverified_species` restano i numeri.
+
+Con i numeri vengono il rango prevalente dei figli OTT (`childRank`) e, se sono
+misti, il conto per rango (`ranks`, da mostrare nell'Inspector: le Rosoideae
+contano 3 tribù e 3 generi), fino a cinque figli mancanti (`missingExamples`:
+prima i taxa sopra la specie, i più grandi per punte nel sintetico, poi le
+specie, prima quelle note anche fuori dalle liste di nomi) e i figli locali che
+OTT colloca fuori dal nodo (`outsideChildIds`: Lathyrus oleraceus, che per OTT è
+Pisum sativum) o solo fra figli che non contano (`excludedChildIds`: Fragaria ×
+ananassa, un ibrido). I conti seguono la tassonomia di Open Tree, non APG IV
+(Vitales 1 di 2 perché OTT tiene separate le Leeaceae, Asparagales 5 di 16
+perché tiene le Hyacinthaceae come famiglia), e l'Inspector dovrà dirlo; fra le
+specie i totali sono per eccesso, perché comprendono varianti ortografiche,
+sinonimi e fossili che OTT non segna. Con opentree16.1 / ott3.7draft3
+risultano 55 nodi completi (32 cladi anonimi), 168 parziali, 4 non applicabili
+e 22 sconosciuti. La tela disegnerà un segno discreto soltanto sui nodi
+`partial` e l'Inspector ne mostrerà i numeri; la copertura non tocca tratto e
+forma. La catena di Ginkgo resta senza segno: Ginkgoaceae e Ginkgoales sono
+complete, Ginkgo è `unknown`. `branchCoverage` della revisione scientifica resta
+com'è e non entra nel file.
+
+### File di runtime e audit
+
+Il file di runtime porta soltanto ciò che l'app legge (circa 100 KB, un record
+per riga): per ogni nodo con più figli i bracci con stato, tratto, forma,
+figli annidati, irrisolti o non collocabili e gli studi distinti a favore e
+contro (più `unsampledUnits`, che la regola del tratto legge), e l'integrità di
+ogni figlio; la copertura; per ogni clade anonimo lo stato e, se il sintetico
+lo contraddice, il raggruppamento che propone; per ogni studio citato
+etichetta, anno, DOI e link. Tutto il resto sta nell'audit
+`data/opentree/branch-support.audit.json`: alberi sorgente e testimoni, nodi del
+sintetico, ancore, nuclei e famiglie tipo (`children[*].anchoring` conta le
+foglie locali di un figlio che hanno un'ancora), conteggi degli alberi
+candidati, riferimenti bibliografici completi e le prove della copertura (taxon
+OTT, figli esclusi per motivo, gruppi espansi, posizione di ogni figlio, fonti
+dei mancanti più grandi e quanti mancanti sono specie note soltanto alle liste
+di nomi). Il controllo verifica anche che il file di runtime sia la riduzione
+esatta dell'audit. La tela non legge ancora il file: l'integrazione con il disegno
 arriverà in un passo successivo, e sostituirà le risoluzioni scritte a mano in
 `src/scientific-resolutions.ts` invece di affiancarle.
+
+### Rigenerazione e controllo
 
 Per rigenerarlo interrogando l'API di Open Tree (la release deve coincidere con
 quella della revisione scientifica) e poi ricontrollarlo senza rete:
@@ -192,8 +297,11 @@ pnpm check:branch-support
 Il primo comando scrive tutti insieme, o nessuno, il file di runtime, l'audit
 `data/opentree/branch-support.audit.json` e la registrazione
 `data/opentree/opentree16.1+ott3.7draft3.recording.json` (una riga per
-richiesta); a freddo fa circa 1.700 richieste e scarica circa 100 MB in una decina di
-minuti, soprattutto per i nuclei dei taxa rotti. Le
+richiesta); a freddo fa circa 2.050 richieste distinte e scarica circa 115 MB
+in una decina di minuti, soprattutto per i nuclei dei taxa rotti e per la
+copertura. Con `--no-resume` le chiamate diventano circa 2.420, perché la cache
+non viene riletta nemmeno per le risposte della stessa esecuzione; il limite
+predefinito di `--max-requests` è 3.000. Le
 risposte accettate restano in `.cache/opentree/` (esclusa da git) per
 riprendere un'esecuzione interrotta: una risposta non valida (una pagina HTML
 con stato 200, o una forma a cui manca un campo che la pipeline legge) non
@@ -207,8 +315,8 @@ l'albero e le affermazioni che ne perdono la verifica, riportato anche in
 ancora come contrario, non verificato (`tier2: "unavailable"`); dove lo indica
 a sostegno, il sostegno si perde. Con opentree16.1 tutti i 55 alberi citati
 sono disponibili. Il secondo comando ripete la pipeline
-sulla sola registrazione e fallisce con un diff per genitore se i file salvati
-non coincidono. La registrazione conserva le risposte dell'API come proiezioni
+sulla sola registrazione e fallisce con un diff per genitore, clade e copertura
+se i file salvati non coincidono. La registrazione conserva le risposte dell'API come proiezioni
 e gli alberi sorgente del Tier 2 già proiettati sulle ancore (`sourceTrees`:
 newick ridotto, punte scartate), quindi il controllo non ripete download,
 filtro delle copie ripetute, mappatura delle punte e proiezione; quelle parti
