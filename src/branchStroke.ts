@@ -46,3 +46,13 @@ export function branchDasharray(length: number): string {
   const gap = `calc((${BRANCH_DASH.off} + var(--edge-w)) * ${unit})`;
   return `${halfDash} ${gap} ${halfDash} 0`;
 }
+
+/**
+ * The coverage mark (see coverageMarks in relayout.ts): a column of dots below
+ * where a parent's branches leave, saying the group has more members than the
+ * poster shows. In on-screen px at zoom 1, scaled like the strokes (--edge-k):
+ * the dots' radius and pitch, the first dot's centre below the branch it hangs
+ * from (clear of that branch's stroke and round cap), and, for a lone child's
+ * branch, the dots' distance from the parent card.
+ */
+export const COVERAGE_DOTS = { radius: 1.1, pitch: 3.5, first: 3.6, gutter: 6 } as const;

@@ -1,11 +1,20 @@
 import type { Node } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { buildVisualCladogram, calculateCladogramGeometry, layoutMetricsFor } from './cladogram';
+import { BRANCH_SUPPORT } from './branchSupport';
+import { COVERAGE_DOTS } from './branchStroke';
+import {
+  buildVisualCladogram,
+  calculateCladogramGeometry,
+  layoutMetricsFor,
+  type VisualCladogram,
+  type VisualNode
+} from './cladogram';
 import { seed } from './db';
 import { visibleTree } from './domain';
-import { cladogramEdgePath } from './edgePath';
+import { cladogramEdgePath, cladogramEdgePoints } from './edgePath';
 import { carryMeasurements, drawnTree, movedBranches, type DrawnBranch } from './relayout';
 import type { NodeAppearance, ScientificNode } from './types';
+import { edgeScaleFor, LOD_NEAR_ZOOM, LONE_COVERAGE_EDGE_SCALE } from './viewport';
 
 const card = (id: string, width: number, height = 36): Node => ({
   id,
@@ -254,16 +263,300 @@ describe('bracci di un rastrello', () => {
       ] as const) {
         const arms = armsOf(`visual-split:${idOf(name)}:root`);
         expect(arms, `${appearance} · ${name}`).toHaveLength(count);
+        // The lowest arm too, when the bar goes on into a coverage mark (both are partial).
+        expect(BRANCH_SUPPORT.coverage[idOf(name)].status).toBe('partial');
         expect(
           arms.map((arm) => arm.innerArm),
           `${appearance} · ${name}`
-        ).toEqual(arms.map((_, index) => index > 0 && index < count - 1));
+        ).toEqual(arms.map((_, index) => index > 0));
         // One bar: every arm leaves the same point.
         expect(new Set(arms.map((arm) => `${arm.anchors.sx},${arm.anchors.sy}`)).size).toBe(1);
       }
+      // A fork of two has an inner arm only below a coverage mark: its lowest.
       const forks = visual.nodes.filter((node) => node.visualShape === 'fork');
       expect(forks.length).toBeGreaterThan(100);
-      expect(forks.flatMap((node) => armsOf(node.id)).some((arm) => arm.innerArm)).toBe(false);
+      for (const node of forks) {
+        expect(
+          armsOf(node.id).map((arm) => arm.innerArm),
+          node.id
+        ).toEqual([false, node.visualCoverage === 'partial']);
+      }
     }
+  });
+});
+
+describe('segni di copertura', () => {
+  const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+  const layoutOf = (visual: VisualCladogram, appearance: NodeAppearance) =>
+    calculateCladogramGeometry({ appearance, nodes: visual.nodes, placements: visual.placements, ranks: seed.ranks });
+  const full = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter: null });
+
+  it('segna ogni gruppo parziale sotto la barra della sua biforcazione o sotto il ramo del figlio solo', () => {
+    const visual = buildVisualCladogram(full.nodes, full.placements, full);
+    const partial = Object.entries(BRANCH_SUPPORT.coverage)
+      .filter(([, coverage]) => coverage.status === 'partial')
+      .map(([parentId]) => parentId)
+      .sort();
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = layoutOf(visual, appearance);
+      const drawn = drawnTree(visual.nodes, visual.placements, layout);
+      const marks = [...drawn.coverageMarks];
+      // One per partial parent, whatever its other statuses: complete, unknown and not applicable have none.
+      expect(marks.map(([, mark]) => mark.parentId).sort(), appearance).toEqual(partial);
+      expect(
+        marks.filter(([, mark]) => !mark.lone),
+        appearance
+      ).toHaveLength(29);
+      for (const [edgeId, mark] of marks) {
+        const branch = drawn.branches.get(edgeId)!;
+        const label = `${appearance} · ${mark.parentId}`;
+        if (!mark.lone) {
+          // Under the lowest arm of the parent's own root junction, on its bar, which meets that arm in a T.
+          const arms = [...drawn.branches.values()].filter((arm) => arm.parentId === branch.parentId);
+          expect(branch.parentId, label).toBe(
+            seed.nodes.find((node) => node.id === mark.parentId)!.kind === 'branch'
+              ? mark.parentId
+              : `visual-split:${mark.parentId}:root`
+          );
+          expect(branch.anchors.ty, label).toBe(Math.max(...arms.map((arm) => arm.anchors.ty)));
+          expect([mark.x, mark.y, mark.dx], label).toEqual([branch.anchors.sx, branch.anchors.ty, 0]);
+          expect(branch.innerArm, label).toBe(true);
+          continue;
+        }
+        // Below the parent card's only branch, which runs straight to a card: in the lane just before that card.
+        expect(branch.parentId, label).toBe(mark.parentId);
+        expect(branch.anchors.ty, label).toBe(branch.anchors.sy);
+        expect([mark.y, mark.dx], label).toEqual([branch.anchors.sy, 0]);
+        expect(mark.x, label).toBe(branch.anchors.tx - layout.metrics.bandPadding - layout.metrics.corridorMargin);
+        expect(mark.x, label).toBeGreaterThan(branch.anchors.sx);
+      }
+    }
+  });
+
+  // Synthetic trees, compact: cards 148 wide, placed by hand.
+  const metrics = layoutMetricsFor('compact');
+  const node = (id: string, extra: Partial<VisualNode> = {}): VisualNode => ({
+    ...seed.nodes[0],
+    id,
+    canonicalName: id,
+    ...extra
+  });
+  const at = (x: number, y: number) => ({ x, y });
+
+  it('lascia ogni segno del poster lontano da altro inchiostro', () => {
+    const visual = buildVisualCladogram(full.nodes, full.placements, full);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = layoutOf(visual, appearance);
+      const drawn = drawnTree(visual.nodes, visual.placements, layout);
+      // Nearest distance from each drawn dot to the branches of other nodes and to the cards.
+      const nodeById = new Map(visual.nodes.map((node) => [node.id, node]));
+      for (const [edgeId, mark] of drawn.coverageMarks) {
+        const k = mark.lone ? LONE_COVERAGE_EDGE_SCALE : edgeScaleFor(LOD_NEAR_ZOOM);
+        const source = drawn.branches.get(edgeId)!.parentId;
+        const dots = Array.from({ length: mark.dots }, (_, index) => [
+          mark.x + mark.dx * k,
+          mark.y + (COVERAGE_DOTS.first + index * COVERAGE_DOTS.pitch) * k
+        ]);
+        let nearest = Infinity;
+        for (const branch of drawn.branches.values()) {
+          if (branch.parentId === source) continue;
+          const { sx, sy, tx, ty } = branch.anchors;
+          const points = cladogramEdgePoints(sx, sy, tx, ty, branch.fromJunction);
+          for (let index = 1; index < points.length; index += 1) {
+            const [[ax, ay], [bx, by]] = [points[index - 1], points[index]];
+            for (const [x, y] of dots) {
+              const cx = Math.min(Math.max(x, Math.min(ax, bx)), Math.max(ax, bx));
+              const cy = Math.min(Math.max(y, Math.min(ay, by)), Math.max(ay, by));
+              nearest = Math.min(nearest, Math.hypot(x - cx, y - cy));
+            }
+          }
+        }
+        for (const [id, position] of Object.entries(layout.positions)) {
+          if (nodeById.get(id)?.kind === 'branch') continue;
+          const width = layout.nodeWidths[id];
+          for (const [x, y] of dots) {
+            const cx = Math.min(Math.max(x, position.x), position.x + width);
+            const cy = Math.min(Math.max(y, position.y), position.y + layout.metrics.cardHeight);
+            nearest = Math.min(nearest, Math.hypot(x - cx, y - cy));
+          }
+        }
+        // Clear by a dot's radius, half the heaviest stroke and one more, all scaled.
+        expect(nearest, `${appearance} · ${mark.parentId}`).toBeGreaterThanOrEqual(
+          (COVERAGE_DOTS.radius + 2.5) * k - 1e-6
+        );
+      }
+    }
+  });
+
+  describe('un segno stretto da altro inchiostro', () => {
+    // 'parent' forks into cards 'a' and 'b': its lowest arm, to 'b', runs at y 168.
+    const forkWith = (
+      extraNodes: VisualNode[],
+      extraPlacements: { id: string; parentId: string; childId: string }[],
+      positions: Record<string, { x: number; y: number }>
+    ) =>
+      drawnTree(
+        [
+          node('parent'),
+          node('split', { kind: 'branch', visualOnly: true, visualOriginId: 'parent', visualCoverage: 'partial' }),
+          node('a'),
+          node('b'),
+          ...extraNodes
+        ],
+        [
+          { id: 'trunk', parentId: 'parent', childId: 'split' },
+          { id: 'arm-a', parentId: 'split', childId: 'a' },
+          { id: 'arm-b', parentId: 'split', childId: 'b' },
+          ...extraPlacements
+        ],
+        {
+          metrics,
+          nodeWidths: Object.fromEntries(
+            ['parent', 'a', 'b', ...extraNodes.map((extra) => extra.id)].map((id) => [id, 148])
+          ),
+          positions: { parent: at(0, 100), split: at(219, 117.5), a: at(300, 50), b: at(300, 150), ...positions }
+        }
+      );
+    const free = forkWith([], [], {}).coverageMarks.get('arm-b')!;
+    // At the largest stroke factor a fork's mark is drawn at, a dot's radius and the clearance.
+    const k = edgeScaleFor(LOD_NEAR_ZOOM);
+    const margin = (COVERAGE_DOTS.radius + 2.5) * k;
+    // How far down a column of two or three dots reaches, with that margin.
+    const reach = (dots: number) => free.y + (COVERAGE_DOTS.first + (dots - 1) * COVERAGE_DOTS.pitch) * k + margin;
+    const passingAt = (y: number) =>
+      forkWith([node('left'), node('right')], [{ id: 'passing', parentId: 'left', childId: 'right' }], {
+        left: at(0, y - 18),
+        right: at(300, y - 18)
+      });
+    const cardAt = (x: number, y: number) => forkWith([node('card')], [], { card: at(x, y) });
+
+    it('è intero finché nulla lo tocca', () => {
+      expect(free).toMatchObject({ parentId: 'parent', y: 168, dx: 0, lone: false, dots: 3 });
+      expect(k).toBeGreaterThan(2.7);
+    });
+
+    it('accorcia a due punti un segno il cui terzo punto toccherebbe un ramo, e solo allora', () => {
+      expect(passingAt(reach(3) + 0.01).coverageMarks.get('arm-b')?.dots).toBe(3);
+      expect(passingAt(reach(3) - 0.01).coverageMarks.get('arm-b')?.dots).toBe(2);
+      expect(passingAt(reach(2) + 0.01).coverageMarks.get('arm-b')?.dots).toBe(2);
+      expect(passingAt(reach(3) - 0.01).branches.get('arm-b')?.innerArm).toBe(true);
+    });
+
+    it('non disegna un segno i cui primi due punti toccherebbero un ramo', () => {
+      const drawn = passingAt(reach(2) - 0.01);
+      expect(drawn.coverageMarks.has('arm-b')).toBe(false);
+      // Without its mark, the lowest arm rounds its corner again.
+      expect(drawn.branches.get('arm-b')?.innerArm).toBe(false);
+    });
+
+    it('tiene lo stesso margine dalle schede', () => {
+      // A card below the column.
+      expect(cardAt(free.x - 50, reach(3) + 0.01).coverageMarks.get('arm-b')?.dots).toBe(3);
+      expect(cardAt(free.x - 50, reach(3) - 0.01).coverageMarks.get('arm-b')?.dots).toBe(2);
+      // A card beside it, level with the dots.
+      expect(cardAt(free.x + margin + 0.01, free.y - 10).coverageMarks.get('arm-b')?.dots).toBe(3);
+      expect(cardAt(free.x + margin - 0.01, free.y - 10).coverageMarks.has('arm-b')).toBe(false);
+    });
+  });
+
+  it('mette il segno di un figlio solo nella corsia prima della sua scheda, o accanto alla scheda del genitore', () => {
+    const partial = { visualCoverage: 'partial' } as const;
+    const drawn = drawnTree(
+      [
+        node('straight', partial),
+        node('child'),
+        node('stepping', partial),
+        node('lower'),
+        node('clade-parent', partial),
+        node('clade', { kind: 'branch' }),
+        node('c'),
+        node('d')
+      ],
+      [
+        { id: 'to-child', parentId: 'straight', childId: 'child' },
+        { id: 'to-lower', parentId: 'stepping', childId: 'lower' },
+        { id: 'to-clade', parentId: 'clade-parent', childId: 'clade' },
+        { id: 'to-c', parentId: 'clade', childId: 'c' },
+        { id: 'to-d', parentId: 'clade', childId: 'd' }
+      ],
+      {
+        metrics,
+        nodeWidths: { straight: 148, child: 148, stepping: 148, lower: 148, 'clade-parent': 148, c: 148, d: 148 },
+        positions: {
+          straight: at(0, 0),
+          child: at(400, 0),
+          stepping: at(0, 100),
+          lower: at(400, 140),
+          'clade-parent': at(0, 300),
+          clade: at(219, 317.5),
+          c: at(300, 250),
+          d: at(300, 350)
+        }
+      }
+    );
+    const markOf = (edgeId: string) => {
+      const branch = drawn.branches.get(edgeId)!;
+      return { branch: branch.anchors, mark: drawn.coverageMarks.get(edgeId)! };
+    };
+    // A branch straight to a card: in the lane before it, where a fork's bar would stand.
+    const straight = markOf('to-child');
+    expect(straight.mark).toMatchObject({ parentId: 'straight', y: straight.branch.sy, dx: 0, lone: true, dots: 3 });
+    expect(straight.mark.x).toBe(400 - metrics.bandPadding - metrics.corridorMargin);
+    // A branch that steps down, or reaches a junction in a lane of its own: next to the parent card.
+    for (const [edgeId, parentId] of [
+      ['to-lower', 'stepping'],
+      ['to-clade', 'clade-parent']
+    ]) {
+      const { branch, mark } = markOf(edgeId);
+      expect(mark, edgeId).toEqual({
+        parentId,
+        x: branch.sx,
+        y: branch.sy,
+        dx: COVERAGE_DOTS.gutter,
+        lone: true,
+        dots: 3
+      });
+    }
+    expect(drawn.coverageMarks.size).toBe(3);
+  });
+
+  it('non segna un gruppo di cui il poster mostra ogni membro, né uno che non si può misurare', () => {
+    const rosales = idOf('Rosales');
+    const laurales = idOf('Laurales');
+    for (const status of ['complete', 'unknown', 'not_applicable'] as const) {
+      const support = {
+        parents: BRANCH_SUPPORT.parents,
+        coverage: { ...BRANCH_SUPPORT.coverage, [rosales]: { status }, [laurales]: { status } }
+      };
+      const visual = buildVisualCladogram(full.nodes, full.placements, full, support);
+      const drawn = drawnTree(visual.nodes, visual.placements, layoutOf(visual, 'compact'));
+      const parents = [...drawn.coverageMarks.values()].map((mark) => mark.parentId);
+      expect(parents, status).not.toContain(rosales);
+      expect(parents, status).not.toContain(laurales);
+      expect(parents, status).toHaveLength(166);
+      // Rosales' lowest arm then rounds its corner again.
+      const arms = [...drawn.branches.values()].filter((arm) => arm.parentId === `visual-split:${rosales}:root`);
+      expect(arms.some((arm) => arm.innerArm)).toBe(false);
+    }
+    expect(BRANCH_SUPPORT.coverage[rosales].status).toBe('partial');
+    expect(BRANCH_SUPPORT.coverage[laurales].status).toBe('partial');
+  });
+
+  it('segna la copertura dei figli che un filtro lascia soli, e non quella di un ramo compresso', () => {
+    const view = visibleTree({
+      nodes: seed.nodes,
+      placements: seed.placements,
+      collapsedIds: [idOf('Rosaceae')],
+      rankFilter: 'famiglia'
+    });
+    const visual = buildVisualCladogram(view.nodes, view.placements, view);
+    const drawn = drawnTree(visual.nodes, visual.placements, layoutOf(visual, 'compact'));
+    const parents = new Set([...drawn.coverageMarks.values()].map((mark) => mark.parentId));
+    // Rosales: its families drawn as a fork. Rosaceae collapsed, and families (leaves here), draw none.
+    expect(parents.has(idOf('Rosales'))).toBe(true);
+    expect(parents.has(idOf('Rosaceae'))).toBe(false);
+    expect(parents.has(idOf('Lauraceae'))).toBe(false);
+    // Laurales keeps one family: a lone child's mark, from its whole data.
+    expect([...drawn.coverageMarks.values()].find((mark) => mark.parentId === idOf('Laurales'))?.lone).toBe(true);
   });
 });

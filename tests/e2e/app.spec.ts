@@ -870,11 +870,12 @@ test('ogni giunzione disegnata segue il piano verificato su Open Tree', async ({
     ).toEqual(junction.arms.map(() => ({ stroke: junction.stroke, dashed: junction.stroke === 'dashed' })));
   }
 
-  // Crassula's three species leave one bar, from the one lane point: the outer
-  // arms round their corners, the middle one meets the bar in a clean T.
+  // Crassula's three species leave one bar, from the one lane point: the top arm
+  // rounds its corner, the middle one meets the bar in a clean T, and so does the
+  // lowest, since the bar goes on into Crassula's coverage mark.
   const crassula = junctions.find((junction) => junction.parent === 'legacy-0164' && junction.junction === 'root')!;
   expect(crassula.shape).toBe('rake');
-  expect(crassula.arms.map((arm) => arm.rounded).sort()).toEqual([false, true, true]);
+  expect(crassula.arms.map((arm) => arm.rounded).sort()).toEqual([false, false, true]);
 });
 
 /**
@@ -1796,6 +1797,249 @@ test('un ramo compresso ha il suo cuneo coi taxa nascosti, e da lontano una tess
   await expect(marker).toHaveText('+2');
 });
 
+/** Where the coverage marks sit on screen, with their dots, and the arms of the fork they hang from. */
+async function coverageMarks(page: import('@playwright/test').Page) {
+  return page.locator('.coverage-mark').evaluateAll((marks) =>
+    marks.map((mark) => {
+      const dots = [...mark.querySelectorAll('circle')].map((dot) => dot.getBoundingClientRect());
+      const path = mark.parentElement!.querySelector<SVGPathElement>('.react-flow__edge-path')!;
+      return {
+        parent: mark.getAttribute('data-parent'),
+        lone: mark.hasAttribute('data-lone'),
+        opacity: getComputedStyle(mark).opacity,
+        fill: getComputedStyle(mark).fill,
+        dots: dots.map((dot) => ({ x: dot.x + dot.width / 2, y: dot.y + dot.height / 2, radius: dot.width / 2 })),
+        arm: { d: path.getAttribute('d') ?? '', box: path.getBoundingClientRect(), dash: path.style.strokeDasharray }
+      };
+    })
+  );
+}
+
+test('un gruppo con altri membri fuori dal poster continua la sua barra in tre punti', async ({
+  page,
+  browserName
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  const partial = (status: string) =>
+    Object.entries(BRANCH_SUPPORT.coverage)
+      .filter(([, coverage]) => coverage.status === status)
+      .map(([id]) => id);
+  const rosales = 'legacy-0203';
+  expect(partial('partial')).toContain(rosales);
+
+  // The fitted overview draws every mark, one per partial parent, too fine to show there.
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
+  const all = await coverageMarks(page);
+  expect(all.map((mark) => mark.parent).sort()).toEqual(partial('partial').sort());
+  expect(all.filter((mark) => !mark.lone)).toHaveLength(29);
+  expect(new Set(all.map((mark) => mark.opacity))).toEqual(new Set(['0']));
+
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Rosales');
+  await page.getByRole('button', { name: /^Rosales ordine/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
+
+  // Rosales' mark: three dots in a column on its fork's bar, below the lowest arm,
+  // which meets the bar in a T. The dots keep their on-screen size (radius 1.1
+  // px at zoom 1, grown as √zoom above it, like the strokes), never dashed.
+  const mark = page.locator(`.coverage-mark[data-parent="${rosales}"]`);
+  await expect(mark).toHaveCSS('opacity', '1');
+  await expect(mark.locator('circle')).toHaveCount(3);
+  const [rosalesMark] = (await coverageMarks(page)).filter((entry) => entry.parent === rosales);
+  const { zoom } = await viewportTransform(page);
+  const k = 1 / Math.sqrt(1.4);
+  for (const dot of rosalesMark.dots) {
+    expect(dot.radius).toBeCloseTo(1.1 * k * zoom, 1);
+    expect(Math.abs(dot.x - rosalesMark.arm.box.left)).toBeLessThan(1.5);
+  }
+  const pitches = rosalesMark.dots.slice(1).map((dot, index) => dot.y - rosalesMark.dots[index].y);
+  for (const pitch of pitches) expect(pitch).toBeCloseTo(3.5 * k * zoom, 0);
+  expect(rosalesMark.dots[0].y).toBeGreaterThan(rosalesMark.arm.box.bottom);
+  expect(rosalesMark.dots[0].y - rosalesMark.arm.box.bottom).toBeLessThan(4 * k * zoom);
+  expect(rosalesMark.arm.d).not.toContain('Q');
+  expect(rosalesMark.arm.dash).toBe('');
+  // A group the poster shows whole, or cannot measure, has none.
+  for (const id of [...partial('complete'), ...partial('unknown')]) {
+    await expect(page.locator(`.coverage-mark[data-parent="${id}"]`)).toHaveCount(0);
+  }
+
+  // Around a selection it steps back with the branch that carries it, the bar it continues.
+  const fillOf = () => mark.evaluate((element) => getComputedStyle(element).fill);
+  // The token itself, since the fill eases between states.
+  const plain = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--canvas-coverage)';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect.poll(fillOf).toBe(plain);
+  // Moraceae hangs from Rosales' lowest arm, which carries the mark: it stays on the selection's path.
+  const carrier = page.locator('.react-flow__edge').filter({ has: mark });
+  await page.locator('article[aria-label="Moraceae"]').click();
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-focus', 'on');
+  await expect(carrier).toHaveClass(/is-lineage/);
+  await expect.poll(fillOf).toBe(plain);
+  // Rosaceae, on the other arm, leaves it with the rest of the tree.
+  await page.locator('article[aria-label="Rosaceae"]').click();
+  await expect(carrier).not.toHaveClass(/is-lineage/);
+  await expect.poll(fillOf).not.toBe(plain);
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await expect.poll(fillOf).toBe(plain);
+
+  // A lone child's mark only from about zoom 0.6 up; a fork's down to the overview.
+  const opacities = async (lone: boolean) =>
+    new Set((await coverageMarks(page)).filter((entry) => entry.lone === lone).map((entry) => entry.opacity));
+  for (const [steps, lone] of [
+    [2, '1'],
+    [3, '0']
+  ] as const) {
+    while ((await viewportTransform(page)).zoom > 1.35 / 1.4 ** steps + 0.01) {
+      await page.keyboard.press('-');
+      await expect.poll(async () => (await viewportTransform(page)).zoom).toBeLessThan(1.36);
+      await page.waitForTimeout(300);
+    }
+    await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35 / 1.4 ** steps, 2);
+    await expect.poll(() => opacities(true)).toEqual(new Set([lone]));
+    await expect.poll(() => opacities(false)).toEqual(new Set(['1']));
+  }
+
+  if (browserName === 'chromium') {
+    // Forced colours: the text colour, as the branches.
+    await page.emulateMedia({ forcedColors: 'active' });
+    const canvasText = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.forcedColorAdjust = 'none';
+      probe.style.color = 'CanvasText';
+      document.body.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    await expect.poll(fillOf).toBe(canvasText);
+  }
+});
+
+test('un filtro di rango dice quanti figli lascia fuori, e se non resta nulla lo dice', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await expect(page.locator('.filter-cue')).toHaveCount(0);
+  await openSearch(page);
+  const chips = page.getByRole('region', { name: 'Filtra per rango' });
+  await chips.getByRole('button', { name: 'FAMIGLIA', exact: true }).click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+
+  // Every card with children the filter hides, beside the card: families with their
+  // genera, and clades whose orders without a family hang from anonymous clades.
+  const cueOf = (name: string) =>
+    page
+      .locator('.react-flow__node-phylla')
+      .filter({ has: page.locator(`article[aria-label="${name}"]`) })
+      .locator('.filter-cue');
+  await expect.poll(() => page.locator('.filter-cue').count()).toBeGreaterThan(40);
+  await expect(cueOf('Lauraceae')).toHaveText('+1');
+  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1 figlio nascosto dai filtri');
+  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2 figli nascosti dai filtri');
+  await expect(cueOf('magnoliidi')).toHaveText('+3');
+  await expect(cueOf('Pinopsida')).toHaveCount(0);
+
+  // In the gutter right of the card, above its branch axis, narrower than the
+  // corridor margin, and no branch crosses it.
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Lauraceae');
+  await page.getByRole('button', { name: /^Lauraceae famiglia/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await page.waitForTimeout(800);
+  for (const name of ['Lauraceae', 'Araceae']) {
+    const placed = await cueOf(name).evaluate((element) => {
+      const zoom = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform)
+        .m11;
+      const card = element.parentElement!.querySelector('article')!.getBoundingClientRect();
+      const box = element.getBoundingClientRect();
+      const crossings = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].filter((path) => {
+        const matrix = path.getScreenCTM()!;
+        const length = path.getTotalLength();
+        for (let along = 0; along <= length; along += 2) {
+          const point = path.getPointAtLength(along).matrixTransform(matrix);
+          if (point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom) return true;
+        }
+        return false;
+      }).length;
+      return {
+        gap: (box.left - card.right) / zoom,
+        aboveAxis: (card.top + card.height / 2 - box.bottom) / zoom,
+        width: box.width / zoom,
+        crossings
+      };
+    });
+    expect(placed.gap, name).toBeGreaterThanOrEqual(-0.5);
+    expect(placed.gap, name).toBeLessThan(1);
+    expect(placed.aboveAxis, name).toBeGreaterThan(2);
+    expect(placed.width, name).toBeLessThan(36);
+    expect(placed.crossings, name).toBe(0);
+  }
+
+  // Collapsed, a card says what the collapse hides instead: every taxon below it.
+  const lauraceae = page.locator('article[aria-label="Lauraceae"]');
+  await lauraceae.getByRole('button', { name: 'Comprimi ramo' }).click();
+  await expect(lauraceae.getByRole('button', { name: 'Espandi ramo' })).toBeVisible();
+  await expect(cueOf('Lauraceae')).toHaveCount(0);
+  await expect(
+    page.locator('.react-flow__node-phylla').filter({ has: lauraceae }).locator('.collapsed-marker')
+  ).toHaveText('+2');
+  await lauraceae.getByRole('button', { name: 'Espandi ramo' }).click();
+  await expect(cueOf('Lauraceae')).toHaveText('+1');
+
+  // A rank no taxon holds leaves nothing to draw: the canvas says so, and offers the way back.
+  await page.getByRole('button', { name: 'Chiudi inspector' }).click();
+  await openSearch(page);
+  await chips.getByRole('button', { name: 'SOTTOGENERE', exact: true }).click();
+  const empty = page.getByRole('status').filter({ hasText: 'Nessun taxon di rango sottogenere nel poster.' });
+  await expect(empty).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.taxon-node')).toHaveCount(0);
+  await empty.getByRole('button', { name: 'Mostra tutti i ranghi' }).click();
+  await waitForPoster(page);
+  await expect(empty).toHaveCount(0);
+  await expect(page.locator('.filter-cue')).toHaveCount(0);
+  await expect(chips.getByRole('button', { name: 'Tutti', exact: true })).toHaveClass(/is-active/);
+
+  // A rank whose taxa all sit in collapsed branches has them all the same: the
+  // canvas says where they are, and expands them under the filter. Every class is a gymnosperm.
+  const gymnosperms = page.locator('article[aria-label="Gimnosperme"] .node-collapse');
+  await page.evaluate(() =>
+    document.querySelector<HTMLButtonElement>('article[aria-label="Gimnosperme"] .node-collapse')!.click()
+  );
+  await expect(gymnosperms).toHaveAttribute('aria-label', /^Espandi ramo Gimnosperme, /);
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(page.locator('#search-drawer')).toBeVisible();
+  await chips.getByRole('button', { name: 'CLASSE', exact: true }).click();
+  const collapsed = page
+    .getByRole('status')
+    .filter({ hasText: 'I taxa di rango classe sono tutti nei rami compressi.' });
+  await expect(collapsed).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.taxon-node')).toHaveCount(0);
+  await expect(page.getByText('Nessun taxon di rango classe nel poster.')).toHaveCount(0);
+  await expect(collapsed.getByRole('button', { name: 'Mostra tutti i ranghi' })).toBeVisible();
+  await collapsed.getByRole('button', { name: 'Espandi tutto' }).click();
+  await expect(collapsed).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(chips.getByRole('button', { name: 'CLASSE', exact: true })).toHaveClass(/is-active/);
+  for (const name of ['Cycadopsida', 'Ginkgoopsida', 'Pinopsida', 'Gnetopsida']) {
+    await expect(page.locator(`article[aria-label="${name}"]`), name).toHaveCount(1);
+  }
+  // Framed whole, not left at the scale of the whole tree the empty view kept.
+  await expect.poll(async () => (await viewportTransform(page)).zoom, { timeout: 5_000 }).toBeGreaterThan(0.3);
+  for (const name of ['Cycadopsida', 'Gnetopsida']) {
+    await expect(page.locator(`article[aria-label="${name}"]`), name).toBeInViewport();
+  }
+  await expect(gymnosperms).toHaveAttribute('aria-label', 'Comprimi ramo Gimnosperme');
+});
+
 /** One animation frame of a relayout that keeps the view, as the canvas painted it. */
 interface MorphFrame {
   motion: string | null;
@@ -2268,13 +2512,13 @@ test('l’inspector apre su richiesta un elenco lungo di figli', async ({ page }
   await page.reload();
   await waitForPoster(page);
   // Open Tree never saw these children, so Larix forks into an unverified rake:
-  // its nine inner arms leave the shared bar in a sharp T, only the two outer
-  // arms round their corners.
+  // its nine inner arms leave the shared bar in a sharp T, and so does the lowest,
+  // since the bar goes on into Larix's coverage mark: only the top arm rounds.
   const unverified = async () =>
     (await junctionCensus(page))
       .filter((junction) => junction.status === 'unverified')
       .map(({ shape, arms }) => ({ shape, arms: arms.length, rounded: arms.filter((arm) => arm.rounded).length }));
-  await expect.poll(unverified, { timeout: 10_000 }).toEqual([{ shape: 'rake', arms: 11, rounded: 2 }]);
+  await expect.poll(unverified, { timeout: 10_000 }).toEqual([{ shape: 'rake', arms: 11, rounded: 1 }]);
   await openSearch(page);
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix');
   await page.getByRole('button', { name: /^Larix genere/ }).click();

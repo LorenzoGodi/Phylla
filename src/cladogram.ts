@@ -50,8 +50,14 @@ export interface VisualNode extends ScientificNode {
   visualShape?: ForkShape;
   visualStatus?: ForkVerdict;
   visualPlanRef?: ForkPlanRef;
-  /** The root junction of a fork: whether the poster shows every member of the parent. */
+  /**
+   * Whether the poster shows every member of a parent, on the node its branches
+   * leave: the root junction of its fork, or the card of a parent drawn with a
+   * single child. The whole data's answer, whatever the view.
+   */
   visualCoverage?: CoverageStatus;
+  /** Cards only: the active children the view leaves out (see viewHiddenChildCount); absent when none. */
+  visualHiddenChildCount?: number;
 }
 
 export interface VisualPlacement extends Placement {
@@ -279,7 +285,6 @@ export const forkJunctions = (root: DrawnJunction): DrawnJunction[] => junctions
 
 interface ForkRule {
   root: DrawnJunction;
-  hiddenChildCount: number;
   coverage: CoverageStatus | null;
 }
 
@@ -318,11 +323,7 @@ function classifyFork(
   // A named parent's root is the parent, whatever junction pruning left there. It
   // keeps that junction's visible nested members, so a nesting still dashes it.
   if (root.id !== 'root' && parent.kind !== 'branch') root = { ...root, id: 'root', status: 'given' };
-  return {
-    root,
-    hiddenChildCount: [...fullChildIds].filter((childId) => !visibleChildIds.has(childId)).length,
-    coverage: support.coverage[parent.id]?.status ?? null
-  };
+  return { root, coverage: support.coverage[parent.id]?.status ?? null };
 }
 
 /**
@@ -423,6 +424,8 @@ interface DrawnTopology {
   placements: VisualPlacement[];
   /** Every active child of each node in the same topology: what a fork's plan is checked against. */
   allChildren: Map<string, Set<string>>;
+  /** Every anonymous node of the data, drawn or not. */
+  anonymousIds: ReadonlySet<string>;
 }
 
 /**
@@ -465,8 +468,27 @@ function drawnTopology(
   return {
     nodes: scientificNodes.filter((node) => nodeIds.has(node.id) && !shown.removedIds.has(node.id)),
     placements: shown.placements,
-    allChildren
+    allChildren,
+    anonymousIds
   };
+}
+
+/**
+ * The active children of `parentId` that the view leaves out (a rank filter, or a
+ * collapse of the parent itself), counted as taxa: an anonymous child stands for
+ * its own children, whether the view draws it or not, since it has no card of its
+ * own to say so. The canvas's '+N' and the Inspector count with this.
+ */
+function viewHiddenChildCount(parentId: string, drawn: DrawnTopology, drawnIds: ReadonlySet<string>): number {
+  const seen = new Set([parentId]);
+  const count = (id: string): number =>
+    [...(drawn.allChildren.get(id) ?? [])].reduce((total, childId) => {
+      if (seen.has(childId)) return total;
+      seen.add(childId);
+      if (drawn.anonymousIds.has(childId)) return total + count(childId);
+      return total + (drawnIds.has(childId) ? 0 : 1);
+    }, 0);
+  return count(parentId);
 }
 
 /** A parent's child placements in their local order (sorted in place). */
@@ -477,7 +499,7 @@ const sortedChildPlacements = <T extends Placement>(list: T[]): T[] =>
 export interface ForkDescription {
   /** Children drawn below the parent: two or more. */
   childCount: number;
-  /** Active children the current view leaves out (a rank filter). */
+  /** Active children the current view leaves out (a rank filter), as viewHiddenChildCount counts them. */
   hiddenChildCount: number;
   /** The fork as drawn: its root junction, with the junctions below it. */
   root: DrawnJunction;
@@ -509,7 +531,7 @@ export function describeFork(
   const fork = classifyFork(parent, childPlacements, drawn.allChildren.get(parentId), support);
   return {
     childCount: childPlacements.length,
-    hiddenChildCount: fork.hiddenChildCount,
+    hiddenChildCount: viewHiddenChildCount(parentId, drawn, new Set(nodeById.keys())),
     root: fork.root,
     coverage: fork.coverage
   };
@@ -548,9 +570,18 @@ export function buildVisualCladogram(
 
   for (const parent of drawn.nodes) {
     const childPlacements = children.get(parent.id) ?? [];
+    if (parent.kind !== 'branch') {
+      const hidden = viewHiddenChildCount(parent.id, drawn, nodeIds);
+      if (hidden) visualNodeById.get(parent.id)!.visualHiddenChildCount = hidden;
+    }
     if (childPlacements.length <= 1) {
       for (const placement of childPlacements) {
         placements.push({ ...placement, originalPlacementId: placement.id });
+      }
+      // A lone child's branch leaves the card itself, which carries the coverage.
+      const coverage = support.coverage[parent.id]?.status;
+      if (childPlacements.length && parent.kind !== 'branch' && coverage) {
+        visualNodeById.get(parent.id)!.visualCoverage = coverage;
       }
       continue;
     }

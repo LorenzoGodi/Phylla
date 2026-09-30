@@ -114,6 +114,9 @@
   /* The share of its own colour a branch off the selection's path keeps (see canvas.css). */
   --canvas-edge-dim-mix: 45%;
   --canvas-edge-far-dim-mix: 55%;
+  /* Coverage marks and the filter cue: the branches' colour, muted, still at least
+     3:1 on the canvas and on every rank band. */
+  --canvas-coverage: #6b756e;
   --canvas-vignette: #dde1da;
   --tile-strength: 70%;
 
@@ -149,6 +152,7 @@
   :root {
     --amber: #8c5526;
     --canvas-edge-far: var(--canvas-edge);
+    --canvas-coverage: var(--canvas-edge);
     --canvas-edge-dim-mix: 85%;
     --canvas-edge-far-dim-mix: 85%;
     --rank-band-strength: 18%;
@@ -206,6 +210,7 @@
     --canvas-edge-far: #66716a;
     --canvas-edge-dim-mix: 45%;
     --canvas-edge-far-dim-mix: 55%;
+    --canvas-coverage: #76827a;
     --canvas-vignette: #060806;
     --tile-strength: 80%;
 
@@ -224,6 +229,7 @@
 @media (prefers-color-scheme: dark) and (prefers-contrast: more) {
   :root:not([data-theme='light']) {
     --canvas-edge-far: var(--canvas-edge);
+    --canvas-coverage: var(--canvas-edge);
     --canvas-edge-dim-mix: 70%;
     --canvas-edge-far-dim-mix: 70%;
     --rank-band-strength: 12%;
@@ -280,6 +286,7 @@
   --canvas-edge-far: #66716a;
   --canvas-edge-dim-mix: 45%;
   --canvas-edge-far-dim-mix: 55%;
+  --canvas-coverage: #76827a;
   --canvas-vignette: #060806;
   --tile-strength: 80%;
 
@@ -298,6 +305,7 @@
 @media (prefers-contrast: more) {
   :root[data-theme='dark'] {
     --canvas-edge-far: var(--canvas-edge);
+    --canvas-coverage: var(--canvas-edge);
     --canvas-edge-dim-mix: 70%;
     --canvas-edge-far-dim-mix: 70%;
     --rank-band-strength: 12%;

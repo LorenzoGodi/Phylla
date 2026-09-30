@@ -17,7 +17,7 @@ import {
   type Viewport
 } from '@xyflow/react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { CircleAlert, LoaderCircle } from 'lucide-react';
+import { CircleAlert, FilterX, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildVisualCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
 import { BRANCH_DASH, capCompensatedDash, isDashedBranch } from '../branchStroke';
@@ -28,6 +28,7 @@ import {
   buildRelations,
   cardAccessibleName,
   collapsedTaxaCount,
+  emptyViewCause,
   hiddenBy,
   taxonDisplayName,
   visibleTree
@@ -63,6 +64,8 @@ import {
   easeInOutCubic,
   edgeScaleFor,
   fitBounds,
+  LOD_NEAR_ZOOM,
+  LONE_COVERAGE_EDGE_SCALE,
   positionsMoved,
   viewportPath,
   zoomAround,
@@ -87,8 +90,6 @@ const MAX_ZOOM = 2.4;
 const AUTO_FIT_MAX_ZOOM = 0.85;
 const AUTO_FIT_PADDING = 0.12;
 const FOCUS_MAX_ZOOM = 1.35;
-// Below this zoom card text is unreadable, so cards render as rank-coloured tiles.
-const LOD_NEAR_ZOOM = 0.34;
 const FOCUS_PADDING = 0.4;
 const ZOOM_STEP = 1.4;
 // Screen space covered by floating chrome, kept clear when framing content.
@@ -210,6 +211,9 @@ function LayoutMeasuredProbe({ onMeasured }: { onMeasured: (gen: number) => void
   return null;
 }
 
+/** A rank as a sentence names it: 'sottogenere'. */
+const rankLabel = (key: string) => (seed.ranks.find((rank) => rank.key === key)?.label ?? key).toLocaleLowerCase('it');
+
 /** Part of the canvas not hidden behind the open drawer or inspector. */
 function safeArea(width: number, height: number, overlay: ActiveOverlay): Rect {
   const left = overlay === 'search' ? SIDEBAR_INSET : 0;
@@ -250,6 +254,8 @@ export function TreeCanvas() {
   const [junctionCorridorCount, setJunctionCorridorCount] = useState(0);
   const [layoutPending, setLayoutPending] = useState(true);
   const [layoutError, setLayoutError] = useState<string | null>(null);
+  // The view leaves no card to draw, and why (see emptyViewCause).
+  const [viewEmpty, setViewEmpty] = useState<'rank' | 'collapsed' | null>(null);
   // The viewport is controlled so that every framing decision (fits, flights,
   // anchored morphs) is computed from the worker's geometry, not from React
   // Flow's own measurements, which lag behind a fresh layout.
@@ -321,8 +327,12 @@ export function TreeCanvas() {
       layer = canvasRef.current?.querySelector<HTMLElement>('.react-flow__edges') ?? null;
       edgeLayerRef.current = layer;
     }
-    const scale = String(edgeScaleFor(zoom));
-    if (layer && layer.style.getPropertyValue('--edge-k') !== scale) layer.style.setProperty('--edge-k', scale);
+    const factor = edgeScaleFor(zoom);
+    const scale = String(factor);
+    if (!layer || layer.style.getPropertyValue('--edge-k') === scale) return;
+    layer.style.setProperty('--edge-k', scale);
+    // A lone child's coverage mark shows from about zoom 0.6 up (canvas.css).
+    layer.toggleAttribute('data-lone-coverage', factor <= LONE_COVERAGE_EDGE_SCALE);
   }, []);
 
   // Every flight, gesture and controlled sync of the view passes here.
@@ -597,6 +607,11 @@ export function TreeCanvas() {
   );
 
   const expandAll = useCallback(() => saveCollapsedIds([]), [saveCollapsedIds]);
+  // From an empty view there is no place to keep: the taxa the expansion brings back are framed whole.
+  const expandAllToFit = useCallback(() => {
+    fitRequestedRef.current = true;
+    expandAll();
+  }, [expandAll]);
 
   useEffect(() => {
     if (!nodes.length || !layoutState) {
@@ -625,6 +640,11 @@ export function TreeCanvas() {
       placements: visiblePlacements,
       allActivePlacements
     } = visibleTree({ nodes, placements, collapsedIds: layoutState.collapsedIds, rankFilter });
+    setViewEmpty(
+      visibleNodes.length
+        ? null
+        : emptyViewCause({ nodes, placements, collapsedIds: layoutState.collapsedIds, rankFilter })
+    );
     // Children in the full tree, not just the visible part: a collapsed branch
     // hides all its descendants but must keep its button to be expanded again,
     // and names how many taxa it hides.
@@ -698,6 +718,8 @@ export function TreeCanvas() {
             collapsed: collapsedIds.has(node.id),
             hasChildren: (children.get(node.id)?.length ?? 0) > 0,
             hiddenCount: collapsedIds.has(node.id) ? collapsedTaxaCount(children, node.id, kindById) : 0,
+            // A collapse hides every child: the collapsed marker says so instead.
+            filteredCount: collapsedIds.has(node.id) ? 0 : (node.visualHiddenChildCount ?? 0),
             fork:
               node.kind === 'branch'
                 ? {
@@ -773,7 +795,8 @@ export function TreeCanvas() {
                 innerArm: branch?.innerArm ?? false,
                 dashed: isDashedBranch(placement),
                 stroke: placement.visualStroke,
-                override: placement.status === 'local_override'
+                override: placement.status === 'local_override',
+                coverage: drawn.coverageMarks.get(placement.id)
               },
               animated: false
             };
@@ -1091,6 +1114,25 @@ export function TreeCanvas() {
       {layoutPending && (
         <div className="canvas-state" role="status">
           <LoaderCircle className="spin" size={15} /> Calcolo del layout…
+        </div>
+      )}
+      {viewEmpty && rankFilter && !layoutPending && !layoutError && (
+        <div className="canvas-state canvas-state--empty" role="status">
+          <FilterX size={15} aria-hidden="true" />
+          <span>
+            {viewEmpty === 'collapsed'
+              ? `I taxa di rango ${rankLabel(rankFilter)} sono tutti nei rami compressi.`
+              : `Nessun taxon di rango ${rankLabel(rankFilter)} nel poster.`}
+          </span>
+          {/* The rank's taxa are there, behind collapses: expanding brings them back under the filter. */}
+          {viewEmpty === 'collapsed' && (
+            <button type="button" className="canvas-state__action" onClick={expandAllToFit}>
+              Espandi tutto
+            </button>
+          )}
+          <button type="button" className="canvas-state__action" onClick={() => setRankFilter(null)}>
+            Mostra tutti i ranghi
+          </button>
         </div>
       )}
       {layoutError && (

@@ -17,6 +17,8 @@ export interface PhyllaNodeData extends Record<string, unknown> {
   hasChildren: boolean;
   /** Taxa a collapsed branch hides (its descendants in the whole tree, cards only); 0 when expanded. */
   hiddenCount: number;
+  /** Children the view's filters leave out (see viewHiddenChildCount); 0 for a collapsed branch. */
+  filteredCount: number;
   /** For a junction: the grouping it draws, and the plan junction it stands for. */
   fork?: { stroke?: ForkStroke; shape?: ForkShape; status?: ForkVerdict; planRef?: ForkPlanRef };
   onToggleCollapse: (id: string) => void;
@@ -50,6 +52,28 @@ function CollapsedMarker({ appearance, hiddenCount }: { appearance: NodeAppearan
         <path d={`M0 ${height / 2}L${width} 0V${height}Z`} />
       </svg>
       <span className="collapsed-marker__count">+{hiddenCount}</span>
+    </div>
+  );
+}
+
+/**
+ * What the view's filters leave out below a card: a small funnel and '+N', in the
+ * gutter right of the card, just above its branch axis, so a branch leaving the
+ * card runs below it. Muted, and unlike the collapsed marker it names the
+ * children for assistive technology, since no button does. Outside the layout,
+ * like the collapsed marker.
+ */
+function FilterCue({ appearance, count }: { appearance: NodeAppearance; count: number }) {
+  return (
+    <div
+      className={`filter-cue filter-cue--${appearance}`}
+      role="img"
+      aria-label={`${count} ${count === 1 ? 'figlio nascosto' : 'figli nascosti'} dai filtri`}
+    >
+      <svg className="filter-cue__funnel" width={7} height={7} viewBox="0 0 7 7" aria-hidden="true">
+        <path d="M0 0.5H7L4.3 3.6V6.5L2.7 5.5V3.6Z" />
+      </svg>
+      <span aria-hidden="true">+{count}</span>
     </div>
   );
 }
@@ -201,12 +225,13 @@ export function PhyllaNode({ data }: NodeProps<PhyllaFlowNode>) {
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </article>
   );
-  // The marker is the card's sibling in React Flow's wrapper, placed from its edges.
+  // The markers are the card's siblings in React Flow's wrapper, placed from its edges.
   // One shape whether it shows or not: the card, and a focused button in it, never remount.
   return (
     <>
       {card}
       {hidesTaxa && <CollapsedMarker appearance={appearance} hiddenCount={data.hiddenCount} />}
+      {!hidesTaxa && data.filteredCount > 0 && <FilterCue appearance={appearance} count={data.filteredCount} />}
     </>
   );
 }

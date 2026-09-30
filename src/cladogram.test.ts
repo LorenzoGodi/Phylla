@@ -276,16 +276,73 @@ describe('cladogramma planare', () => {
     expect(pinales.visualStroke).toBeUndefined();
   });
 
-  it('porta sulla giunzione radice la copertura del genitore', () => {
+  it('porta la copertura del genitore dove partono i suoi rami: la giunzione radice o la scheda di un figlio solo', () => {
     const roots = visualTree.nodes.filter((node) => node.visualPlanRef?.junctionId === 'root');
     expect(roots).toHaveLength(Object.keys(BRANCH_SUPPORT.parents).length);
+    // A lone child's branch, not the trunk into a fork.
+    const childCount = (id: string) =>
+      visualTree.placements.filter(
+        (placement) => placement.parentId === id && !placement.id.startsWith('visual-trunk:')
+      ).length;
     for (const node of visualTree.nodes) {
       const ref = node.visualPlanRef;
-      expect(node.visualCoverage, node.id).toBe(
-        ref?.junctionId === 'root' ? BRANCH_SUPPORT.coverage[ref.parentId]?.status : undefined
-      );
+      const parentId =
+        ref?.junctionId === 'root'
+          ? ref.parentId
+          : node.kind !== 'branch' && childCount(node.id) === 1
+            ? node.id
+            : null;
+      expect(node.visualCoverage, node.id).toBe(parentId ? BRANCH_SUPPORT.coverage[parentId]?.status : undefined);
     }
     expect(roots.filter((node) => node.visualCoverage === 'partial')).toHaveLength(29);
+    // Every partial parent of the data is marked once: 29 forks and 139 lone children.
+    expect(visualTree.nodes.filter((node) => node.visualCoverage === 'partial')).toHaveLength(
+      Object.values(BRANCH_SUPPORT.coverage).filter((coverage) => coverage.status === 'partial').length
+    );
+    expect(visualTree.nodes.filter((node) => node.visualCoverage === 'partial')).toHaveLength(168);
+  });
+
+  it('conta su ogni scheda i figli che un filtro lascia fuori, anche oltre i cladi anonimi', () => {
+    const anonymous = new Set(seed.nodes.filter((node) => node.kind === 'branch').map((node) => node.id));
+    // Named members hidden, reached through anonymous children: a naive walk of the whole data.
+    const hiddenMembers = (id: string, visible: ReadonlySet<string>, children: Map<string, string[]>): number =>
+      (children.get(id) ?? []).reduce(
+        (total, childId) =>
+          total + (anonymous.has(childId) ? hiddenMembers(childId, visible, children) : visible.has(childId) ? 0 : 1),
+        0
+      );
+    let counted = 0;
+    for (const rankFilter of [null, ...seed.ranks.map((rank) => rank.key)]) {
+      const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter });
+      const visual = buildVisualCladogram(view.nodes, view.placements, view);
+      const visible = new Set(view.nodes.map((node) => node.id));
+      const { children } = buildRelations(view.allActivePlacements);
+      for (const node of visual.nodes) {
+        const expected = node.kind === 'branch' ? 0 : hiddenMembers(node.id, visible, children);
+        expect(node.visualHiddenChildCount ?? 0, `${rankFilter} · ${node.canonicalName}`).toBe(expected);
+        counted += expected ? 1 : 0;
+        // The Inspector names the same number.
+        const fork = node.kind === 'branch' ? null : describeFork(node.id, view.nodes, view.placements, view);
+        if (fork) expect(fork.hiddenChildCount, `${rankFilter} · ${node.canonicalName}`).toBe(expected);
+      }
+      if (!rankFilter) expect(visual.nodes.some((node) => node.visualHiddenChildCount)).toBe(false);
+    }
+    expect(counted).toBeGreaterThan(300);
+
+    // FAMIGLIA: magnoliidi's hidden orders hang from anonymous clades, one of them drawn.
+    const view = visibleTree({
+      nodes: seed.nodes,
+      placements: seed.placements,
+      collapsedIds: [],
+      rankFilter: 'famiglia'
+    });
+    const count = (name: string) =>
+      buildVisualCladogram(view.nodes, view.placements, view).nodes.find((node) => node.canonicalName === name)
+        ?.visualHiddenChildCount;
+    expect(count('magnoliidi')).toBe(3);
+    expect(count('Lauraceae')).toBe(1);
+    expect(count('Cupressaceae')).toBe(2);
+    expect(count('Pinopsida')).toBeUndefined();
   });
 
   it('non riusa il piano quando il gruppo è cambiato: un rastrello non verificato', () => {
@@ -872,7 +929,7 @@ describe('cladogramma planare', () => {
           ranks: seed.ranks
         });
         // The chain adds its columns before FAMIGLIA to every row, but the
-        // ladders of unrelated orders stay whole in the corridor before it.
+        // forks of unrelated orders stay whole in the corridor before it.
         const checked = expectAlignedForksInOneCorridor(layout, visual, label);
         expect(checked, label).toEqual(expect.arrayContaining(['Asparagales', 'Cupressales', 'Ericales', 'Rosales']));
         expectForksBesideChildren(layout, visual, label);

@@ -1,7 +1,8 @@
 import type { Node } from '@xyflow/react';
-import { cladogramAnchorBox, type CladogramGeometry } from './cladogram';
-import { cladogramAnchors, type EdgeAnchors } from './edgePath';
-import type { ScientificNode } from './types';
+import { COVERAGE_DOTS } from './branchStroke';
+import { cladogramAnchorBox, type CladogramGeometry, type VisualNode } from './cladogram';
+import { cladogramAnchors, cladogramEdgePoints, type EdgeAnchors, type Point } from './edgePath';
+import { edgeScaleFor, LOD_NEAR_ZOOM, LONE_COVERAGE_EDGE_SCALE } from './viewport';
 
 /** Half a world pixel: float noise between two layouts, not a move. */
 const STILL_TOLERANCE = 0.5;
@@ -42,24 +43,57 @@ export interface DrawnBranch {
   fromJunction: boolean;
   /**
    * An arm of a rake between its outermost arms: it leaves the shared bar with a
-   * sharp corner, a clean T, where the outer arms round their corners.
+   * sharp corner, a clean T, where the outer arms round their corners. So does
+   * the lowest arm of a fork whose bar goes on into a coverage mark.
    */
   innerArm: boolean;
+}
+
+/**
+ * A coverage mark: the parent's group has members the poster does not show
+ * (coverage `partial`). A column of `dots` hangs from world point (x, y), where
+ * its branches leave: below the lowest arm of its fork, whose bar it continues,
+ * or, for a lone child's branch, below that branch where a fork's bar would
+ * stand, or next to the card. `dx` is in on-screen px, like the dots (see
+ * COVERAGE_DOTS).
+ */
+export interface CoverageMark {
+  parentId: string;
+  x: number;
+  y: number;
+  dx: number;
+  /** A lone child's: drawn only from about zoom 0.6 up (see LONE_COVERAGE_EDGE_SCALE). */
+  lone: boolean;
+  /**
+   * Three, or two where the third would come near other ink at the largest stroke
+   * factor that draws it. A mark whose first two dots would is not drawn at all.
+   */
+  dots: 2 | 3;
 }
 
 /** Where a layout draws its nodes, and each of its branches by edge id. */
 export interface DrawnTree {
   positions: Readonly<Record<string, { x: number; y: number }>>;
   branches: ReadonlyMap<string, DrawnBranch>;
+  /** Coverage marks by the id of the branch that draws them. */
+  coverageMarks: ReadonlyMap<string, CoverageMark>;
 }
+
+// The largest stroke factor a fork's coverage mark is drawn at (it steps out at
+// far level of detail), and the clearance a mark keeps from other ink, in
+// on-screen px: half the heaviest stroke (a selection's path in forced colours)
+// and one more.
+const FORK_COVERAGE_EDGE_SCALE = edgeScaleFor(LOD_NEAR_ZOOM);
+const MARK_CLEARANCE = 1.5 + 1;
 
 /**
  * The branches of a laid-out visual tree, each with the anchors the canvas draws
- * it from, and whether it is an inner arm of its junction (see DrawnBranch). A
- * branch whose ends the layout does not place is left out.
+ * it from, and whether it is an inner arm of its junction (see DrawnBranch), and
+ * its coverage marks (see CoverageMark). A branch whose ends the layout does not
+ * place is left out.
  */
 export function drawnTree(
-  nodes: readonly ScientificNode[],
+  nodes: readonly VisualNode[],
   placements: readonly { id: string; parentId: string; childId: string }[],
   layout: Pick<CladogramGeometry, 'positions' | 'nodeWidths' | 'metrics'>
 ): DrawnTree {
@@ -89,7 +123,108 @@ export function drawnTree(
     const span = armSpans.get(branch.parentId);
     branch.innerArm = Boolean(span && branch.anchors.ty > span.top + 0.01 && branch.anchors.ty < span.bottom - 0.01);
   }
-  return { positions: layout.positions, branches };
+  // Each mark with the node its branches leave, whose own branches it clears by design.
+  const marks: Array<{ edgeId: string; sourceId: string; mark: CoverageMark }> = [];
+  const branchesFrom = new Map<string, Array<[string, DrawnBranch]>>();
+  for (const [edgeId, branch] of branches) {
+    const leaving = branchesFrom.get(branch.parentId);
+    if (leaving) leaving.push([edgeId, branch]);
+    else branchesFrom.set(branch.parentId, [[edgeId, branch]]);
+  }
+  for (const node of nodes) {
+    if (node.visualCoverage !== 'partial') continue;
+    const parentId = node.visualOriginId ?? node.id;
+    const leaving = branchesFrom.get(node.id) ?? [];
+    if (node.kind === 'branch') {
+      // A fork: the bar goes on past its lowest arm.
+      const lowest = leaving.reduce<[string, DrawnBranch] | null>(
+        (best, entry) => (!best || entry[1].anchors.ty > best[1].anchors.ty ? entry : best),
+        null
+      );
+      if (!lowest) continue;
+      const [edgeId, branch] = lowest;
+      marks.push({
+        edgeId,
+        sourceId: node.id,
+        mark: { parentId, x: branch.anchors.sx, y: branch.anchors.ty, dx: 0, lone: false, dots: 3 }
+      });
+    } else if (leaving.length === 1) {
+      // A lone child: where a fork's bar would stand, in the lane just before its
+      // card. Next to the parent card when the child is a junction, which stands
+      // in a lane of its own, or when the branch steps down on its way.
+      const [[edgeId, branch]] = leaving;
+      const { sx, sy, tx, ty } = branch.anchors;
+      const lane = tx - layout.metrics.bandPadding - layout.metrics.corridorMargin;
+      const inLane = nodeById.get(branch.childId)?.kind !== 'branch' && Math.abs(ty - sy) < 0.5 && lane > sx;
+      const mark = inLane
+        ? { parentId, x: lane, y: sy, dx: 0, lone: true, dots: 3 as const }
+        : { parentId, x: sx, y: sy, dx: COVERAGE_DOTS.gutter, lone: true, dots: 3 as const };
+      marks.push({ edgeId, sourceId: node.id, mark });
+    }
+  }
+  const drawnMarks = fitCoverageMarks(marks, branches, nodes, layout);
+  // The bar goes on past a fork's lowest arm into its mark: that arm meets it in a T.
+  for (const [edgeId, mark] of drawnMarks) if (!mark.lone) branches.get(edgeId)!.innerArm = true;
+  return { positions: layout.positions, branches, coverageMarks: drawnMarks };
+}
+
+/**
+ * The coverage marks that fit, by the id of the branch that draws them. A mark's
+ * column of dots, taken with their radius, must keep MARK_CLEARANCE from every
+ * card and from every branch but those leaving its own node, at the largest
+ * stroke factor it is drawn at. Where the third dot, or the gap down to it, would
+ * not, the mark is shortened to two dots; where the first two would not either,
+ * it is left out, since the dots never lie on other ink. Branches are taken as
+ * their unrounded corners, which covers the rounded ones.
+ */
+function fitCoverageMarks(
+  marks: ReadonlyArray<{ edgeId: string; sourceId: string; mark: CoverageMark }>,
+  branches: ReadonlyMap<string, DrawnBranch>,
+  nodes: readonly VisualNode[],
+  layout: Pick<CladogramGeometry, 'positions' | 'nodeWidths' | 'metrics'>
+): Map<string, CoverageMark> {
+  const fitted = new Map<string, CoverageMark>();
+  if (!marks.length) return fitted;
+  // Axis-aligned boxes of every branch segment, by the node it leaves, and of every card.
+  type Box = { sourceId: string | null; x0: number; y0: number; x1: number; y1: number };
+  const boxes: Box[] = [];
+  for (const { parentId, anchors, fromJunction } of branches.values()) {
+    const points: Point[] = cladogramEdgePoints(anchors.sx, anchors.sy, anchors.tx, anchors.ty, fromJunction);
+    for (let index = 1; index < points.length; index += 1) {
+      const [[ax, ay], [bx, by]] = [points[index - 1], points[index]];
+      boxes.push({
+        sourceId: parentId,
+        x0: Math.min(ax, bx),
+        y0: Math.min(ay, by),
+        x1: Math.max(ax, bx),
+        y1: Math.max(ay, by)
+      });
+    }
+  }
+  for (const node of nodes) {
+    const position = layout.positions[node.id];
+    if (node.kind === 'branch' || !position) continue;
+    const { x, y, width, height } = cladogramAnchorBox(node, position, layout.metrics, layout.nodeWidths);
+    boxes.push({ sourceId: null, x0: x, y0: y, x1: x + width, y1: y + height });
+  }
+  const { radius, pitch, first } = COVERAGE_DOTS;
+  for (const { edgeId, sourceId, mark } of marks) {
+    const k = mark.lone ? LONE_COVERAGE_EDGE_SCALE : FORK_COVERAGE_EDGE_SCALE;
+    // The column from the top of the first dot to the bottom of the last of `dots`, and the clearance around it.
+    const margin = (radius + MARK_CLEARANCE) * k;
+    const left = mark.x + mark.dx * k - margin;
+    const right = mark.x + mark.dx * k + margin;
+    const top = mark.y + first * k - margin;
+    const reaches = (dots: number) => {
+      const bottom = mark.y + (first + (dots - 1) * pitch) * k + margin;
+      return boxes.some(
+        (box) => box.sourceId !== sourceId && box.x0 < right && box.x1 > left && box.y0 < bottom && box.y1 > top
+      );
+    };
+    if (!reaches(3)) fitted.set(edgeId, mark);
+    else if (!reaches(2)) fitted.set(edgeId, { ...mark, dots: 2 });
+  }
+  return fitted;
 }
 
 /**
@@ -100,7 +235,10 @@ export function drawnTree(
  * border, where its branch arrives, so that branch stays drawn: a whole column
  * narrows when its widest name is collapsed away. With no `before`, all move.
  */
-export function movedBranches(before: DrawnTree | null, after: DrawnTree): string[] {
+export function movedBranches(
+  before: Pick<DrawnTree, 'positions' | 'branches'> | null,
+  after: Pick<DrawnTree, 'positions' | 'branches'>
+): string[] {
   const glides = (id: string) => {
     const from = before?.positions[id];
     const to = after.positions[id];

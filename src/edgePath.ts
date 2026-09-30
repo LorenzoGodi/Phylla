@@ -1,4 +1,4 @@
-type Point = [number, number];
+export type Point = [number, number];
 
 /** World box of a laid-out node: a card's outer border box, or a junction's 1 px point. */
 export interface AnchorBox {
@@ -114,8 +114,8 @@ export function roundedPathLength(points: Point[], radius: number): number {
   return length + Math.hypot(last[0] - from[0], last[1] - from[1]);
 }
 
-/** The corners an orthogonal cladogram connector turns (see cladogramEdgePath). */
-function cladogramEdgePoints(
+/** The corners an orthogonal cladogram connector turns (see cladogramEdgePath), before they are rounded. */
+export function cladogramEdgePoints(
   sourceX: number,
   sourceY: number,
   targetX: number,

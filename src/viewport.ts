@@ -79,6 +79,9 @@ export function anchorWorldPoint(
 /** Zoom ratio between two branch-weight bands: one step of the zoom buttons. */
 export const EDGE_SCALE_BAND = 1.4;
 
+/** Below this zoom card text is unreadable: cards render as rank-coloured tiles and fine marks step out. */
+export const LOD_NEAR_ZOOM = 0.34;
+
 /**
  * Farthest zoom whose branch weight is held on screen. Past it the branches thin
  * out with the canvas again: a 1 px far stroke is then at most 12 world px wide,
@@ -100,6 +103,14 @@ export function edgeScaleFor(zoom: number): number {
   const bandZoom = Math.max(EDGE_SCALE_FLOOR_ZOOM, EDGE_SCALE_BAND ** band);
   return bandZoom <= 1 ? 1 / bandZoom : 1 / Math.sqrt(bandZoom);
 }
+
+/**
+ * The largest stroke factor at which a lone child's coverage mark is drawn: from
+ * the zoom band of about 0.6 up (the band round 1 / EDGE_SCALE_BAND, from zoom
+ * 0.604). Further out the 139 lone-child marks would read as noise; a fork's
+ * marks stay down to the far level of detail.
+ */
+export const LONE_COVERAGE_EDGE_SCALE = edgeScaleFor(1 / EDGE_SCALE_BAND);
 
 export function easeInOutCubic(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;

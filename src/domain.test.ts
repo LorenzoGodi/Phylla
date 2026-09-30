@@ -7,6 +7,7 @@ import {
   cardAccessibleName,
   collapsedTaxaCount,
   countDescendants,
+  emptyViewCause,
   hiddenBy,
   scientificParents,
   taxonDisplayName,
@@ -135,6 +136,21 @@ describe('dataset migrato', () => {
     expect(hiddenBy(id('Larix'), { ...options, rankFilter: 'genere' })?.byRankFilter).toBe(false);
     expect(hiddenBy(id('Pinaceae'), { ...options, rankFilter: 'genere' })?.byRankFilter).toBe(false);
     expect(hiddenBy(id('Larix decidua'), { ...options, rankFilter: 'genere' })?.byRankFilter).toBe(true);
+  });
+
+  it('dice perché la vista non disegna nulla: un rango senza taxa, o taxa tutti nei rami compressi', () => {
+    const id = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+    const options = { nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter: null };
+    expect(emptyViewCause(options)).toBeNull();
+    expect(emptyViewCause({ ...options, rankFilter: 'famiglia' })).toBeNull();
+    expect(emptyViewCause({ ...options, rankFilter: 'sottogenere' })).toBe('rank');
+    // Every class of the poster is a gymnosperm: collapsed, the rank still has taxa, behind the collapse.
+    expect(emptyViewCause({ ...options, collapsedIds: [id('Gimnosperme')], rankFilter: 'classe' })).toBe('collapsed');
+    expect(emptyViewCause({ ...options, collapsedIds: [id('Eukaryota')], rankFilter: 'famiglia' })).toBe('collapsed');
+    expect(emptyViewCause({ ...options, collapsedIds: [id('Eukaryota')], rankFilter: 'sottogenere' })).toBe('rank');
+    // One match left outside the collapses is enough to draw.
+    expect(emptyViewCause({ ...options, collapsedIds: [id('Pinaceae')], rankFilter: 'classe' })).toBeNull();
+    expect(emptyViewCause({ ...options, collapsedIds: [id('Eukaryota')] })).toBeNull();
   });
 
   it('dice perché un taxon non è disegnato anche su un ciclo nei dati', () => {

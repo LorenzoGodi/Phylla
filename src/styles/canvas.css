@@ -240,16 +240,29 @@
 .canvas-state svg {
   color: var(--accent);
 }
+/* Pills with recovery actions: as wide as their text, but never past the canvas,
+   where the text wraps beside the buttons. */
+.canvas-state--empty,
 .canvas-state--error {
   width: max-content;
   max-width: calc(100% - 32px);
   padding-block: 7px;
-  color: var(--danger);
-  border-color: var(--danger-soft-border);
   line-height: var(--leading-snug);
 }
+.canvas-state--empty svg,
 .canvas-state--error svg {
   flex: none;
+}
+/* A view that leaves nothing to draw says so over the empty canvas, with the way back. */
+.canvas-state--empty {
+  top: 40%;
+  color: var(--text-secondary);
+}
+.canvas-state--error {
+  color: var(--danger);
+  border-color: var(--danger-soft-border);
+}
+.canvas-state--error svg {
   color: currentColor;
 }
 /* Recovery actions (expand all, clear the rank filter) inside the error pill. */
@@ -335,6 +348,34 @@
    darker dot. */
 .tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .react-flow__edge-path {
   stroke: color-mix(in srgb, var(--edge-stroke) var(--edge-dim-mix), var(--bg-canvas));
+}
+/* A parent's coverage mark (CoverageDots in CladogramEdge): its group has more
+   members than the poster shows. Dots in the branches' muted colour, placed in
+   world px and drawn in on-screen px, scaled by --edge-k like the strokes. Pure
+   drawing, never dashed: around a selection it steps back with the branch that
+   carries it, the bar it continues, and it steps out of the overview, too fine
+   to read there. */
+.coverage-mark {
+  fill: var(--canvas-coverage);
+  stroke: none;
+  pointer-events: none;
+  transition:
+    opacity var(--dur-slow) var(--ease),
+    fill var(--dur) var(--ease);
+}
+.coverage-mark__dots {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transform: scale(var(--edge-k, 1));
+}
+.tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .coverage-mark {
+  fill: color-mix(in srgb, var(--canvas-coverage) var(--canvas-edge-dim-mix), var(--bg-canvas));
+}
+/* A lone child's mark only from about zoom 0.6 up (TreeCanvas sets the flag with
+   the stroke factor): further out, one under nearly every single branch is noise. */
+.tree-canvas[data-lod='far'] .coverage-mark,
+.react-flow__edges:not([data-lone-coverage]) .coverage-mark[data-lone] {
+  opacity: 0;
 }
 
 /* Taxon nodes — fixed geometry (do not change width/height, they feed the layout solver + e2e) */
@@ -725,6 +766,49 @@
 .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .collapsed-marker {
   color: color-mix(in srgb, var(--marker-color) var(--marker-dim-mix), var(--bg-canvas));
 }
+/* Children a filter leaves out (FilterCue in PhyllaNode): a funnel and '+N' in
+   the gutter right of the card, just above its branch axis, clear of a branch
+   leaving there at its heaviest near stroke. The funnel muted, the count in the
+   branches' own colour like the collapsed marker's, legible at its small size;
+   both unreadable from afar, like the card's text. Never a hit target. */
+.filter-cue {
+  position: absolute;
+  bottom: 50%;
+  left: 100%;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 4px;
+  padding-left: 3px;
+  color: var(--canvas-edge);
+  font-size: 8.5px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  transition:
+    color var(--dur) var(--ease),
+    opacity var(--dur-slow) var(--ease);
+}
+.filter-cue--detailed {
+  gap: 3px;
+  font-size: 9.5px;
+}
+.filter-cue__funnel {
+  flex: none;
+  fill: var(--canvas-coverage);
+  transition: fill var(--dur) var(--ease);
+}
+.tree-canvas[data-lod='far'] .filter-cue {
+  opacity: 0;
+}
+.tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .filter-cue {
+  color: color-mix(in srgb, var(--canvas-edge) var(--canvas-edge-dim-mix), var(--bg-canvas));
+}
+.tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .filter-cue__funnel {
+  fill: color-mix(in srgb, var(--canvas-coverage) var(--canvas-edge-dim-mix), var(--bg-canvas));
+}
 /* From afar the wedge is a speck, so a collapsed branch's tile has a notch on its
    right, where the branches would leave: it shows the card below, in the surface
    colour. The tile is only seen from afar, but the notch is always cut, so it
@@ -815,6 +899,9 @@
 .tree-canvas[data-animating] .react-flow__edge-path,
 .tree-canvas[data-animating] .collapsed-marker,
 .tree-canvas[data-animating] .collapsed-marker__count,
+.tree-canvas[data-animating] .coverage-mark,
+.tree-canvas[data-animating] .filter-cue,
+.tree-canvas[data-animating] .filter-cue__funnel,
 .tree-canvas[data-animating] .rank-band__watermark {
   transition: none;
 }
@@ -929,6 +1016,27 @@
     --marker-color: CanvasText;
   }
   .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .collapsed-marker {
+    color: color-mix(in srgb, CanvasText 50%, Canvas);
+  }
+  /* The coverage marks and the filter cue too: muted colours would be lost. */
+  .coverage-mark,
+  .filter-cue {
+    forced-color-adjust: none;
+  }
+  .coverage-mark {
+    fill: CanvasText;
+  }
+  .filter-cue {
+    color: CanvasText;
+  }
+  .filter-cue__funnel,
+  .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .filter-cue__funnel {
+    fill: currentColor;
+  }
+  .tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .coverage-mark {
+    fill: color-mix(in srgb, CanvasText 50%, Canvas);
+  }
+  .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .filter-cue {
     color: color-mix(in srgb, CanvasText 50%, Canvas);
   }
   /* Every rank column is painted as the canvas: a thin frame keeps them apart. */

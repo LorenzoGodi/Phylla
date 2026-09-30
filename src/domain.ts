@@ -148,6 +148,21 @@ export function hiddenBy(
   return { collapsedAncestors, byRankFilter };
 }
 
+/**
+ * Why the Poster has nothing to draw, if so: the rank filter matches no taxon of
+ * the data ('rank'), or every match sits inside a collapsed branch ('collapsed'),
+ * so only expanding brings them back. Null while the view draws something.
+ */
+export function emptyViewCause(options: {
+  nodes: ScientificNode[];
+  placements: Placement[];
+  collapsedIds: string[];
+  rankFilter: string | null;
+}): 'rank' | 'collapsed' | null {
+  if (visibleNodeIds(options).size) return null;
+  return visibleNodeIds({ ...options, collapsedIds: [] }).size ? 'collapsed' : 'rank';
+}
+
 /** Each node's scientific parent: a local override wins over the placement it replaced. */
 export function scientificParents(placements: Placement[]): Map<string, string> {
   const parentByChild = new Map<string, string>();
