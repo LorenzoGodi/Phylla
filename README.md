@@ -167,14 +167,15 @@ senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
   sostiene campiona uno dei figli, è un raggruppamento locale che il sintetico
   non conferma, oppure un figlio non è monofiletico rispetto a un fratello nel
   sintetico (annidato in esso, segnato `^`).
-- **Pettine**: l'ordine di divergenza non è noto (il sintetico lascia i figli
+- **Rastrello**: l'ordine di divergenza non è noto (il sintetico lascia i figli
   irrisolti o un figlio non è collocabile); tutti i rami partono dalla stessa
   barra e nessun annidamento viene inventato. Un figlio non collocabile
-  (`unplacedMembers`, segnato `?`) pende dal pettine della radice, ma la sua
-  posizione è ignota anche rispetto agli snodi interni: la tela dovrà
-  disegnarlo come tale. Un figlio irrisolto (`°`) ha i suoi membri sparsi in
-  una politomia del sintetico insieme a un fratello (Crassula accanto a
-  Kalanchoe dentro Crassulaceae): non inventa un ordine e non tratteggia.
+  (`unplacedMembers`, segnato `?`) pende dal rastrello della radice, ma la sua
+  posizione è ignota anche rispetto agli snodi interni: l'Inspector lo dice non
+  collocabile nell'albero di Open Tree. Un figlio irrisolto (`°`) ha i suoi
+  membri sparsi in una politomia del sintetico insieme a un fratello (Crassula
+  accanto a Kalanchoe dentro Crassulaceae): non inventa un ordine e non
+  tratteggia, e l'Inspector dice che i loro membri sono mescolati.
 
 La soglia è la maggioranza degli studi distinti (più alberi dello stesso studio
 contano una volta): se bastasse un solo studio contrario, relazioni da manuale
@@ -186,15 +187,15 @@ biforcazioni contestate, da 9 contro 1 a 5 contro 3; restano tratteggiate
 quelle a parità o in minoranza (Garryales accanto alle lamiidi, 1 contro 1) e
 le quattro con un figlio annidato anche se a maggioranza (#0078, #0150, #0174 e
 #0257). Delle 113 biforcazioni ne restano tratteggiate 38 (erano 51); i due
-pettini sono continui. Stato ed evidenze restano quelli verificati: la soglia
+rastrelli sono continui. Stato ed evidenze restano quelli verificati: la soglia
 decide soltanto il tratto.
 
 Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato, dai
 figli annidati e, per un raggruppamento contestato, dal conto degli studi;
-`shape` soltanto dal numero di bracci (pettine da tre in su), quindi un pettine
-può essere tratteggiato se il suo stato non è continuo. La tela però non sa
-ancora tratteggiare un pettine, i cui bracci condividono la barra: un test fallisce
-se una rigenerazione ne produce uno.
+`shape` soltanto dal numero di bracci (rastrello da tre in su), quindi un
+rastrello può essere tratteggiato se il suo stato non è continuo. La tela però
+non sa ancora tratteggiare un rastrello, i cui bracci condividono la barra: un
+test fallisce se una rigenerazione ne produce uno.
 
 ### Copertura dei figli
 
@@ -274,12 +275,12 @@ OTT colloca fuori dal nodo (`outsideChildIds`: Lathyrus oleraceus, che per OTT �
 Pisum sativum) o solo fra figli che non contano (`excludedChildIds`: Fragaria ×
 ananassa, un ibrido). I conti seguono la tassonomia di Open Tree, non APG IV
 (Vitales 1 di 2 perché OTT tiene separate le Leeaceae, Asparagales 5 di 16
-perché tiene le Hyacinthaceae come famiglia), e l'Inspector dovrà dirlo; fra le
+perché tiene le Hyacinthaceae come famiglia), e l'Inspector lo dice; fra le
 specie i totali sono per eccesso, perché comprendono varianti ortografiche,
 sinonimi e fossili che OTT non segna. Con opentree16.1 / ott3.7draft3
 risultano 55 nodi completi (32 cladi anonimi), 168 parziali, 4 non applicabili
-e 22 sconosciuti. La tela disegnerà un segno discreto soltanto sui nodi
-`partial` e l'Inspector ne mostrerà i numeri; la copertura non tocca tratto e
+e 22 sconosciuti. La tela disegna un segno discreto soltanto sui nodi
+`partial` e l'Inspector ne mostra i numeri; la copertura non tocca tratto e
 forma. La catena di Ginkgo resta senza segno: Ginkgoaceae e Ginkgoales sono
 complete, Ginkgo è `unknown`. `branchCoverage` della revisione scientifica resta
 com'è e non entra nel file.
@@ -395,14 +396,28 @@ anonimo. Un clade anonimo è disegnato soltanto come biforcazione: se un filtro 
 uno spostamento gli lascia un solo figlio, il ramo prosegue diritto fino a quel
 figlio; se non gliene lascia nessuno, non è disegnato.
 Ogni diramazione segue il piano verificato su Open Tree del suo genitore (vedi
-[Ordine dei rami (Open Tree)](#ordine-dei-rami-open-tree)): una biforcazione è
-continua quando il raggruppamento è sostenuto, tratteggiata quando è incerto, e
-i figli di cui non si conosce l'ordine di divergenza partono tutti dalla stessa
-barra (un rastrello), senza scale inventate; il tratto entrante da sinistra
-resta continuo. Se una vista nasconde alcuni figli, il piano è potato ai figli
-visibili; se i figli del genitore cambiano dopo la verifica (un taxon aggiunto
-o spostato lì), la diramazione non afferma alcun ordine: una biforcazione o un
-rastrello continui, non verificati.
+[Ordine dei rami (Open Tree)](#ordine-dei-rami-open-tree)), con tre regole:
+
+- **tratto continuo**: una relazione sostenuta, dagli studi o, alla radice di un
+  taxon nominato, dalla classificazione stessa;
+- **tratteggio**: una relazione incerta, esattamente le biforcazioni che il
+  generatore segna `dashed`: gli studi che la contestano sono almeno quanti
+  quelli che la sostengono, Open Tree la contraddice o non ha studi che la
+  mettano alla prova, oppure per Open Tree un figlio sta dentro un fratello. Il
+  tratteggio non dice mai che mancano figli;
+- **rastrello**: quando l'ordine di divergenza non è noto, tutti i rami partono
+  dalla stessa barra, senza annidamenti inventati.
+
+Il tratto entrante da sinistra resta continuo. Se una vista nasconde alcuni
+figli, il piano è potato ai figli visibili; se i figli del genitore cambiano
+dopo la verifica (un taxon aggiunto o spostato lì), la diramazione non afferma
+alcun ordine: una biforcazione o un rastrello continui, non verificati.
+Se nella tassonomia di Open Tree il gruppo ha altri membri che il poster non
+mostra (copertura `partial`), la barra della sua diramazione prosegue oltre il
+braccio più basso in tre punti in colonna; per un genitore con un solo figlio i
+punti stanno sotto il suo ramo e compaiono da zoom 0,6 circa. È un segno a
+parte, mai un tratteggio. I figli che un filtro di rango lascia fuori sono
+indicati accanto al blocco da un imbuto e da **+N**.
 Un ramo compresso non si confonde con una foglia: accanto al blocco, dove
 partirebbero i suoi rami, un cuneo dice quanti taxa nasconde (**+N**), e da
 lontano la sua tessera ha una tacca sul lato destro. L'inspector lo descrive
@@ -413,7 +428,17 @@ Ricerca e inspector si aprono sopra la tela, mentre minimappa e controlli di
 zoom sono disponibili dalla toolbar flottante. Rotella e trackpad spostano la
 tela sui due assi e l'inspector mostra l'intero percorso dalla radice al taxon.
 L'inspector elenca anche i figli del taxon e gli altri figli del suo genitore, e
-descrive la diramazione così come è disegnata: quanti raggruppamenti Open Tree
-sostiene e quanti sono incerti, un ordine di divergenza non noto, un ordine non
-verificato e i figli nascosti dalla vista. La legenda spiega soltanto le
-codifiche presenti nella tela, relazioni incerte e collocazioni locali.
+dice che cosa sa Open Tree del raggruppamento subito sopra il taxon, così come è
+disegnato: confermato da quanti studi, sostenuto o incerto con gli studi che lo
+contestano (fino a tre, con il link alla loro pagina su Open Tree), non
+confermato e che cosa Open Tree raggruppa invece, un figlio che per Open Tree
+sta dentro un fratello, figli i cui membri Open Tree mescola, un ordine di
+divergenza non noto, un figlio non collocabile o un ordine non verificato. Per
+un genitore dice quanti membri del gruppo mostra il poster («Nel poster 3 di 9
+famiglie di Rosales») e alcuni di quelli che mancano, oppure che ci sono tutti,
+e avverte se i suoi figli sono cambiati dopo la verifica; accanto, la sintesi e
+la tassonomia di Open Tree usate e la data della verifica. Dice anche quanti figli
+nascondono i filtri e, per un ramo compresso, quanti taxa nasconde. La legenda
+spiega soltanto le codifiche presenti nella tela: relazioni sostenute e
+incerte, rastrelli, altri membri del gruppo non nel poster, figli nascosti dai
+filtri, rami compressi e collocazioni locali.

@@ -20,7 +20,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, FilterX, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildVisualCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
-import { BRANCH_DASH, capCompensatedDash, isDashedBranch } from '../branchStroke';
+import { BRANCH_DASH, capCompensatedDash, COVERAGE_DOTS, isDashedBranch } from '../branchStroke';
 import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
@@ -33,7 +33,16 @@ import {
   taxonDisplayName,
   visibleTree
 } from '../domain';
-import { DASHED_BRANCH_LEGEND, OVERRIDE_BRANCH_LEGEND } from '../forkLabels';
+import { roundedPath } from '../edgePath';
+import {
+  COLLAPSED_LEGEND,
+  COVERAGE_LEGEND,
+  DASHED_BRANCH_LEGEND,
+  FILTERED_LEGEND,
+  OVERRIDE_BRANCH_LEGEND,
+  RAKE_LEGEND,
+  SOLID_BRANCH_LEGEND
+} from '../forkLabels';
 import { calculateLayout } from '../layout';
 import {
   CONTENT_NODE_Z_INDEX,
@@ -74,7 +83,14 @@ import {
 } from '../viewport';
 import { CanvasControls } from './CanvasControls';
 import { CladogramEdge, type CladogramEdgeData } from './CladogramEdge';
-import { PhyllaNode, RankBand, type PhyllaNodeData, type RankBandData } from './PhyllaNode';
+import {
+  CollapsedWedge,
+  FilterFunnel,
+  PhyllaNode,
+  RankBand,
+  type PhyllaNodeData,
+  type RankBandData
+} from './PhyllaNode';
 
 const nodeTypes: NodeTypes = {
   phylla: PhyllaNode,
@@ -159,6 +175,14 @@ const EDGE_WIDTH = 1.5;
 const OVERRIDE_EDGE_WIDTH = 2.2;
 const FORCED_OVERRIDE_EDGE_WIDTH = 2.6;
 
+// Every legend key is as wide as three dashes and two gaps of a dashed arm at
+// zoom 1; the legend passes it on to its key column (canvas.css).
+const LEGEND_KEY_WIDTH = 3 * BRANCH_DASH.on + 2 * BRANCH_DASH.off;
+// Where a key's bar stands, in the rake and the coverage keys alike, and the
+// radius of its rounded corners: the connectors' own, scaled to the key.
+const LEGEND_BAR_X = 8;
+const LEGEND_CORNER = 3;
+
 /**
  * A legend key drawn with the branches' own stroke model at zoom 1: three
  * visible dashes of a dashed branch, with round caps and the cap-compensated
@@ -175,20 +199,75 @@ function LegendSwatch({
   strokeWidth: number;
   capWidth?: number;
 }) {
-  const width = 3 * BRANCH_DASH.on + 2 * BRANCH_DASH.off;
   const dash = capCompensatedDash(strokeWidth);
   return (
-    <svg className="cladogram-legend__swatch" width={width} height={6} aria-hidden="true">
+    <svg className="cladogram-legend__stroke" width={LEGEND_KEY_WIDTH} height={6}>
       <line
         x1={capWidth / 2}
         y1={3}
-        x2={width - capWidth / 2}
+        x2={LEGEND_KEY_WIDTH - capWidth / 2}
         y2={3}
         strokeWidth={strokeWidth}
         strokeDasharray={dashed ? `${dash.on} ${dash.off}` : undefined}
       />
     </svg>
   );
+}
+
+/**
+ * The rake key: a trunk into a bar and three arms leaving it, the outer two
+ * round their corners as a fork does, the inner one meets the bar in a T.
+ */
+function RakeSwatch() {
+  const cap = EDGE_WIDTH / 2;
+  const [top, middle, bottom] = [cap + 0.5, 6, 11.5 - cap];
+  const end = LEGEND_KEY_WIDTH - cap;
+  const outerArm = (y: number) =>
+    roundedPath(
+      [
+        [LEGEND_BAR_X, middle],
+        [LEGEND_BAR_X, y],
+        [end, y]
+      ],
+      LEGEND_CORNER
+    );
+  return (
+    <svg className="cladogram-legend__stroke" width={LEGEND_KEY_WIDTH} height={12}>
+      <path d={`${outerArm(top)} ${outerArm(bottom)} M ${cap} ${middle} H ${end}`} strokeWidth={EDGE_WIDTH} />
+    </svg>
+  );
+}
+
+/**
+ * The coverage key: the lowest arm of a fork, and the bar going on past it in
+ * the coverage mark's dots, at their size and pitch at zoom 1 (COVERAGE_DOTS).
+ */
+function CoverageSwatch() {
+  const { radius, pitch, first } = COVERAGE_DOTS;
+  const cap = EDGE_WIDTH / 2;
+  const arm = cap + 1.5;
+  const height = Math.ceil(arm + first + 2 * pitch + radius);
+  return (
+    <svg className="cladogram-legend__stroke" width={LEGEND_KEY_WIDTH} height={height}>
+      <path d={`M ${LEGEND_BAR_X} ${cap} V ${arm} H ${LEGEND_KEY_WIDTH - cap}`} strokeWidth={EDGE_WIDTH} />
+      <g className="cladogram-legend__dots">
+        {[0, 1, 2].map((index) => (
+          <circle key={index} cx={LEGEND_BAR_X} cy={arm + first + index * pitch} r={radius} />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+/** Which encodings the canvas draws right now: the legend keys only those. */
+interface LegendKeys {
+  solid: boolean;
+  dashed: boolean;
+  rake: boolean;
+  coverage: boolean;
+  filtered: boolean;
+  collapsed: boolean;
+  override: boolean;
 }
 
 /**
@@ -1014,17 +1093,38 @@ export function TreeCanvas() {
     userMovedRef.current = true;
   }, []);
 
-  // The legend keys only the encodings the canvas draws right now.
+  // The legend keys only the encodings the canvas draws right now: a lone
+  // child's coverage mark only from the zoom that shows it (syncEdgeScale).
+  const loneCoverageShown = edgeScaleFor(viewport.zoom) <= LONE_COVERAGE_EDGE_SCALE;
   const legend = useMemo(() => {
-    let dashed = false;
-    let override = false;
+    const keys: LegendKeys = {
+      solid: false,
+      dashed: false,
+      rake: false,
+      coverage: false,
+      filtered: false,
+      collapsed: false,
+      override: false
+    };
+    const rakes = new Set<string>();
+    for (const node of flowNodes) {
+      const data = node.data as Partial<PhyllaNodeData>;
+      if (data.fork?.shape === 'rake') rakes.add(node.id);
+      // As the card draws its markers: a collapse's wedge wins over the filter cue.
+      if (data.collapsed && (data.hiddenCount ?? 0) > 0) keys.collapsed = true;
+      else if ((data.filteredCount ?? 0) > 0) keys.filtered = true;
+    }
+    keys.rake = rakes.size > 0;
     for (const edge of flowEdges) {
       const data = edge.data as Partial<CladogramEdgeData> | undefined;
-      dashed ||= Boolean(data?.dashed);
-      override ||= Boolean(data?.override);
+      // A rake's arms are solid, but the rake key says what they mean.
+      if (data?.stroke === 'solid' && !rakes.has(edge.source)) keys.solid = true;
+      if (data?.dashed) keys.dashed = true;
+      if (data?.coverage && (loneCoverageShown || !data.coverage.lone)) keys.coverage = true;
+      if (data?.override) keys.override = true;
     }
-    return { dashed, override };
-  }, [flowEdges]);
+    return keys;
+  }, [flowEdges, flowNodes, loneCoverageShown]);
 
   return (
     <section
@@ -1094,18 +1194,70 @@ export function TreeCanvas() {
         onFit={() => fitView(FIT_MS)}
         onToggleMinimap={() => setMinimapOpen(!minimapOpen)}
       />
-      {(legend.dashed || legend.override) && (
-        // role="list" survives list-style: none in WebKit.
-        <ul className="cladogram-legend" role="list" aria-label="Legenda del cladogramma">
+      {Object.values(legend).some(Boolean) && (
+        // role="list" survives list-style: none in WebKit. The keys repeat what
+        // the rows say, so assistive technology reads the rows alone.
+        <ul
+          className="cladogram-legend"
+          role="list"
+          aria-label="Legenda del cladogramma"
+          style={{ '--legend-key-width': `${LEGEND_KEY_WIDTH}px` } as React.CSSProperties}
+        >
+          {legend.solid && (
+            <li className="cladogram-legend__solid">
+              <span className="cladogram-legend__swatch" aria-hidden="true">
+                <LegendSwatch dashed={false} strokeWidth={EDGE_WIDTH} />
+              </span>
+              <span>{SOLID_BRANCH_LEGEND}</span>
+            </li>
+          )}
           {legend.dashed && (
-            <li>
-              <LegendSwatch dashed strokeWidth={EDGE_WIDTH} />
+            <li className="cladogram-legend__dashed">
+              <span className="cladogram-legend__swatch" aria-hidden="true">
+                <LegendSwatch dashed strokeWidth={EDGE_WIDTH} />
+              </span>
               <span>{DASHED_BRANCH_LEGEND}</span>
+            </li>
+          )}
+          {legend.rake && (
+            <li className="cladogram-legend__rake">
+              <span className="cladogram-legend__swatch" aria-hidden="true">
+                <RakeSwatch />
+              </span>
+              <span>{RAKE_LEGEND}</span>
+            </li>
+          )}
+          {legend.coverage && (
+            <li className="cladogram-legend__coverage">
+              <span className="cladogram-legend__swatch" aria-hidden="true">
+                <CoverageSwatch />
+              </span>
+              <span>{COVERAGE_LEGEND}</span>
+            </li>
+          )}
+          {legend.filtered && (
+            <li className="cladogram-legend__filtered">
+              <span className="cladogram-legend__swatch cladogram-legend__cue" aria-hidden="true">
+                <FilterFunnel />
+                <span>+N</span>
+              </span>
+              <span>{FILTERED_LEGEND}</span>
+            </li>
+          )}
+          {legend.collapsed && (
+            <li className="cladogram-legend__collapsed">
+              <span className="cladogram-legend__swatch cladogram-legend__cue" aria-hidden="true">
+                <CollapsedWedge appearance="compact" />
+                <span>+N</span>
+              </span>
+              <span>{COLLAPSED_LEGEND}</span>
             </li>
           )}
           {legend.override && (
             <li className="cladogram-legend__override">
-              <LegendSwatch dashed={false} strokeWidth={OVERRIDE_EDGE_WIDTH} capWidth={FORCED_OVERRIDE_EDGE_WIDTH} />
+              <span className="cladogram-legend__swatch" aria-hidden="true">
+                <LegendSwatch dashed={false} strokeWidth={OVERRIDE_EDGE_WIDTH} capWidth={FORCED_OVERRIDE_EDGE_WIDTH} />
+              </span>
               <span>{OVERRIDE_BRANCH_LEGEND}</span>
             </li>
           )}

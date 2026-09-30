@@ -3,6 +3,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { ForkPlanRef, ForkShape, ForkStroke, ForkVerdict } from '../cladogram';
 import { RANK_WATERMARK_OFFSET, RANK_WATERMARK_PITCH } from '../constants';
 import { taxonDisplayName } from '../domain';
+import { filteredChildrenLine } from '../forkLabels';
 import type { AssignedTaxonTag, NodeAppearance, RankDefinition, ScientificNode } from '../types';
 import { TagChip } from './TaxonTags';
 
@@ -45,14 +46,30 @@ const COLLAPSED_WEDGE: Record<NodeAppearance, { width: number; height: number }>
  * Hidden from assistive technology: the collapse button already says the count.
  */
 function CollapsedMarker({ appearance, hiddenCount }: { appearance: NodeAppearance; hiddenCount: number }) {
-  const { width, height } = COLLAPSED_WEDGE[appearance];
   return (
     <div className={`collapsed-marker collapsed-marker--${appearance}`} aria-hidden="true">
-      <svg className="collapsed-marker__wedge" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
-        <path d={`M0 ${height / 2}L${width} 0V${height}Z`} />
-      </svg>
+      <CollapsedWedge appearance={appearance} />
       <span className="collapsed-marker__count">+{hiddenCount}</span>
     </div>
+  );
+}
+
+/** The collapsed marker's wedge, which the legend repeats. */
+export function CollapsedWedge({ appearance }: { appearance: NodeAppearance }) {
+  const { width, height } = COLLAPSED_WEDGE[appearance];
+  return (
+    <svg className="collapsed-marker__wedge" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+      <path d={`M0 ${height / 2}L${width} 0V${height}Z`} />
+    </svg>
+  );
+}
+
+/** The filter cue's funnel, which the legend repeats. */
+export function FilterFunnel() {
+  return (
+    <svg className="filter-cue__funnel" width={7} height={7} viewBox="0 0 7 7" aria-hidden="true">
+      <path d="M0 0.5H7L4.3 3.6V6.5L2.7 5.5V3.6Z" />
+    </svg>
   );
 }
 
@@ -60,19 +77,14 @@ function CollapsedMarker({ appearance, hiddenCount }: { appearance: NodeAppearan
  * What the view's filters leave out below a card: a small funnel and '+N', in the
  * gutter right of the card, just above its branch axis, so a branch leaving the
  * card runs below it. Muted, and unlike the collapsed marker it names the
- * children for assistive technology, since no button does. Outside the layout,
+ * children for assistive technology, since no button does, in the Inspector's
+ * words (filteredChildrenLine). Outside the layout,
  * like the collapsed marker.
  */
 function FilterCue({ appearance, count }: { appearance: NodeAppearance; count: number }) {
   return (
-    <div
-      className={`filter-cue filter-cue--${appearance}`}
-      role="img"
-      aria-label={`${count} ${count === 1 ? 'figlio nascosto' : 'figli nascosti'} dai filtri`}
-    >
-      <svg className="filter-cue__funnel" width={7} height={7} viewBox="0 0 7 7" aria-hidden="true">
-        <path d="M0 0.5H7L4.3 3.6V6.5L2.7 5.5V3.6Z" />
-      </svg>
+    <div className={`filter-cue filter-cue--${appearance}`} role="img" aria-label={filteredChildrenLine(count)}>
+      <FilterFunnel />
       <span aria-hidden="true">+{count}</span>
     </div>
   );

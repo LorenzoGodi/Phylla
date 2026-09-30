@@ -16,6 +16,7 @@ import {
   cladogramNodeHeight,
   cladogramNodeWidth,
   createAlignedIndex,
+  describeBranches,
   describeFork,
   describeLayoutIssue,
   forkJunctions,
@@ -29,7 +30,7 @@ import {
 import { seed } from './db';
 import { activePlacements, buildRelations, nextChildOrder, visibleNodeIds, visibleTree } from './domain';
 import { cladogramAnchors, type EdgeAnchors } from './edgePath';
-import { collapsedBranchLine, forkStatusLines } from './forkLabels';
+import { collapsedBranchLine, filteredChildrenLine } from './forkLabels';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
@@ -1168,9 +1169,6 @@ describe('cladogramma planare', () => {
 describe('diramazioni descritte', () => {
   const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
   const fork = (id: string) => describeFork(id, seed.nodes, seed.placements);
-  // The labels keep counts with their nouns with no-break spaces.
-  const lines = (description: Parameters<typeof forkStatusLines>[0]) =>
-    forkStatusLines(description).map((line) => line.replace(/\u00a0/g, ' '));
   const shape = (junction: DrawnJunction) => ({ id: junction.id, status: junction.status, stroke: junction.stroke });
 
   it('descrive la diramazione con il piano di Open Tree', () => {
@@ -1253,27 +1251,74 @@ describe('diramazioni descritte', () => {
     expect(filtered).toMatchObject({ childCount: 2, hiddenChildCount: 1 });
     // The pair Open Tree supports takes the parent's own fork.
     expect(forkJunctions(filtered!.root).map(shape)).toEqual([{ id: 'root', status: 'given', stroke: 'solid' }]);
-    expect(lines(filtered!)).toEqual(['1 figlio nascosto dalla vista']);
+    // The Inspector counts them as the card's '+N' does, with a fork below or not.
+    const loneNodes = seed.nodes.filter((node) => node.id === solanum || node.id === shown[0].childId);
+    const lone = describeBranches(solanum, loneNodes, shown.slice(0, 1), { allActivePlacements });
+    expect(describeFork(solanum, loneNodes, shown.slice(0, 1), { allActivePlacements })).toBeNull();
+    expect(lone.hiddenChildCount).toBe(2);
+    expect(filteredChildrenLine(2)).toBe('2\u00a0figli nascosti dai filtri');
+    expect(filteredChildrenLine(1)).toBe('1\u00a0figlio nascosto dai filtri');
   });
 
-  it('compone il testo di ogni fatto invece di sceglierne uno', () => {
-    // A supported pair and one Open Tree nests: both said, the given root not.
-    expect(lines(fork(idOf('Gimnosperme'))!)).toEqual([
-      '1 raggruppamento sostenuto da Open Tree',
-      '1 raggruppamento incerto'
-    ]);
-    expect(lines(fork(idOf('Pinopsida'))!)).toEqual(['1 raggruppamento sostenuto da Open Tree']);
-    expect(lines(fork(idOf('Crassula'))!)).toEqual(['Ordine di divergenza non noto']);
-    // Only the parent's own children: nothing is claimed, nothing is said.
-    expect(lines(fork(idOf('Cupressaceae'))!)).toEqual([]);
-    expect(lines(fork('legacy-0357')!)).toEqual(['4 raggruppamenti incerti']);
-    // After a move, the order is not verified any more.
-    const moved = describeFork(
-      idOf('magnoliidi'),
-      seed.nodes,
-      activePlacements(withMoves({ Canellales: 'magnoliidi' }))
-    );
-    expect(lines(moved!)).toEqual(['Ordine non verificato: il gruppo è cambiato dopo la verifica su Open Tree']);
+  it('trova la giunzione che il canvas disegna sopra ogni taxon, in ogni vista', () => {
+    const moves = withMoves({ Nymphaeales: 'mesangiosperme', Canellales: 'magnoliidi' });
+    const views: Array<{ rankFilter: string | null; placements?: Placement[] }> = [
+      { rankFilter: null },
+      { rankFilter: 'ordine' },
+      { rankFilter: 'famiglia' },
+      { rankFilter: 'genere' },
+      { rankFilter: null, placements: moves }
+    ];
+    let arms = 0;
+    for (const view of views) {
+      const visible = visibleTree({
+        nodes: seed.nodes,
+        placements: view.placements ?? seed.placements,
+        collapsedIds: [],
+        rankFilter: view.rankFilter
+      });
+      const drawn = buildVisualCladogram(visible.nodes, visible.placements, visible);
+      const junctionById = new Map(drawn.nodes.filter((node) => node.visualPlanRef).map((node) => [node.id, node]));
+      const label = `${view.placements ? 'spostamenti · ' : ''}${view.rankFilter ?? 'tutti'}`;
+      for (const placement of drawn.placements) {
+        const junction = junctionById.get(placement.parentId);
+        const above = describeBranches(placement.childId, visible.nodes, visible.placements, visible).above;
+        if (!junction) {
+          // A trunk, or a lone child's branch: no grouping above the child.
+          if (!placement.childId.startsWith('visual-split:'))
+            expect(above, `${label} · ${placement.childId}`).toBeNull();
+          continue;
+        }
+        if (placement.childId.startsWith('visual-split:')) continue;
+        arms += 1;
+        expect(
+          above && { parentId: above.parentId, junctionId: above.junction.id, status: above.junction.status },
+          `${label} · ${placement.childId}`
+        ).toEqual({ ...junction.visualPlanRef, status: junction.visualStatus });
+      }
+    }
+    expect(arms).toBeGreaterThan(500);
+  });
+
+  it('segue un braccio attraverso lo snodo anonimo che la vista lascia con un solo figlio', () => {
+    const austrobaileyales = idOf('Austrobaileyales');
+    const allActivePlacements = activePlacements(seed.placements);
+    const view = {
+      nodes: seed.nodes.filter((node) => node.id !== austrobaileyales),
+      placements: allActivePlacements.filter((placement) => placement.childId !== austrobaileyales)
+    };
+    const { above } = describeBranches(idOf('mesangiosperme'), view.nodes, view.placements, {
+      allActivePlacements,
+      allNodes: seed.nodes
+    });
+    // mesangiosperme is drawn as the anonymous clade's arm, beside Nymphaeales.
+    expect(above).toMatchObject({
+      parentId: 'legacy-0035',
+      armId: 'legacy-0037',
+      junction: { id: 'root', status: 'contested', stroke: 'solid' },
+      planned: { id: 'root', status: 'contested' }
+    });
+    expect(above!.plan!.parentId).toBe('legacy-0035');
   });
 
   it('dice quanti taxa nasconde un ramo compresso, che non ha diramazione', () => {

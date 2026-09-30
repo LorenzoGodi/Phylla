@@ -390,12 +390,38 @@ button.lineage-list__row:hover strong {
   vertical-align: 1px;
 }
 
-/* The facts of the fork below the taxon, one per line (see forkStatusLines). */
-.fork-status span {
+/* Open Tree's verdicts and the view's facts about the branches, one per line
+   (see forkLabels.ts). The studies they name link to Open Tree. */
+.fork-status > span,
+.verdict-lines > span {
   display: block;
+  text-wrap: pretty;
 }
-.fork-status span + span {
+.fork-status > span + span {
   margin-top: 3px;
+}
+/* A little more between verdicts, which run over several lines. */
+.verdict-lines > span + span {
+  margin-top: 6px;
+}
+/* A study's label stays in one piece. */
+.verdict-lines a {
+  color: var(--accent-text);
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+}
+.verdict-lines a:hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+/* Where the verdicts come from: a quiet footnote to them, so it outranks the
+   values' own size, weight and colour (.detail-list dd). */
+.detail-list dd.verdict-provenance {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-normal);
 }
 
 /* Children and sisters of the selected taxon: rows like the path's, without its

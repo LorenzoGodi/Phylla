@@ -161,7 +161,7 @@
   fill: transparent;
 }
 /* One row per encoding the canvas draws. At most 360 px wide, so it wraps (the
-   partial key takes two lines) instead of running under the zoom controls, even
+   dashed key takes two lines) instead of running under the zoom controls, even
    beside an open drawer or inspector at the narrowest desktop width. */
 .cladogram-legend {
   position: absolute;
@@ -192,11 +192,15 @@
   gap: 8px;
   text-wrap: pretty;
 }
-/* The branches' own colours; the stroke model is set on the line (TreeCanvas).
-   Centred on the first line of text. */
+/* Every key in one column as wide as the dashed one (TreeCanvas sets the
+   width), centred on the first line of its text, in the branches' own colours;
+   the stroke model is set on the drawing (TreeCanvas). */
 .cladogram-legend__swatch {
   flex: none;
-  margin-top: calc((1lh - 6px) / 2);
+  display: flex;
+  align-items: center;
+  width: var(--legend-key-width);
+  height: 1lh;
   color: var(--canvas-edge);
   transition: opacity var(--dur-slow) var(--ease);
 }
@@ -209,9 +213,26 @@
 .cladogram-legend__override .cladogram-legend__swatch {
   color: var(--canvas-edge-override);
 }
-.cladogram-legend__swatch line {
+.cladogram-legend__stroke :is(line, path) {
+  fill: none;
   stroke: currentColor;
   stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cladogram-legend__dots {
+  fill: var(--canvas-coverage);
+}
+/* The markers beside a card, as the card draws them (canvas.css below): a glyph
+   and '+N' at the compact size. The size is the count's own, so the key's 1lh
+   stays the row's line and the marker sits on its centre. */
+.cladogram-legend__cue {
+  gap: 2px;
+}
+.cladogram-legend__cue > span {
+  font-size: 8.5px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .canvas-state {
   position: absolute;
@@ -1054,7 +1075,11 @@
      which the browser would otherwise keep. */
   .cladogram-legend__swatch,
   .cladogram-legend__override .cladogram-legend__swatch {
+    forced-color-adjust: none;
     color: CanvasText;
+  }
+  .cladogram-legend__dots {
+    fill: CanvasText;
   }
   .cladogram-legend__override .cladogram-legend__swatch line {
     stroke-width: 2.6px;

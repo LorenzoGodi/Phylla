@@ -16,7 +16,7 @@ import {
   X
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { describeFork } from '../cladogram';
+import { describeBranches } from '../cladogram';
 import {
   applyPlacementProposal,
   db,
@@ -30,13 +30,23 @@ import {
   buildRelations,
   collapsedTaxaCount,
   normalizeSearch,
+  sameChildren,
   scientificParents,
   taxonDisplayName,
   taxonRelations,
   visibleTree,
   type TaxonRelative
 } from '../domain';
-import { collapsedBranchLine, forkStatusLines } from '../forkLabels';
+import {
+  collapsedBranchLine,
+  COVERAGE_CHANGED_LINE,
+  coverageLines,
+  filteredChildrenLine,
+  nodeNamer,
+  placementLines,
+  provenanceLine,
+  type VerdictLine
+} from '../forkLabels';
 import { optimizePhoto } from '../photo';
 import type { PresenceState } from '../hooks/usePresence';
 import { useUiStore } from '../store';
@@ -87,6 +97,29 @@ function PhotoThumb({ photo, alt }: { photo: PhotoAsset; alt: string }) {
 }
 
 const LIST_FORMAT = new Intl.ListFormat('it', { type: 'conjunction' });
+
+/** Lines of Open Tree's verdicts, one per line, with the studies they name linked to Open Tree, in a new tab. */
+function VerdictLines({ lines }: { lines: VerdictLine[] }) {
+  return lines.map((line, index) => (
+    <span key={index}>
+      {line.map((part, partIndex) =>
+        typeof part === 'string' ? (
+          part
+        ) : (
+          <a
+            key={partIndex}
+            href={part.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Apre lo studio su Open Tree in una nuova scheda"
+          >
+            {part.label}
+          </a>
+        )
+      )}
+    </span>
+  ));
+}
 
 /** Row of a child or sister. Anonymous clades are not cards, so they are named by the taxa they group. */
 function RelativeRow({ relative, onFocus }: { relative: TaxonRelative; onFocus: (id: string) => void }) {
@@ -482,15 +515,16 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     () => (nodeId ? (buildAssignedTaxonTags(tagThemes, tagDefinitions, tagAssignments).get(nodeId) ?? []) : []),
     [nodeId, tagAssignments, tagDefinitions, tagThemes]
   );
-  const { lineage, children, sisters, forkLines, fork } = useMemo(() => {
-    if (!nodeId) return { lineage: [], children: [], sisters: [], forkLines: [], fork: null };
+  const { lineage, children, sisters, forkLines, placementVerdict, coverageVerdict } = useMemo(() => {
+    const none = { forkLines: [], placementVerdict: [], coverageVerdict: [] };
+    if (!nodeId) return { lineage: [], children: [], sisters: [], ...none };
     const view = visibleTree({
       nodes: allNodes,
       placements,
       collapsedIds: posterLayout?.collapsedIds ?? [],
       rankFilter
     });
-    const fork = describeFork(nodeId, view.nodes, view.placements, view);
+    const branches = describeBranches(nodeId, view.nodes, view.placements, view);
     // A collapsed branch draws nothing below it, so it has no fork: the line says
     // what it hides, the count the canvas shows beside its wedge.
     const hiddenTaxa = posterLayout?.collapsedIds.includes(nodeId)
@@ -500,10 +534,23 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
           new Map(allNodes.map((candidate) => [candidate.id, candidate.kind]))
         )
       : 0;
+    const nameOf = nodeNamer(allNodes, placements);
+    const self = allNodes.find((candidate) => candidate.id === nodeId);
+    const coverage = self ? coverageLines(nodeId, taxonDisplayName(self), nameOf) : [];
+    // The verification counted the bundled children: after a local change its numbers say so
+    // (once the placements have loaded, not while they are still empty).
+    const childrenChanged = placements.length > 0 && !sameChildren(nodeId, placements, seed.placements);
     return {
       ...taxonRelations(nodeId, allNodes, placements),
-      forkLines: hiddenTaxa > 0 ? [collapsedBranchLine(hiddenTaxa)] : fork ? forkStatusLines(fork) : [],
-      fork
+      forkLines:
+        hiddenTaxa > 0
+          ? [collapsedBranchLine(hiddenTaxa)]
+          : branches.hiddenChildCount > 0
+            ? [filteredChildrenLine(branches.hiddenChildCount)]
+            : [],
+      // Open Tree's verdict on the grouping above the taxon, and on how many of its members the poster shows.
+      placementVerdict: placementLines(branches.above, nameOf),
+      coverageVerdict: coverage.length && childrenChanged ? [...coverage, [COVERAGE_CHANGED_LINE]] : coverage
     };
   }, [allNodes, placements, nodeId, posterLayout, rankFilter]);
 
@@ -611,10 +658,32 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                     : 'Radice'}
                 </dd>
               </div>
+              {placementVerdict.length > 0 && (
+                <div>
+                  <dt>Relazione</dt>
+                  <dd className="verdict-lines" data-verdict="placement">
+                    <VerdictLines lines={placementVerdict} />
+                  </dd>
+                </div>
+              )}
+              {coverageVerdict.length > 0 && (
+                <div>
+                  <dt>Copertura</dt>
+                  <dd className="verdict-lines" data-verdict="coverage">
+                    <VerdictLines lines={coverageVerdict} />
+                  </dd>
+                </div>
+              )}
+              {(placementVerdict.length > 0 || coverageVerdict.length > 0) && (
+                <div>
+                  <dt>Verifica</dt>
+                  <dd className="verdict-provenance">{provenanceLine()}</dd>
+                </div>
+              )}
               {forkLines.length > 0 && (
                 <div>
                   <dt>Diramazione</dt>
-                  <dd className="fork-status" data-status={fork?.root.status}>
+                  <dd className="fork-status">
                     {forkLines.map((line) => (
                       <span key={line}>{line}</span>
                     ))}

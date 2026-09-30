@@ -7,7 +7,8 @@ import {
   type ChildArm,
   type CoverageStatus,
   type Junction,
-  type JunctionStatus
+  type JunctionStatus,
+  type ParentPlan
 } from './branchSupport';
 import type { AnchorBox } from './edgePath';
 import { normalizeRank } from './ranks';
@@ -507,21 +508,13 @@ export interface ForkDescription {
   coverage: CoverageStatus | null;
 }
 
-/**
- * Describes the fork `buildVisualCladogram` draws below `parentId` from the same
- * inputs (the visible nodes and placements, every active placement and every
- * node, and the verification), or returns null when fewer than two children are
- * drawn there.
- */
-export function describeFork(
+/** The fork drawn below `parentId` in a drawn topology, or null with fewer than two children drawn there. */
+function forkIn(
+  drawn: DrawnTopology,
+  nodeById: ReadonlyMap<string, ScientificNode>,
   parentId: string,
-  scientificNodes: ScientificNode[],
-  scientificPlacements: Placement[],
-  options: TopologyOptions = {},
-  support: BranchSupport = BRANCH_SUPPORT
+  support: BranchSupport
 ): ForkDescription | null {
-  const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
-  const nodeById = new Map(drawn.nodes.map((node) => [node.id, node]));
   const parent = nodeById.get(parentId);
   if (!parent) return null;
   const childPlacements = sortedChildPlacements(
@@ -534,6 +527,94 @@ export function describeFork(
     hiddenChildCount: viewHiddenChildCount(parentId, drawn, new Set(nodeById.keys())),
     root: fork.root,
     coverage: fork.coverage
+  };
+}
+
+/**
+ * Describes the fork `buildVisualCladogram` draws below `parentId` from the same
+ * inputs (the visible nodes and placements, every active placement and every
+ * node, and the verification), or returns null when fewer than two children are
+ * drawn there. The tests' view of a fork; the Inspector reads describeBranches.
+ */
+export function describeFork(
+  parentId: string,
+  scientificNodes: ScientificNode[],
+  scientificPlacements: Placement[],
+  options: TopologyOptions = {},
+  support: BranchSupport = BRANCH_SUPPORT
+): ForkDescription | null {
+  const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
+  return forkIn(drawn, new Map(drawn.nodes.map((node) => [node.id, node])), parentId, support);
+}
+
+/** The innermost junction drawn above a node: the one its arm leaves. */
+export interface JunctionAbove {
+  /** The parent whose fork holds the junction. */
+  parentId: string;
+  /**
+   * The arm's child in that fork: the node itself, or the anonymous clade it hangs
+   * from when the view leaves that clade with this one child (see buildVisualCladogram).
+   */
+  armId: string;
+  junction: DrawnJunction;
+  /** The parent's plan and the plan junction the drawn one stands for; null in an unverified fork. */
+  plan: ParentPlan | null;
+  planned: Junction | null;
+}
+
+/** What the Inspector says of the branches around a node, as the canvas draws them. */
+export interface BranchesDescription {
+  /** The junction above it; null when its branch leaves a card with no other child drawn, or at the root. */
+  above: JunctionAbove | null;
+  /** Active children the view leaves out, as the canvas's '+N' counts them, whether a fork is drawn or not. */
+  hiddenChildCount: number;
+}
+
+/**
+ * Describes the branches around `nodeId` from the inputs of describeFork: the
+ * junction above it, where its parent's plan (or the plan of the parent an
+ * anonymous clade passes it on to) groups it, and the children below it the
+ * view leaves out.
+ */
+export function describeBranches(
+  nodeId: string,
+  scientificNodes: ScientificNode[],
+  scientificPlacements: Placement[],
+  options: TopologyOptions = {},
+  support: BranchSupport = BRANCH_SUPPORT
+): BranchesDescription {
+  const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
+  const nodeById = new Map(drawn.nodes.map((node) => [node.id, node]));
+  let above: JunctionAbove | null = null;
+  const seen = new Set<string>();
+  for (let armId = nodeId; nodeById.has(armId) && !seen.has(armId);) {
+    seen.add(armId);
+    const into = drawn.placements.find((placement) => placement.childId === armId && nodeById.has(placement.parentId));
+    if (!into) break;
+    const fork = forkIn(drawn, nodeById, into.parentId, support);
+    const junction = fork
+      ? forkJunctions(fork.root).find((candidate) =>
+          candidate.arms.some((arm) => 'childId' in arm && arm.childId === armId)
+        )
+      : undefined;
+    if (junction) {
+      const plan = junction.status === 'unverified' ? null : (support.parents[into.parentId] ?? null);
+      above = {
+        parentId: into.parentId,
+        armId,
+        junction,
+        plan,
+        planned: (plan && junctionsOf(plan.root).find((candidate) => candidate.id === junction.id)) ?? null
+      };
+      break;
+    }
+    // A lone arm out of an anonymous clade is drawn as that clade's own arm in its parent's fork.
+    if (fork || !drawn.anonymousIds.has(into.parentId)) break;
+    armId = into.parentId;
+  }
+  return {
+    above,
+    hiddenChildCount: nodeById.has(nodeId) ? viewHiddenChildCount(nodeId, drawn, new Set(nodeById.keys())) : 0
   };
 }
 

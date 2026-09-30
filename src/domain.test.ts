@@ -9,6 +9,7 @@ import {
   countDescendants,
   emptyViewCause,
   hiddenBy,
+  sameChildren,
   scientificParents,
   taxonDisplayName,
   taxonRelations,
@@ -308,5 +309,13 @@ describe('parentele di un taxon', () => {
     ];
     expect(taxonRelations(larix.id, seed.nodes, both).parent?.canonicalName).toBe('Pinaceae');
     expect(taxonRelations(byName('Larix').id, seed.nodes, both).children).toEqual([]);
+
+    // The children the Open Tree verification counted change for the parents on both sides of the move.
+    expect(sameChildren(byName('Pinaceae').id, moved, seed.placements)).toBe(false);
+    expect(sameChildren(byName('Larix').id, moved, seed.placements)).toBe(false);
+    expect(sameChildren(byName('Pinopsida').id, moved, seed.placements)).toBe(true);
+    // Reordered children are the same children.
+    const reordered = seed.placements.map((placement) => ({ ...placement, order: -placement.order }));
+    expect(sameChildren(byName('Pinaceae').id, reordered, seed.placements)).toBe(true);
   });
 });

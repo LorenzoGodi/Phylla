@@ -250,14 +250,22 @@ test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco e
   await waitForPoster(page);
 
   await expect(page.locator('.cladogram-legend')).toHaveText(/Relazione incerta: gli studi non concordano/);
-  // One key per encoding on the canvas: the seed has no local override. From
-  // afar, where dashes cannot be read, the key steps back but the text stays legible.
+  // One key per encoding on the canvas: the seed has no local override, no
+  // filter and nothing collapsed. From afar, where dashes cannot be read, the
+  // keys step back but the text stays legible.
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend.getByRole('listitem')).toHaveText([
-    'Relazione incerta: gli studi non concordano o Open Tree non la conferma'
+    'Relazione sostenuta',
+    'Relazione incerta: gli studi non concordano o Open Tree non la conferma',
+    'Ordine di divergenza non noto',
+    'Altri membri del gruppo non nel poster'
   ]);
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
-  await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '0.55');
+  const dashedKey = legend.locator('.cladogram-legend__dashed .cladogram-legend__swatch');
+  for (const swatch of await legend.locator('.cladogram-legend__swatch').all()) {
+    await expect(swatch).toHaveCSS('opacity', '0.55');
+    await expect(swatch).toHaveAttribute('aria-hidden', 'true');
+  }
   await expect(legend).toHaveCSS('opacity', '1');
   const dashedArms = page.locator('g[data-stroke="dashed"]');
   const solidArms = page.locator('g[data-stroke="solid"]');
@@ -309,7 +317,7 @@ test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco e
       colour: style.stroke
     };
   };
-  const swatch = await legend.locator('.cladogram-legend__swatch line').evaluate(strokeOf);
+  const swatch = await dashedKey.locator('line').evaluate(strokeOf);
   // Near, with nothing selected, so the branches show their own colour.
   await openSearch(page);
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinopsida');
@@ -318,9 +326,39 @@ test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco e
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'near');
-  await expect(legend.locator('.cladogram-legend__swatch')).toHaveCSS('opacity', '1');
+  await expect(dashedKey).toHaveCSS('opacity', '1');
   await expect.poll(() => dashedArms.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(swatch);
   expect(swatch).toMatchObject({ ratio: +(3.5 / 5.5).toFixed(3), width: 1.5 });
+  // The solid key is a solid arm's stroke; the rake and coverage keys draw with it too.
+  const solidKey = await legend.locator('.cladogram-legend__solid line').evaluate(strokeOf);
+  await expect.poll(() => solidArms.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(solidKey);
+  for (const key of ['rake', 'coverage']) {
+    expect(await legend.locator(`.cladogram-legend__${key} path`).evaluate(strokeOf), key).toMatchObject({
+      width: 1.5,
+      cap: 'round',
+      colour: solidKey.colour
+    });
+  }
+  // The coverage key's dots are the marks' own: their colour, radius and pitch at zoom 1.
+  const dots = await legend.locator('.cladogram-legend__coverage circle').evaluateAll((circles) =>
+    circles.map((circle) => ({
+      fill: getComputedStyle(circle).fill,
+      r: (circle as SVGCircleElement).r.baseVal.value,
+      cy: (circle as SVGCircleElement).cy.baseVal.value
+    }))
+  );
+  // The marks' colour token (none of them may be in view here).
+  const markFill = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--canvas-coverage)';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  expect(dots.map((dot) => dot.fill)).toEqual([markFill, markFill, markFill]);
+  for (const dot of dots) expect(dot.r).toBeCloseTo(1.1, 5);
+  expect(dots[1].cy - dots[0].cy).toBeCloseTo(3.5, 5);
 });
 
 test('i rami tengono il loro peso a ogni zoom e i tratteggi finiscono su un trattino', async ({ page }) => {
@@ -413,19 +451,30 @@ test('la legenda resta visibile con i colori forzati', async ({ page, browserNam
   await page.goto('/');
   await waitForPoster(page);
 
-  const line = page.locator('.cladogram-legend__swatch line');
-  await expect(line).toHaveCount(1);
-  const { stroke, canvasText, box } = await line.evaluate((element) => {
+  // Every key's ink, strokes and dots alike, in the text colour.
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend.getByRole('listitem')).toHaveCount(4);
+  const { inks, canvasText, widths } = await legend.evaluate((element) => {
     const probe = document.createElement('span');
     probe.style.color = 'CanvasText';
     document.body.append(probe);
     const canvasText = getComputedStyle(probe).color;
     probe.remove();
-    const { width, height } = element.getBoundingClientRect();
-    return { stroke: getComputedStyle(element).stroke, canvasText, box: { width, height } };
+    const strokes = [...element.querySelectorAll('.cladogram-legend__stroke :is(line, path)')];
+    const dots = [...element.querySelectorAll('.cladogram-legend__dots circle')];
+    return {
+      inks: [
+        ...new Set([
+          ...strokes.map((ink) => getComputedStyle(ink).stroke),
+          ...dots.map((ink) => getComputedStyle(ink).fill)
+        ])
+      ],
+      canvasText,
+      widths: strokes.map((ink) => ink.getBoundingClientRect().width)
+    };
   });
-  expect(stroke).toBe(canvasText);
-  expect(box.width).toBeGreaterThan(20);
+  expect(inks).toEqual([canvasText]);
+  expect(Math.min(...widths)).toBeGreaterThan(10);
 });
 
 test('con i colori forzati rami, percorso e selezione usano la tavolozza di sistema', async ({ page, browserName }) => {
@@ -1018,7 +1067,10 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
   // The legend keys the amber arms too, with a swatch in their colour.
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend.getByRole('listitem')).toHaveText([
+    'Relazione sostenuta',
     /^Relazione incerta: /,
+    'Ordine di divergenza non noto',
+    'Altri membri del gruppo non nel poster',
     'Collocazione locale · override con fonte'
   ]);
 
@@ -1840,6 +1892,11 @@ test('un gruppo con altri membri fuori dal poster continua la sua barra in tre p
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Rosales');
   await page.getByRole('button', { name: /^Rosales ordine/ }).click();
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  // The Inspector gives the numbers, in Open Tree's taxonomy.
+  await expect(page.locator('.inspector .detail-list [data-verdict="coverage"] > span')).toHaveText([
+    'Nel poster 3 di 9\u00a0famiglie di Rosales',
+    'Mancano, tra gli altri: Rhamnaceae, Ulmaceae, Cannabaceae, Elaeagnaceae e Dirachmaceae'
+  ]);
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
 
@@ -1944,8 +2001,9 @@ test('un filtro di rango dice quanti figli lascia fuori, e se non resta nulla lo
       .locator('.filter-cue');
   await expect.poll(() => page.locator('.filter-cue').count()).toBeGreaterThan(40);
   await expect(cueOf('Lauraceae')).toHaveText('+1');
-  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1 figlio nascosto dai filtri');
-  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2 figli nascosti dai filtri');
+  // A no-break space keeps the count with its noun, as in the Inspector's line.
+  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1\u00a0figlio nascosto dai filtri');
+  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2\u00a0figli nascosti dai filtri');
   await expect(cueOf('magnoliidi')).toHaveText('+3');
   await expect(cueOf('Pinopsida')).toHaveCount(0);
 
@@ -1954,6 +2012,13 @@ test('un filtro di rango dice quanti figli lascia fuori, e se non resta nulla lo
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Lauraceae');
   await page.getByRole('button', { name: /^Lauraceae famiglia/ }).click();
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  // The Inspector says it in the same words, and the legend keys the cue.
+  await expect(page.locator('.inspector .detail-list .fork-status > span')).toHaveText([
+    '1\u00a0figlio nascosto dai filtri'
+  ]);
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend.locator('.cladogram-legend__filtered')).toHaveText('+NFigli nascosti dai filtri');
+  await expect(legend.getByRole('listitem').filter({ hasText: 'Ramo compresso' })).toHaveCount(0);
   await page.waitForTimeout(800);
   for (const name of ['Lauraceae', 'Araceae']) {
     const placed = await cueOf(name).evaluate((element) => {
@@ -1992,8 +2057,10 @@ test('un filtro di rango dice quanti figli lascia fuori, e se non resta nulla lo
   await expect(
     page.locator('.react-flow__node-phylla').filter({ has: lauraceae }).locator('.collapsed-marker')
   ).toHaveText('+2');
+  await expect(legend.locator('.cladogram-legend__collapsed')).toHaveText('+NRamo compresso: taxa nascosti');
   await lauraceae.getByRole('button', { name: 'Espandi ramo' }).click();
   await expect(cueOf('Lauraceae')).toHaveText('+1');
+  await expect(legend.locator('.cladogram-legend__collapsed')).toHaveCount(0);
 
   // A rank no taxon holds leaves nothing to draw: the canvas says so, and offers the way back.
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
@@ -2422,7 +2489,7 @@ test('la ricerca si usa da tastiera e il percorso porta agli antenati', async ({
   await expect.poll(() => page.locator('.react-flow__edge.is-lineage').count()).toBeGreaterThan(3);
 });
 
-test('l’inspector descrive la diramazione e porta ai figli e agli altri figli', async ({ page }) => {
+test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli altri figli', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await waitForPoster(page);
@@ -2439,9 +2506,34 @@ test('l’inspector descrive la diramazione e porta ai figli e agli altri figli'
   const inspector = page.locator('.inspector');
   await expect(inspector.getByRole('heading', { name: 'Pinopsida', exact: true })).toBeVisible();
   const details = inspector.locator('.detail-list');
-  // Open Tree supports (Araucariales, Cupressales), beside Pinales.
-  await expect(details).toContainText(/Diramazione\s*1\sraggruppamento sostenuto da Open Tree/);
+  const relation = details.locator('[data-verdict="placement"] > span');
+  const coverage = details.locator('[data-verdict="coverage"] > span');
+  const provenance = details.locator('.verdict-provenance');
+  // Open Tree finds Gnetopsida inside the conifers: supported, but approximated.
+  // A no-break space keeps a count with its noun.
+  await expect(relation).toHaveText([
+    /^Raggruppamento confermato da 4\u00a0studi \(/,
+    'Per Open Tree Gnetopsida sta dentro Pinopsida: il raggruppamento è approssimato'
+  ]);
+  // OTT's Pinopsida has no children that count: no numbers.
+  await expect(coverage).toHaveCount(0);
+  await expect(provenance).toHaveText('Open Tree · synth 16.1 · tassonomia 3.7 · verificato il 30/09/2026');
+  // A quiet footnote to the verdicts: smaller and lighter than the values above it.
+  const footnote = await provenance.evaluate((element) => {
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--text-secondary)';
+    element.append(probe);
+    const token = getComputedStyle(probe).color;
+    probe.remove();
+    const style = getComputedStyle(element);
+    return { fontSize: style.fontSize, colour: style.color, token };
+  });
+  expect(footnote).toEqual({ fontSize: '11.5px', colour: footnote.token, token: expect.any(String) });
+  await expect(relation.first()).toHaveCSS('font-size', '12.5px');
+  expect(await relation.first().evaluate((element) => getComputedStyle(element).color)).not.toBe(footnote.colour);
+  await expect(details).toContainText(/Relazione\s*Raggruppamento confermato/);
   await expect(details).toContainText(/Tipo\s*Taxon/);
+  await expect(details.locator('.fork-status')).toHaveCount(0);
   await expect(inspector.locator('.lineage-list [aria-current="location"]')).toContainText('Pinopsida');
   const children = inspector.getByRole('list', { name: 'Figli di Pinopsida nella collezione' });
   await expect(children.getByRole('button')).toHaveText([/Pinales$/, /Araucariales$/, /Cupressales$/]);
@@ -2449,24 +2541,72 @@ test('l’inspector descrive la diramazione e porta ai figli e agli altri figli'
   await expect(sisters.getByRole('button')).toHaveText([/Cycadopsida$/, /Ginkgoopsida$/, /Gnetopsida$/]);
 
   // A child opens in the inspector and in the tree, as an ancestor of the path does.
+  // Cupressales pairs with Araucariales, as six studies find; all its families are in the poster.
   await children.getByRole('button', { name: /Cupressales/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Cupressales', exact: true })).toBeVisible();
   await expect(page.locator('.react-flow__node.is-focused article[aria-label="Cupressales"]')).toHaveCount(1);
-  // A no-break space keeps the count with its noun.
-  await expect(details.locator('.fork-status > span')).toHaveText(['1\u00a0raggruppamento sostenuto da Open Tree']);
+  await expect(relation).toHaveText([/^Raggruppamento confermato da 6\u00a0studi \(.+ e altri 3\)$/]);
+  await expect(coverage).toHaveText(['Tutte le famiglie di Cupressales sono nel poster']);
+  // Pinales stands beside that pair in the classification: no claim, but its coverage.
+  await inspector
+    .getByRole('list', { name: 'Altri figli di Pinopsida' })
+    .getByRole('button', { name: /Pinales/ })
+    .click();
+  await expect(inspector.getByRole('heading', { name: 'Pinales', exact: true })).toBeVisible();
+  await expect(relation).toHaveCount(0);
+  await expect(coverage).toHaveText(['L’unica famiglia di Pinales è nel poster']);
+  await expect(provenance).toHaveCount(1);
 
-  // Gimnosperme's four classes are two pairs, the second uncertain. The lines
-  // state the facts, exactly, one per line.
+  // Gimnosperme sits at a given fork, the root of Spermatophyta, and shows its four classes.
   await inspector.getByRole('button', { name: /Gimnosperme/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Gimnosperme', exact: true })).toBeVisible();
-  await expect(details.locator('.fork-status > span')).toHaveText([
-    '1\u00a0raggruppamento sostenuto da Open Tree',
-    '1\u00a0raggruppamento incerto'
-  ]);
+  await expect(relation).toHaveCount(0);
+  await expect(coverage).toHaveText(['Tutte le sottoclassi di Gimnosperme sono nel poster']);
   await expect(details).toContainText(/Tipo\s*Clade/);
   await expect(
     inspector.getByRole('list', { name: 'Figli di Gimnosperme nella collezione' }).getByRole('button')
   ).toHaveCount(4);
+});
+
+test('l’inspector nomina gli studi di un raggruppamento contestato e le alternative di Open Tree', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  const inspector = page.locator('.inspector');
+  const relation = inspector.locator('.detail-list [data-verdict="placement"] > span');
+  const open = async (name: string, rank: string) => {
+    await openSearch(page);
+    await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill(name);
+    await page.getByRole('button', { name: new RegExp(`^${name} ${rank}`) }).click();
+    await expect(inspector.getByRole('heading', { name, exact: true })).toBeVisible();
+  };
+
+  // Eight studies against one: a solid fork, and the one that dissents named and linked.
+  await open('Nymphaeales', 'ordine');
+  await expect(relation).toHaveText(['Sostenuto da 8\u00a0studi, contestato da 1 (Laurin-Lemay et al. 2012)']);
+  const study = relation.getByRole('link', { name: 'Laurin-Lemay et al. 2012' });
+  await expect(study).toHaveAttribute('href', 'https://tree.opentreeoflife.org/curator/study/view/pg_1242');
+  await expect(study).toHaveAttribute('target', '_blank');
+  await expect(study).toHaveAttribute('rel', 'noopener noreferrer');
+  // Its arm out of that fork is solid.
+  await expect(page.locator('.react-flow__edge[data-id="placement-legacy-0036"] g[data-stroke]')).toHaveAttribute(
+    'data-stroke',
+    'solid'
+  );
+
+  // An anonymous clade Open Tree contradicts: what it groups instead, by name.
+  await open('Asparagales', 'ordine');
+  await expect(relation).toHaveText(['Non confermato da Open Tree, che raggruppa invece Liliales con Asparagales']);
+  await expect(inspector.locator('.detail-list [data-verdict="coverage"] > span')).toHaveText([
+    'Nel poster 5 di 16\u00a0famiglie di Asparagales',
+    'Mancano, tra gli altri: Hyacinthaceae, Hypoxidaceae, Asteliaceae, Tecophilaeaceae e Boryaceae'
+  ]);
+
+  // A rake: no order of divergence; its unplaced species cannot be placed at all.
+  await open('Crassula ovata', 'specie');
+  await expect(relation).toHaveText(['Ordine di divergenza non noto']);
+  await open('Crassula undulatifolia', 'specie');
+  await expect(relation).toHaveText(['Non collocabile nell’albero di Open Tree']);
 });
 
 test('l’inspector apre su richiesta un elenco lungo di figli', async ({ page }) => {
@@ -2729,6 +2869,26 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(1);
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend).toContainText('Collocazione locale');
+  // Pinaceae's children are no longer those Open Tree's verification counted: its numbers say so.
+  const coverage = inspector.locator('.detail-list [data-verdict="coverage"] > span');
+  const pinaceaeCoverage = [
+    'Nel poster 1 di 11\u00a0generi di Pinaceae',
+    'Mancano, tra gli altri: Pinus, Abies, Picea, Tsuga e Pseudotsuga'
+  ];
+  await inspector
+    .locator('.lineage-list')
+    .getByRole('button', { name: /Pinaceae/ })
+    .click();
+  await expect(inspector.getByRole('heading', { name: 'Pinaceae', exact: true })).toBeVisible();
+  await expect(coverage).toHaveText([
+    ...pinaceaeCoverage,
+    'Conti non aggiornati: i figli del gruppo sono cambiati dopo la verifica su Open Tree'
+  ]);
+  await inspector
+    .getByRole('list', { name: 'Figli di Pinaceae nella collezione' })
+    .getByRole('button', { name: /Larix decidua/ })
+    .click();
+  await expect(inspector.getByRole('heading', { name: 'Larix decidua', exact: true })).toBeVisible();
 
   await restore.click();
   const confirm = page.getByRole('dialog', { name: 'Ripristinare la collocazione importata?' });
@@ -2739,11 +2899,20 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect(restore).toHaveCount(0);
   await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
   await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(0);
-  await expect(legend.getByRole('listitem')).toHaveCount(1);
+  await expect(legend.getByRole('listitem')).toHaveCount(4);
   await expect(legend).not.toContainText('Collocazione locale');
   await expect(page.getByRole('alert')).toHaveCount(0);
   await inspector.getByRole('button', { name: 'Fonti', exact: true }).click();
   await expect(inspector.getByRole('heading', { name: 'Spostamento di prova' })).toHaveCount(0);
+
+  // Back where the verification found it, Pinaceae's numbers hold again.
+  await inspector.getByRole('button', { name: 'Taxon', exact: true }).click();
+  await inspector
+    .locator('.lineage-list')
+    .getByRole('button', { name: /Pinaceae/ })
+    .click();
+  await expect(inspector.getByRole('heading', { name: 'Pinaceae', exact: true })).toBeVisible();
+  await expect(coverage).toHaveText(pinaceaeCoverage);
 });
 
 test.describe('aggiunta di un taxon dalle fonti', () => {

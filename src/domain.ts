@@ -106,7 +106,7 @@ export function visibleNodeIds(options: {
   return visible;
 }
 
-/** The part of the tree the Poster draws, in the form `buildVisualCladogram` and `describeFork` take it. */
+/** The part of the tree the Poster draws, in the form `buildVisualCladogram` and `describeBranches` take it. */
 export function visibleTree(options: {
   nodes: ScientificNode[];
   placements: Placement[];
@@ -174,6 +174,19 @@ export function scientificParents(placements: Placement[]): Map<string, string> 
   return parentByChild;
 }
 
+/**
+ * Whether a node has the same children, through the placements that hold (see
+ * scientificParents), in two sets of placements: the local ones and those the
+ * Open Tree verification read.
+ */
+export function sameChildren(parentId: string, placements: Placement[], reference: Placement[]): boolean {
+  const childrenOf = (list: Placement[]) =>
+    new Set([...scientificParents(list)].flatMap(([childId, holder]) => (holder === parentId ? [childId] : [])));
+  const current = childrenOf(placements);
+  const before = childrenOf(reference);
+  return current.size === before.size && [...current].every((id) => before.has(id));
+}
+
 export interface TaxonRelative {
   node: ScientificNode;
   /** For an anonymous clade, the named taxa it groups first (its nearest named descendants). */
@@ -189,13 +202,8 @@ export interface TaxonRelations {
   sisters: TaxonRelative[];
 }
 
-/**
- * Where a taxon sits in the scientific tree, local overrides included: its path
- * from the root, its children and its parent's other children, in placement order.
- */
-export function taxonRelations(nodeId: string, nodes: ScientificNode[], placements: Placement[]): TaxonRelations {
-  const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const parentByChild = scientificParents(placements);
+/** Each node's children in placement order, through the placements that hold (see scientificParents). */
+function childIdsByParent(placements: Placement[], parentByChild: Map<string, string>): Map<string, string[]> {
   const childIdsOf = new Map<string, string[]>();
   for (const placement of activePlacements(placements).sort((a, b) => a.order - b.order || a.id.localeCompare(b.id))) {
     // Only the placement that holds: an overridden one no longer links its child here.
@@ -204,26 +212,52 @@ export function taxonRelations(nodeId: string, nodes: ScientificNode[], placemen
     if (!list.includes(placement.childId)) list.push(placement.childId);
     childIdsOf.set(placement.parentId, list);
   }
+  return childIdsOf;
+}
 
-  const membersOf = (id: string): ScientificNode[] => {
-    const members: ScientificNode[] = [];
-    const seen = new Set([id]);
-    const queue = [...(childIdsOf.get(id) ?? [])];
-    while (queue.length) {
-      const next = queue.shift()!;
-      if (seen.has(next)) continue;
-      seen.add(next);
-      const node = nodeById.get(next);
-      if (!node) continue;
-      if (node.kind === 'branch') queue.push(...(childIdsOf.get(next) ?? []));
-      else members.push(node);
-    }
-    return members;
-  };
+/**
+ * The named taxa an anonymous clade groups first: its nearest named descendants,
+ * in placement order, through the anonymous clades below it.
+ */
+function namedMembersOf(
+  id: string,
+  nodeById: ReadonlyMap<string, ScientificNode>,
+  childIdsOf: ReadonlyMap<string, string[]>
+): ScientificNode[] {
+  const members: ScientificNode[] = [];
+  const seen = new Set([id]);
+  const queue = [...(childIdsOf.get(id) ?? [])];
+  while (queue.length) {
+    const next = queue.shift()!;
+    if (seen.has(next)) continue;
+    seen.add(next);
+    const node = nodeById.get(next);
+    if (!node) continue;
+    if (node.kind === 'branch') queue.push(...(childIdsOf.get(next) ?? []));
+    else members.push(node);
+  }
+  return members;
+}
+
+/** The named taxa each anonymous clade groups first (see namedMembersOf), for text that names a clade. */
+export function namedMembers(nodes: ScientificNode[], placements: Placement[]): (id: string) => ScientificNode[] {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const childIdsOf = childIdsByParent(placements, scientificParents(placements));
+  return (id) => namedMembersOf(id, nodeById, childIdsOf);
+}
+
+/**
+ * Where a taxon sits in the scientific tree, local overrides included: its path
+ * from the root, its children and its parent's other children, in placement order.
+ */
+export function taxonRelations(nodeId: string, nodes: ScientificNode[], placements: Placement[]): TaxonRelations {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const parentByChild = scientificParents(placements);
+  const childIdsOf = childIdsByParent(placements, parentByChild);
   const relativesOf = (ids: string[]): TaxonRelative[] =>
     ids.flatMap((id) => {
       const node = nodeById.get(id);
-      return node ? [{ node, members: node.kind === 'branch' ? membersOf(id) : [] }] : [];
+      return node ? [{ node, members: node.kind === 'branch' ? namedMembersOf(id, nodeById, childIdsOf) : [] }] : [];
     });
 
   const lineage: ScientificNode[] = [];
