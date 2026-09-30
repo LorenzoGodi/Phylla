@@ -98,7 +98,9 @@ procedono sempre verso destra e non attraversano blocchi o fasce colorate.
 Ogni biforcazione sta nella corsia subito prima della colonna del suo figlio più
 vicino, e non conta come livello: i cladi senza rango si allineano per
 annidamento, anche quando fra loro e il genitore c'è una politomia o un clade
-anonimo.
+anonimo. Un clade anonimo è disegnato soltanto come biforcazione: se un filtro o
+uno spostamento gli lascia un solo figlio, il ramo prosegue diritto fino a quel
+figlio; se non gliene lascia nessuno, non è disegnato.
 La staffa di una diramazione è continua quando il gruppo di figli è completo;
 diventa tratteggiata quando nell'albero sono rappresentati solo alcuni figli o
 la copertura non è dimostrata, mentre il tratto entrante da sinistra resta

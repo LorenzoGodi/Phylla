@@ -367,7 +367,7 @@ export function TreeCanvas() {
     const collapsedIds = new Set(layoutState.collapsedIds);
     const kindById = new Map(nodes.map((node) => [node.id, node.kind]));
     const isCard = (id: string) => kindById.get(id) !== 'branch';
-    const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements });
+    const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements, allNodes: nodes });
 
     void calculateLayout({
       appearance: nodeAppearance,

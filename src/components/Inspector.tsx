@@ -490,7 +490,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     });
     return {
       ...taxonRelations(nodeId, allNodes, placements),
-      fork: describeFork(nodeId, view.nodes, view.placements, { allActivePlacements: view.allActivePlacements })
+      fork: describeFork(nodeId, view.nodes, view.placements, view)
     };
   }, [allNodes, placements, nodeId, posterLayout, rankFilter]);
 

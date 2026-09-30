@@ -17,7 +17,7 @@ import {
   type VisualPlacement
 } from './cladogram';
 import { seed } from './db';
-import { activePlacements, buildRelations, visibleNodeIds, visibleTree } from './domain';
+import { activePlacements, buildRelations, nextChildOrder, visibleNodeIds, visibleTree } from './domain';
 import { cladogramAnchors, type EdgeAnchors } from './edgePath';
 import { forkStatusLines } from './forkLabels';
 import { normalizeRank } from './ranks';
@@ -313,37 +313,7 @@ describe('cladogramma planare', () => {
 
   it('non genera incroci o sovrapposizioni tra rami non adiacenti', () => {
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
-      const segments = edgeSegments(geometryFor(appearance));
-      for (let first = 0; first < segments.length; first += 1) {
-        for (let second = first + 1; second < segments.length; second += 1) {
-          const a = segments[first];
-          const b = segments[second];
-          if (a.edgeId === b.edgeId) continue;
-          const adjacent =
-            a.sourceId === b.sourceId ||
-            a.sourceId === b.targetId ||
-            a.targetId === b.sourceId ||
-            a.targetId === b.targetId;
-          if (adjacent) continue;
-          let intersects = false;
-          if (a.orientation === b.orientation) {
-            if (a.orientation === 'h' && Math.abs(a.y1 - b.y1) < 0.01) {
-              intersects = intervalsOverlap(a.x1, a.x2, b.x1, b.x2);
-            } else if (a.orientation === 'v' && Math.abs(a.x1 - b.x1) < 0.01) {
-              intersects = intervalsOverlap(a.y1, a.y2, b.y1, b.y2);
-            }
-          } else {
-            const horizontal = a.orientation === 'h' ? a : b;
-            const vertical = a.orientation === 'v' ? a : b;
-            intersects =
-              vertical.x1 > Math.min(horizontal.x1, horizontal.x2) + 0.01 &&
-              vertical.x1 < Math.max(horizontal.x1, horizontal.x2) - 0.01 &&
-              horizontal.y1 > Math.min(vertical.y1, vertical.y2) + 0.01 &&
-              horizontal.y1 < Math.max(vertical.y1, vertical.y2) - 0.01;
-          }
-          expect(intersects, `${appearance} · ${a.edgeId} incrocia ${b.edgeId}`).toBe(false);
-        }
-      }
+      expectPlanar(geometryFor(appearance), binary, appearance);
     }
   });
 
@@ -473,6 +443,7 @@ describe('cladogramma planare', () => {
       for (const placement of visual.placements)
         degree.set(placement.parentId, (degree.get(placement.parentId) ?? 0) + 1);
       expect(Math.max(0, ...degree.values()), label).toBeLessThanOrEqual(2);
+      expectJunctionsFork(visual, label);
       expect(Object.keys(layout.positions), label).toHaveLength(visual.nodes.length);
       expectRightward(layout, visual, label);
       expectForksMeet(layout, visual, label);
@@ -486,6 +457,59 @@ describe('cladogramma planare', () => {
     expect(collapsedLayout.positions[collapsed.id].x).toBeLessThan(
       collapsedLayout.occupiedColumns.find((column) => column.rankKey != null)!.left
     );
+  });
+
+  it('passa diritto per i nodi anonimi che un filtro di rango lascia con un solo figlio', () => {
+    const parentOfOriginal = new Map(seed.placements.map((placement) => [placement.id, placement.parentId]));
+    for (const rankFilter of ['genere', 'sottofamiglia']) {
+      const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter });
+      for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+        const label = `${rankFilter} · ${appearance}`;
+        const { visual, layout } = layoutScenario({ collapsedIds: [], rankFilter }, appearance);
+        // Not vacuous: the filter leaves anonymous nodes with one child. The
+        // arm through them is an arm of the fork above them, drawn as its others.
+        const through = visual.placements.filter((placement) => placement.absorbedPlacementIds?.length);
+        expect(through.length, label).toBeGreaterThan(0);
+        for (const arm of through) {
+          const parentId = parentOfOriginal.get(arm.absorbedPlacementIds![0])!;
+          const fork = describeFork(parentId, view.nodes, view.placements, view);
+          expect(arm.visualBranchCompleteness, `${label} · ${arm.id}`).toBe(fork?.completeness);
+        }
+        expect(new Set(through.map((arm) => arm.visualBranchCompleteness)), label).toContain('partial');
+        expectJunctionsFork(visual, label);
+        expectRightward(layout, visual, label);
+        expectForksMeet(layout, visual, label);
+        expectPlanar(layout, visual, label);
+      }
+    }
+  });
+
+  it('non disegna un nodo anonimo che la vista lascia senza figli', () => {
+    // Only a restored layout can collapse one: junctions have no chevron.
+    const canellales = seed.nodes.find((node) => node.canonicalName === 'Canellales')!;
+    const fork = seed.placements.find((placement) => placement.childId === canellales.id)!.parentId;
+    const magnoliids = seed.placements.find((placement) => placement.childId === fork)!.parentId;
+    const view = visibleTree({
+      nodes: seed.nodes,
+      placements: seed.placements,
+      collapsedIds: [fork],
+      rankFilter: null
+    });
+    const visual = buildBinaryCladogram(view.nodes, view.placements, view);
+    expect(visual.nodes.map((node) => node.id)).not.toContain(fork);
+    expectJunctionsFork(visual, 'compresso');
+    // magnoliidi draws its one other child: the view hides the collapsed one.
+    expect(describeFork(magnoliids, view.nodes, view.placements, view)).toBeNull();
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
+    }
   });
 
   it('nessuna colonna di blocchi fra una biforcazione e il figlio più vicino', () => {
@@ -704,20 +728,86 @@ describe('cladogramma planare', () => {
     }
   });
 
-  it('disegna una biforcazione anonima svuotata da due spostamenti', () => {
+  it('passa diritto per un nodo anonimo che uno spostamento lascia con un solo figlio', () => {
+    const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+    const parentPlacementOf = (id: string) => seed.placements.find((placement) => placement.childId === id)!;
+    // Nymphaeales leaves the fork it shares with the rest of the angiosperms but Amborellales.
+    const fork = parentPlacementOf(idOf('Nymphaeales')).parentId;
+    const into = parentPlacementOf(fork);
+    const [out] = seed.placements.filter(
+      (placement) => placement.parentId === fork && placement.childId !== idOf('Nymphaeales')
+    );
+    const visual = buildBinaryCladogram(seed.nodes, activePlacements(withMoves({ Nymphaeales: 'mesangiosperme' })));
+    expect(visual.nodes.map((node) => node.id)).not.toContain(fork);
+    const arm = visual.placements.find((placement) => placement.childId === out.childId)!;
+    expect(arm).toMatchObject({
+      id: out.id,
+      originalPlacementId: out.id,
+      absorbedPlacementIds: [into.id],
+      status: 'active'
+    });
+    // It takes the place of the arm into the fork, in Angiosperme's fork, dashed as that arm was.
+    const before = binary.placements.find((placement) => placement.id === into.id)!;
+    expect(arm.parentId).toBe(before.parentId);
+    expect(before.visualBranchCompleteness).toBe('partial');
+    expect(arm.visualBranchCompleteness).toBe(before.visualBranchCompleteness);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      expectJunctionsFork(visual, appearance);
+      expectRightward(layout, visual, appearance);
+      expectForksMeet(layout, visual, appearance);
+      expectPlanar(layout, visual, appearance);
+    }
+
+    // Moved on its own, Canellales leaves Piperales alone in their fork. Both
+    // reach magnoliidi's polytomy drawn the same way.
+    const single = buildBinaryCladogram(seed.nodes, activePlacements(withMoves({ Canellales: 'magnoliidi' })));
+    const armInto = (name: string) => single.placements.find((placement) => placement.childId === idOf(name))!;
+    for (const name of ['Canellales', 'Piperales']) {
+      expect(armInto(name), name).toMatchObject({
+        visualBranchCompleteness: 'partial',
+        visualResolutionStatus: 'unresolved'
+      });
+    }
+    expect(armInto('Canellales').status).toBe('local_override');
+    expect(armInto('Piperales').status).toBe('active');
+    expectJunctionsFork(single, 'Canellales');
+  });
+
+  it('disegna una biforcazione anonima svuotata da due spostamenti come se non ci fosse mai stata', () => {
     const magnoliids = seed.nodes.find((node) => node.canonicalName === 'magnoliidi')!;
-    const moved = new Set(
-      seed.nodes.filter((node) => ['Canellales', 'Piperales'].includes(node.canonicalName ?? '')).map((node) => node.id)
-    );
-    const placements = seed.placements.flatMap((placement): Placement[] =>
-      moved.has(placement.childId)
-        ? [
-            { ...placement, status: 'replaced' },
-            { ...placement, id: `override-${placement.id}`, parentId: magnoliids.id, status: 'local_override' }
-          ]
-        : [placement]
-    );
+    const canellales = seed.nodes.find((node) => node.canonicalName === 'Canellales')!;
+    const emptied = seed.placements.find((placement) => placement.childId === canellales.id)!.parentId;
+    const placements = withMoves({ Canellales: 'magnoliidi', Piperales: 'magnoliidi' });
+    const withoutFork = {
+      nodes: seed.nodes.filter((node) => node.id !== emptied),
+      placements: placements.filter((placement) => placement.childId !== emptied)
+    };
+    // In every view, including those that hide the fork, whose children must not count as hidden.
+    for (const rankFilter of [null, ...seed.ranks.map((rank) => rank.key)]) {
+      const label = rankFilter ?? 'tutti';
+      const view = visibleTree({ nodes: seed.nodes, placements, collapsedIds: [], rankFilter });
+      const clean = visibleTree({ ...withoutFork, collapsedIds: [], rankFilter });
+      expect(buildBinaryCladogram(view.nodes, view.placements, view), label).toEqual(
+        buildBinaryCladogram(clean.nodes, clean.placements, clean)
+      );
+      expect(describeFork(magnoliids.id, view.nodes, view.placements, view), label).toEqual(
+        describeFork(magnoliids.id, clean.nodes, clean.placements, clean)
+      );
+    }
+    expect(describeFork(magnoliids.id, seed.nodes, activePlacements(placements))).toMatchObject({
+      childCount: 3,
+      hiddenChildCount: 0,
+      resolution: 'unresolved'
+    });
+
     const visual = buildBinaryCladogram(seed.nodes, activePlacements(placements));
+    expect(visual.nodes.map((node) => node.id)).not.toContain(emptied);
     for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
       const layout = calculateCladogramGeometry({
         appearance,
@@ -726,6 +816,7 @@ describe('cladogramma planare', () => {
         ranks: seed.ranks
       });
       expect(Object.keys(layout.positions)).toHaveLength(visual.nodes.length);
+      expectJunctionsFork(visual, appearance);
       expectRightward(layout, visual, appearance);
       expectForksMeet(layout, visual, appearance);
     }
@@ -762,26 +853,30 @@ describe('diramazioni descritte', () => {
     expect(fork(idOf('Larix decidua'))).toBeNull();
   });
 
-  it('dice ciò che il canvas disegna, con ogni filtro di rango e ogni ramo compresso', () => {
-    const scientificParents = new Set(seed.placements.map((placement) => placement.parentId));
-    const views = [
+  it('dice ciò che il canvas disegna, con ogni filtro di rango, ogni ramo compresso e dopo gli spostamenti', () => {
+    const moves = withMoves({ Nymphaeales: 'mesangiosperme', Canellales: 'magnoliidi' });
+    const views: Array<{ collapsedIds: string[]; rankFilter: string | null; placements?: Placement[] }> = [
       { collapsedIds: [], rankFilter: null },
       ...seed.ranks.map((rank) => ({ collapsedIds: [], rankFilter: rank.key })),
-      { collapsedIds: [idOf('Pinopsida'), idOf('Ericales')], rankFilter: null }
+      { collapsedIds: [idOf('Pinopsida'), idOf('Ericales')], rankFilter: null },
+      { collapsedIds: [], rankFilter: null, placements: moves },
+      { collapsedIds: [], rankFilter: 'genere', placements: moves }
     ];
     let forks = 0;
     for (const view of views) {
       const visible = visibleTree({ nodes: seed.nodes, placements: seed.placements, ...view });
       const drawn = buildBinaryCladogram(visible.nodes, visible.placements, visible);
       const parentOfOriginal = new Map(visible.placements.map((placement) => [placement.id, placement.parentId]));
-      for (const parentId of scientificParents) {
+      for (const parentId of new Set(visible.allActivePlacements.map((placement) => placement.parentId))) {
         const described = describeFork(parentId, visible.nodes, visible.placements, visible);
-        // The arms that reach the parent's children, whatever junctions lie between.
-        const arms = drawn.placements.filter(
-          (placement) =>
-            placement.originalPlacementId && parentOfOriginal.get(placement.originalPlacementId) === parentId
+        // The arms that reach the parent's children, whatever junctions lie
+        // between, and whatever anonymous nodes they pass through.
+        const arms = drawn.placements.filter((placement) =>
+          [placement.originalPlacementId, ...(placement.absorbedPlacementIds ?? [])].some(
+            (id) => id && parentOfOriginal.get(id) === parentId
+          )
         );
-        const label = `${view.rankFilter ?? 'tutti'} · ${parentId}`;
+        const label = `${view.placements ? 'spostamenti · ' : ''}${view.rankFilter ?? 'tutti'} · ${parentId}`;
         if (arms.length < 2) {
           expect(described, label).toBeNull();
           continue;
@@ -981,7 +1076,7 @@ function layoutScenario(
     activePlacements(seed.placements).filter(
       (placement) => visible.has(placement.parentId) && visible.has(placement.childId)
     ),
-    { allActivePlacements: activePlacements(seed.placements) }
+    { allActivePlacements: activePlacements(seed.placements), allNodes: seed.nodes }
   );
   const layout = calculateCladogramGeometry({
     appearance,
@@ -1015,6 +1110,33 @@ function sweepLayouts() {
     }))
   );
   return sweep;
+}
+
+/**
+ * The seed's placements after moving each named taxon under a named parent, as
+ * `applyPlacementProposal` records a move: the placement it had is replaced, and
+ * a local override puts it after its new siblings.
+ */
+function withMoves(moves: Record<string, string>): Placement[] {
+  const idOf = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+  let placements: Placement[] = seed.placements;
+  for (const [childName, parentName] of Object.entries(moves)) {
+    const parentId = idOf(parentName);
+    const current = activePlacements(placements).find((placement) => placement.childId === idOf(childName))!;
+    placements = [
+      ...placements.map((placement): Placement =>
+        placement === current ? { ...placement, status: 'replaced' } : placement
+      ),
+      {
+        ...current,
+        id: `spostamento-${current.id}`,
+        parentId,
+        order: nextChildOrder(placements, parentId),
+        status: 'local_override'
+      }
+    ];
+  }
+  return placements;
 }
 
 /**
@@ -1147,6 +1269,53 @@ function expectCardsAtTheirLevel(layout: CladogramGeometry, visual: BinaryCladog
       expect([...columns[index][1]][0], `${label} · ${before}`).toBeGreaterThan([...columns[index - 1][1]][0]);
     }
   }
+}
+
+/** No two branches that share no node cross or run over each other. */
+function expectPlanar(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {
+  const segments = edgeSegments(layout, visual);
+  for (let first = 0; first < segments.length; first += 1) {
+    for (let second = first + 1; second < segments.length; second += 1) {
+      const a = segments[first];
+      const b = segments[second];
+      if (a.edgeId === b.edgeId) continue;
+      const adjacent =
+        a.sourceId === b.sourceId ||
+        a.sourceId === b.targetId ||
+        a.targetId === b.sourceId ||
+        a.targetId === b.targetId;
+      if (adjacent) continue;
+      let intersects = false;
+      if (a.orientation === b.orientation) {
+        if (a.orientation === 'h' && Math.abs(a.y1 - b.y1) < 0.01) {
+          intersects = intervalsOverlap(a.x1, a.x2, b.x1, b.x2);
+        } else if (a.orientation === 'v' && Math.abs(a.x1 - b.x1) < 0.01) {
+          intersects = intervalsOverlap(a.y1, a.y2, b.y1, b.y2);
+        }
+      } else {
+        const horizontal = a.orientation === 'h' ? a : b;
+        const vertical = a.orientation === 'v' ? a : b;
+        intersects =
+          vertical.x1 > Math.min(horizontal.x1, horizontal.x2) + 0.01 &&
+          vertical.x1 < Math.max(horizontal.x1, horizontal.x2) - 0.01 &&
+          horizontal.y1 > Math.min(vertical.y1, vertical.y2) + 0.01 &&
+          horizontal.y1 < Math.max(vertical.y1, vertical.y2) - 0.01;
+      }
+      expect(intersects, `${label} · ${a.edgeId} incrocia ${b.edgeId}`).toBe(false);
+    }
+  }
+}
+
+/**
+ * Every junction forks: exactly two arms leave it, whether it is drawn for a
+ * polytomy or stands for an anonymous clade. Returns the number of junctions.
+ */
+function expectJunctionsFork(visual: BinaryCladogram, label: string): number {
+  const arms = new Map<string, number>();
+  for (const placement of visual.placements) arms.set(placement.parentId, (arms.get(placement.parentId) ?? 0) + 1);
+  const junctions = visual.nodes.filter((node) => node.kind === 'branch');
+  for (const junction of junctions) expect(arms.get(junction.id) ?? 0, `${label} · ${junction.id}`).toBe(2);
+  return junctions.length;
 }
 
 function expectRightward(layout: CladogramGeometry, visual: BinaryCladogram, label: string) {

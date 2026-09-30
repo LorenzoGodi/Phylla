@@ -356,6 +356,20 @@ test('ogni biforcazione si chiude e i rami toccano i bordi delle schede', async 
   await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
   await expect.poll(() => page.locator('.taxon-node--detailed').count(), { timeout: 20_000 }).toBeGreaterThan(200);
   await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
+
+  // A rank filter leaves anonymous clades with a single child: the branch runs
+  // straight through them, with no one-armed fork left behind.
+  await openSearch(page);
+  await page
+    .getByRole('region', { name: 'Filtra per rango' })
+    .getByRole('button', { name: 'GENERE', exact: true })
+    .click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
+  await page.getByRole('button', { name: 'Compatti', exact: true }).click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect.poll(() => page.locator('.taxon-node--detailed').count(), { timeout: 20_000 }).toBe(0);
+  await expect.poll(() => attachedTree(page), { timeout: 10_000 }).toEqual(attached);
 });
 
 /**

@@ -16,6 +16,11 @@ export interface VisualNode extends ScientificNode {
 export interface VisualPlacement extends Placement {
   visualOnly?: boolean;
   originalPlacementId?: string;
+  /**
+   * Placements into anonymous nodes the canvas passes through (see
+   * `withoutPassThroughs`), merged into this arm, from the top down.
+   */
+  absorbedPlacementIds?: string[];
   visualResolutionStatus?: VisualResolutionStatus;
   visualBranchCompleteness?: VisualBranchCompleteness;
   resolutionSource?: SourceBackedResolution['source'];
@@ -254,6 +259,152 @@ function classifyFork(
   };
 }
 
+/**
+ * One arm for the placements into and out of an anonymous node the canvas
+ * passes through. It takes the incoming placement's place in its parent's fork
+ * (order, completeness, resolution) and the outgoing one's id and child, so the
+ * edge and the lineage stay the child's; the incoming id is kept as absorbed.
+ * It is a local override when either placement is.
+ */
+function mergeThrough(arm: VisualPlacement, child: VisualPlacement): VisualPlacement {
+  return {
+    ...child,
+    parentId: arm.parentId,
+    order: arm.order,
+    status: arm.status === 'local_override' ? arm.status : child.status,
+    originalPlacementId: child.originalPlacementId ?? child.id,
+    absorbedPlacementIds: [
+      ...(arm.absorbedPlacementIds ?? []),
+      arm.originalPlacementId ?? arm.id,
+      ...(child.absorbedPlacementIds ?? [])
+    ],
+    visualResolutionStatus: arm.visualResolutionStatus,
+    visualBranchCompleteness: arm.visualBranchCompleteness,
+    resolutionSource: arm.resolutionSource
+  };
+}
+
+/**
+ * Removes the anonymous nodes among `anonymousIds` that do not fork. One with no
+ * child is dropped with the placement into it, which can leave its anonymous
+ * parent childless in turn. With `mergeSingleChild`, one with a single child is
+ * passed through (see `mergeThrough`); a root one is dropped and its child
+ * becomes a root. A node with two parents, or a two-node cycle, is left for the
+ * solver to name.
+ */
+function withoutPassThroughs(
+  anonymousIds: ReadonlySet<string>,
+  placements: VisualPlacement[],
+  mergeSingleChild: boolean
+): { placements: VisualPlacement[]; removedIds: Set<string> } {
+  const into = new Map<string, VisualPlacement[]>();
+  const out = new Map<string, VisualPlacement[]>();
+  for (const placement of placements) {
+    into.set(placement.childId, [...(into.get(placement.childId) ?? []), placement]);
+    out.set(placement.parentId, [...(out.get(placement.parentId) ?? []), placement]);
+  }
+  const swap = (lists: Map<string, VisualPlacement[]>, key: string, from: VisualPlacement, to?: VisualPlacement) => {
+    const list = lists.get(key) ?? [];
+    lists.set(key, to ? list.map((item) => (item === from ? to : item)) : list.filter((item) => item !== from));
+  };
+  // The latest version of a placement by id, or null once it is gone.
+  const latest = new Map<string, VisualPlacement | null>();
+  const removedIds = new Set<string>();
+  const pending = [...anonymousIds];
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (removedIds.has(id)) continue;
+    const arms = into.get(id) ?? [];
+    const children = out.get(id) ?? [];
+    if (arms.length > 1 || children.length > 1 || (children.length === 1 && !mergeSingleChild)) continue;
+    const [arm] = arms;
+    const [child] = children;
+    if (arm && child && arm.parentId === child.childId) continue;
+    removedIds.add(id);
+    into.delete(id);
+    out.delete(id);
+    if (arm && child) {
+      const merged = mergeThrough(arm, child);
+      swap(out, arm.parentId, arm, merged);
+      swap(into, child.childId, child, merged);
+      latest.set(arm.id, null);
+      latest.set(child.id, merged);
+    } else if (arm) {
+      swap(out, arm.parentId, arm);
+      latest.set(arm.id, null);
+      if (anonymousIds.has(arm.parentId)) pending.push(arm.parentId);
+    } else if (child) {
+      swap(into, child.childId, child);
+      latest.set(child.id, null);
+    }
+  }
+  return {
+    placements: placements.flatMap((placement) => {
+      const current = latest.has(placement.id) ? latest.get(placement.id) : placement;
+      return current ? [current] : [];
+    }),
+    removedIds
+  };
+}
+
+interface TopologyOptions {
+  /** Every active placement, when `scientificPlacements` are a view of them. */
+  allActivePlacements?: Placement[];
+  /** Every node, when `scientificNodes` are a view of them: tells hidden anonymous nodes apart. */
+  allNodes?: ScientificNode[];
+}
+
+interface DrawnTopology {
+  nodes: ScientificNode[];
+  placements: VisualPlacement[];
+  /** Every active child of each node in the same topology: what a fork is complete against. */
+  allChildren: Map<string, Set<string>>;
+}
+
+/**
+ * The scientific nodes and placements the canvas draws, where an anonymous node
+ * is drawn only as a fork. First in every active placement: an anonymous node
+ * left with a single child (by a move) is passed through, one left with none is
+ * dropped, so each fork is classified against the same children in every view.
+ * Then an anonymous node the view leaves without children is not drawn either.
+ * One the view leaves with a single child is passed through only once the forks
+ * are drawn (see `buildBinaryCladogram`): its parent's fork is classified with
+ * the node itself, as the active placements still hold it.
+ */
+function drawnTopology(
+  scientificNodes: ScientificNode[],
+  scientificPlacements: Placement[],
+  options: TopologyOptions
+): DrawnTopology {
+  const anonymousIds = new Set(
+    (options.allNodes ?? scientificNodes).filter((node) => node.kind === 'branch').map((node) => node.id)
+  );
+  const active = withoutPassThroughs(anonymousIds, options.allActivePlacements ?? scientificPlacements, true);
+  const allChildren = new Map<string, Set<string>>();
+  for (const placement of active.placements) {
+    const ids = allChildren.get(placement.parentId) ?? new Set<string>();
+    allChildren.set(placement.parentId, ids.add(placement.childId));
+  }
+  const nodeIds = new Set(scientificNodes.filter((node) => !active.removedIds.has(node.id)).map((node) => node.id));
+  // A merged arm is drawn when the view draws every placement it stands for.
+  const shownIds = new Set(scientificPlacements.map((placement) => placement.id));
+  const shown = withoutPassThroughs(
+    new Set([...anonymousIds].filter((id) => nodeIds.has(id))),
+    active.placements.filter(
+      (placement) =>
+        nodeIds.has(placement.parentId) &&
+        nodeIds.has(placement.childId) &&
+        [placement.id, ...(placement.absorbedPlacementIds ?? [])].every((id) => shownIds.has(id))
+    ),
+    false
+  );
+  return {
+    nodes: scientificNodes.filter((node) => nodeIds.has(node.id) && !shown.removedIds.has(node.id)),
+    placements: shown.placements,
+    allChildren
+  };
+}
+
 /** What the fork below a scientific node says, in the terms the canvas draws it with. */
 export interface ForkDescription {
   /** Children drawn below the parent: two or more. */
@@ -268,28 +419,24 @@ export interface ForkDescription {
 
 /**
  * Describes the fork `buildBinaryCladogram` draws below `parentId` from the same
- * inputs (the visible nodes and placements, and every active placement), or
- * returns null when fewer than two children are drawn there.
+ * inputs (the visible nodes and placements, every active placement and every
+ * node), or returns null when fewer than two children are drawn there.
  */
 export function describeFork(
   parentId: string,
   scientificNodes: ScientificNode[],
   scientificPlacements: Placement[],
-  options: { allActivePlacements?: Placement[] } = {}
+  options: TopologyOptions = {}
 ): ForkDescription | null {
-  const nodeById = new Map(scientificNodes.map((node) => [node.id, node]));
+  const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
+  const nodeById = new Map(drawn.nodes.map((node) => [node.id, node]));
   const parent = nodeById.get(parentId);
   if (!parent) return null;
-  const childPlacements = scientificPlacements.filter(
+  const childPlacements = drawn.placements.filter(
     (placement) => placement.parentId === parentId && nodeById.has(placement.childId)
   );
   if (childPlacements.length < 2) return null;
-  const activeChildIds = new Set(
-    (options.allActivePlacements ?? scientificPlacements)
-      .filter((placement) => placement.parentId === parentId)
-      .map((placement) => placement.childId)
-  );
-  const fork = classifyFork(parent, childPlacements, activeChildIds, nodeById);
+  const fork = classifyFork(parent, childPlacements, drawn.allChildren.get(parentId), nodeById);
   const source = fork.sourceBacked?.source ?? null;
   return {
     childCount: childPlacements.length,
@@ -304,23 +451,21 @@ export function describeFork(
 /**
  * Expands every multifurcation into deterministic, display-only junctions.
  * Original placements remain represented by the final arm leading to their
- * child, while the persisted scientific topology is never mutated.
+ * child, while the persisted scientific topology is never mutated. Anonymous
+ * nodes are drawn only where they fork: an arm passing through one also
+ * stands for the placements in its `absorbedPlacementIds`.
  */
 export function buildBinaryCladogram(
   scientificNodes: ScientificNode[],
   scientificPlacements: Placement[],
-  options: { allActivePlacements?: Placement[] } = {}
+  options: TopologyOptions = {}
 ): BinaryCladogram {
-  const nodeIds = new Set(scientificNodes.map((node) => node.id));
-  const nodeById = new Map(scientificNodes.map((node) => [node.id, node]));
-  const allChildren = new Map<string, Set<string>>();
-  for (const placement of options.allActivePlacements ?? scientificPlacements) {
-    const ids = allChildren.get(placement.parentId) ?? new Set<string>();
-    ids.add(placement.childId);
-    allChildren.set(placement.parentId, ids);
-  }
-  const children = new Map<string, Placement[]>();
-  for (const placement of scientificPlacements) {
+  const drawn = drawnTopology(scientificNodes, scientificPlacements, options);
+  const nodeIds = new Set(drawn.nodes.map((node) => node.id));
+  const nodeById = new Map(drawn.nodes.map((node) => [node.id, node]));
+  const allChildren = drawn.allChildren;
+  const children = new Map<string, VisualPlacement[]>();
+  for (const placement of drawn.placements) {
     if (!nodeIds.has(placement.parentId) || !nodeIds.has(placement.childId)) continue;
     const list = children.get(placement.parentId) ?? [];
     list.push(placement);
@@ -328,11 +473,11 @@ export function buildBinaryCladogram(
   }
   for (const list of children.values()) list.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 
-  const nodes: VisualNode[] = scientificNodes.map((node) => ({ ...node }));
+  const nodes: VisualNode[] = drawn.nodes.map((node) => ({ ...node }));
   const visualNodeById = new Map(nodes.map((node) => [node.id, node]));
   const placements: VisualPlacement[] = [];
 
-  for (const parent of scientificNodes) {
+  for (const parent of drawn.nodes) {
     const childPlacements = children.get(parent.id) ?? [];
     if (childPlacements.length <= 1) {
       for (const placement of childPlacements) {
@@ -517,7 +662,18 @@ export function buildBinaryCladogram(
     }
   }
 
-  return { nodes, placements };
+  // An anonymous node the view leaves with a single child is passed through
+  // only now: its parent's fork is classified with it, hidden children included,
+  // and the merged arm is drawn as that fork's arm.
+  const passedThrough = withoutPassThroughs(
+    new Set(drawn.nodes.filter((node) => node.kind === 'branch').map((node) => node.id)),
+    placements,
+    true
+  );
+  return {
+    nodes: nodes.filter((node) => !passedThrough.removedIds.has(node.id)),
+    placements: passedThrough.placements
+  };
 }
 
 export function cladogramNodeWidth(
