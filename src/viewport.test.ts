@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { anchorWorldPoint, boundsOf, easeInOutCubic, fitBounds, viewportPath, zoomAround } from './viewport';
+import {
+  anchorWorldPoint,
+  boundsOf,
+  easeInOutCubic,
+  fitBounds,
+  positionsMoved,
+  viewportPath,
+  zoomAround
+} from './viewport';
 
 const geometry = {
   positions: { a: { x: 0, y: 0 }, b: { x: 400, y: 300 }, junction: { x: 200, y: 150 } },
@@ -13,6 +21,16 @@ describe('viewport', () => {
     expect(boundsOf(geometry)).toEqual({ x: 0, y: 0, width: 644, height: 336 });
     expect(boundsOf(geometry, ['a'])).toEqual({ x: 0, y: 0, width: 148, height: 36 });
     expect(boundsOf(geometry, ['missing'])).toBeNull();
+  });
+
+  it('riconosce un nuovo layout che non sposta nulla', () => {
+    const { positions } = geometry;
+    expect(positionsMoved(positions, { ...positions })).toBe(false);
+    expect(positionsMoved(positions, { ...positions, b: { x: 400, y: 336 } })).toBe(true);
+    expect(positionsMoved(positions, { ...positions, c: { x: 0, y: 400 } })).toBe(true);
+    const withoutJunction = Object.fromEntries(Object.entries(positions).filter(([id]) => id !== 'junction'));
+    expect(positionsMoved(positions, withoutJunction)).toBe(true);
+    expect(positionsMoved(positions, { ...withoutJunction, other: { x: 200, y: 150 } })).toBe(true);
   });
 
   it('inquadra dentro un’area sfalsata e rifiuta un’area vuota', () => {

@@ -24,6 +24,19 @@ async function viewportTransform(page: import('@playwright/test').Page) {
   });
 }
 
+/** Whether a card lies wholly in the part of the canvas that the inspector and the bottom chrome leave visible. */
+async function inSafeArea(page: import('@playwright/test').Page, card: import('@playwright/test').Locator) {
+  const [canvas, box] = await Promise.all([page.locator('.tree-canvas').boundingBox(), card.boundingBox()]);
+  return Boolean(
+    canvas &&
+    box &&
+    box.x >= canvas.x &&
+    box.y >= canvas.y &&
+    box.x + box.width <= canvas.x + canvas.width - 364 &&
+    box.y + box.height <= canvas.y + canvas.height - 56
+  );
+}
+
 /** Names of the collapsed branches saved in IndexedDB, as a reload would read them. */
 async function savedCollapsedNames(page: import('@playwright/test').Page) {
   return page.evaluate(async () => {
@@ -1081,6 +1094,8 @@ test('inquadra con animazioni da controlli, tastiera e ricerca', async ({ page }
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix decidua');
   await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
   await expect.poll(zoom).toBeCloseTo(1.35, 2);
+  // The eased flight is within a hair of its target a few frames before it lands.
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
   const canvas = await page.locator('.tree-canvas').boundingBox();
   const card = await page.locator('article[aria-label="Larix decidua"]').boundingBox();
   // Centred in the part of the canvas the inspector leaves visible.
@@ -1094,6 +1109,69 @@ test('inquadra con animazioni da controlli, tastiera e ricerca', async ({ page }
   ).toBeVisible();
   await page.waitForTimeout(800);
   expect(await viewportTransform(page)).toEqual(framed);
+});
+
+/** One animation frame of a structural transition, as the canvas painted it. */
+interface TransitionFrame {
+  veil: number;
+  zoom: number;
+  detailed: boolean;
+  unmeasured: number;
+  edges: number;
+}
+
+test('un cambio di aspetto vela l’albero finché il nuovo non è disegnato, poi lo inquadra', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+  const veil = page.locator('.canvas-veil');
+  await expect.poll(() => veil.evaluate((element) => Number(getComputedStyle(element).opacity))).toBe(0);
+  const before = (await viewportTransform(page)).zoom;
+
+  // Every frame from the click on: the veil, the zoom, and the new cards and branches.
+  await page.evaluate(() => {
+    const sampler = { done: false, frames: [] as TransitionFrame[] };
+    (window as unknown as { sampler: typeof sampler }).sampler = sampler;
+    const veil = document.querySelector('.canvas-veil')!;
+    const viewport = document.querySelector('.react-flow__viewport')!;
+    const sample = () => {
+      sampler.frames.push({
+        veil: Number(getComputedStyle(veil).opacity),
+        zoom: new DOMMatrixReadOnly(getComputedStyle(viewport).transform).m11,
+        detailed: document.querySelector('.taxon-node--detailed') !== null,
+        // React Flow keeps a node hidden until it has measured it.
+        unmeasured: [...document.querySelectorAll<HTMLElement>('.react-flow__node')].filter(
+          (node) => node.style.visibility === 'hidden'
+        ).length,
+        edges: document.querySelectorAll('.react-flow__edge').length
+      });
+      if (!sampler.done) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
+  await page.getByRole('button', { name: 'Dettagliati', exact: true }).click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect
+    .poll(() => viewportTransform(page).then(({ zoom }) => zoom), { timeout: 10_000 })
+    .toBeLessThan(before / 2);
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+  const frames = await page.evaluate(() => {
+    const { sampler } = window as unknown as { sampler: { done: boolean; frames: TransitionFrame[] } };
+    sampler.done = true;
+    return sampler.frames;
+  });
+
+  // The old tree dissolves into the veil, and the new one arrives under it, at the old view.
+  expect(Math.max(...frames.map((frame) => frame.veil))).toBeGreaterThanOrEqual(0.5);
+  const arrived = frames.findIndex((frame) => frame.detailed);
+  expect(frames[arrived].veil).toBeGreaterThan(0.9);
+  expect(frames[arrived].zoom).toBeCloseTo(before, 4);
+  // The veil lifts over a drawn tree, then the view re-frames it.
+  const lifted = frames.findIndex((frame, index) => index > arrived && frame.veil < 0.5);
+  expect(frames[lifted]).toMatchObject({ detailed: true, unmeasured: 0 });
+  expect(frames[lifted].edges).toBeGreaterThan(0);
+  expect(frames.at(-1)!.veil).toBe(0);
 });
 
 test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async ({ page }) => {
@@ -1123,6 +1201,69 @@ test('comprimere un ramo lo tiene fermo mentre l’albero si riorganizza', async
   // A collapsed branch keeps its control, so it can be expanded again.
   await family.getByRole('button', { name: 'Espandi ramo' }).click();
   await expect(family.getByRole('button', { name: 'Comprimi ramo' })).toBeVisible();
+});
+
+test('cercare un taxon dentro un ramo compresso lo espande e lo inquadra', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  const zoom = async () => (await viewportTransform(page)).zoom;
+  await openSearch(page);
+  const search = page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true });
+  await search.fill('Pinaceae');
+  await page.getByRole('button', { name: /^Pinaceae famiglia/ }).click();
+  await expect.poll(zoom).toBeCloseTo(1.35, 2);
+  const family = page.locator('article[aria-label="Pinaceae"]');
+  await family.getByRole('button', { name: 'Comprimi ramo' }).click();
+  await expect(page.locator('article[aria-label="Larix decidua"]')).toHaveCount(0);
+  await expect.poll(() => savedCollapsedNames(page)).toEqual(['Pinaceae']);
+  // Once the tree has re-formed around Pinaceae, the whole poster.
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-motion');
+  await page.keyboard.press('f');
+  await expect.poll(zoom).toBeLessThan(0.5);
+
+  await openSearch(page);
+  await search.fill('Larix decidua');
+  await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
+  await expect.poll(() => savedCollapsedNames(page)).toEqual([]);
+  await expect.poll(zoom).toBeCloseTo(1.35, 2);
+  const card = page.locator('article[aria-label="Larix decidua"]');
+  await expect(page.locator('.react-flow__node.is-focused article[aria-label="Larix decidua"]')).toHaveCount(1);
+  await expect.poll(() => inSafeArea(page, card)).toBe(true);
+});
+
+test('un taxon nascosto dal filtro di rango si mostra su richiesta', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page
+    .getByRole('region', { name: 'Filtra per rango' })
+    .getByRole('button', { name: 'GENERE', exact: true })
+    .click();
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix');
+  await page.getByRole('button', { name: /^Larix genere/ }).click();
+  const inspector = page.locator('.inspector');
+  await expect(inspector.getByRole('heading', { name: 'Larix', exact: true })).toBeVisible();
+  const card = page.locator('article[aria-label="Larix decidua"]');
+  await expect(card).toHaveCount(0);
+
+  // A species is not drawn under GENERE: the canvas says why, and offers to show it.
+  await inspector
+    .getByRole('list', { name: 'Figli di Larix nella collezione' })
+    .getByRole('button', { name: /Larix decidua/ })
+    .click();
+  await expect(inspector.getByRole('heading', { name: 'Larix decidua', exact: true })).toBeVisible();
+  const toast = page.locator('.toast').filter({ hasText: 'Larix decidua è nascosto dal filtro per rango.' });
+  await expect(toast).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await toast.getByRole('button', { name: 'Mostra nell’albero' }).click();
+  await expect(toast).toHaveCount(0);
+  await expect(page.locator('article[aria-label="Ginkgo biloba"]')).toHaveCount(1);
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await expect(page.locator('.react-flow__node.is-focused article[aria-label="Larix decidua"]')).toHaveCount(1);
+  await expect.poll(() => inSafeArea(page, card)).toBe(true);
 });
 
 test('passare sopra una scheda non la stacca dal suo ramo', async ({ page }) => {
@@ -1441,6 +1582,41 @@ test('un errore di layout nomina i taxa e permette di espandere tutti i rami', a
   await expect(alert.getByRole('button', { name: 'Espandi tutto' })).toHaveCount(0);
 });
 
+test('uno spostamento dall’inspector tiene fermo il taxon mentre l’albero si riorganizza', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix decidua');
+  await page.getByRole('button', { name: /^Larix decidua specie/ }).click();
+  await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+  const card = page.locator('article[aria-label="Larix decidua"]');
+  const world = () => card.evaluate((element) => (element.closest('.react-flow__node') as HTMLElement).style.transform);
+  const [before, worldBefore] = await Promise.all([card.boundingBox(), world()]);
+
+  await page.locator('.inspector').getByRole('button', { name: 'Proponi una nuova collocazione' }).click();
+  const proposal = page.getByRole('dialog', { name: 'Proposta topologica' });
+  await proposal.getByRole('textbox', { name: 'Cerca nuovo genitore' }).fill('Pinaceae');
+  await proposal.getByRole('button', { name: /^Pinaceae/ }).click();
+  await expect(proposal.getByText(/Proposta valida/)).toBeVisible();
+  await proposal.getByRole('textbox', { name: 'Fonte URL *' }).fill('https://example.org/larix');
+  await proposal.getByRole('textbox', { name: 'Motivazione e citazione *' }).fill('Spostamento di prova');
+  await proposal.getByRole('button', { name: 'Applica override' }).click();
+  await expect(proposal).toHaveCount(0);
+
+  // The card moves in the tree, and the view follows it: on screen it stays put.
+  await expect.poll(world).not.toBe(worldBefore);
+  await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(1);
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-motion');
+  await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+  expect((await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+  const after = await card.boundingBox();
+  expect(Math.abs(after!.x - before!.x)).toBeLessThan(2);
+  expect(Math.abs(after!.y - before!.y)).toBeLessThan(2);
+  expect(await inSafeArea(page, card)).toBe(true);
+});
+
 test('annulla uno spostamento con “Ripristina collocazione importata”', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
@@ -1566,5 +1742,72 @@ test.describe('aggiunta di un taxon dalle fonti', () => {
     await expectDrawnInSpeciesColumn();
     // The source's own spelling of the rank stays visible.
     await expect(page.locator('.inspector .detail-list')).toContainText(/Rango nella fonte\s*species/);
+  });
+
+  test('un taxon aggiunto è inquadrato col suo ramo anche se le collocazioni arrivano dopo i taxa', async ({
+    page
+  }) => {
+    await page.route(/^https:\/\/(api\.opentreeoflife\.org|api\.gbif\.org)\//, async (route) => {
+      const request = route.request();
+      const payload = recordedScienceResponse([LARIX_KAEMPFERI], request.url(), request.postData());
+      return payload === undefined
+        ? route.fulfill({ status: 404, body: 'Non registrato' })
+        : route.fulfill({ json: payload });
+    });
+    // Once armed, a read of the placements alone answers late, so data read
+    // table by table would reach the canvas with the new taxon but not its placement.
+    await page.addInitScript(() => {
+      const state = window as unknown as { slowPlacements?: boolean };
+      const getAll = IDBObjectStore.prototype.getAll;
+      const onsuccess = Object.getOwnPropertyDescriptor(IDBRequest.prototype, 'onsuccess')!;
+      IDBObjectStore.prototype.getAll = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['getAll']>) {
+        const request = getAll.apply(this, args);
+        const { mode, objectStoreNames } = this.transaction;
+        if (
+          state.slowPlacements &&
+          this.name === 'placements' &&
+          mode === 'readonly' &&
+          objectStoreNames.length === 1
+        ) {
+          Object.defineProperty(request, 'onsuccess', {
+            configurable: true,
+            set(handler: ((event: Event) => void) | null) {
+              onsuccess.set!.call(request, handler && ((event: Event) => setTimeout(() => handler(event), 150)));
+            }
+          });
+        }
+        return request;
+      };
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    await waitForPoster(page);
+
+    await openSearch(page);
+    await page.getByRole('button', { name: 'Aggiungi taxon' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Aggiungi un taxon' });
+    await dialog.getByPlaceholder('Es. Calathea orbifolia').fill('Larix kaempferi');
+    await dialog.getByRole('button', { name: 'Cerca', exact: true }).click();
+    await dialog.getByRole('button', { name: /^Larix kaempferi/ }).click();
+    await expect(dialog.getByRole('button', { name: 'Conferma inserimento' })).toBeEnabled();
+    await page.evaluate(() => {
+      (window as unknown as { slowPlacements?: boolean }).slowPlacements = true;
+    });
+    await dialog.getByRole('button', { name: 'Conferma inserimento' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const added = page.locator('article[aria-label="Larix kaempferi"]');
+    await expect(
+      page.locator('.inspector').getByRole('heading', { name: 'Larix kaempferi', exact: true })
+    ).toBeVisible();
+    await expect.poll(async () => (await viewportTransform(page)).zoom, { timeout: 10_000 }).toBeCloseTo(1.35, 2);
+    await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-animating');
+    // No later relayout takes the view away from it.
+    await page.waitForTimeout(600);
+    expect((await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
+    expect(await inSafeArea(page, added)).toBe(true);
+    // Its branch is drawn: the path from the root reaches it, as it would not reach a second root.
+    await expect(page.locator('.react-flow__node.is-focused article[aria-label="Larix kaempferi"]')).toHaveCount(1);
+    await expect.poll(() => page.locator('.react-flow__edge.is-lineage').count()).toBeGreaterThan(0);
   });
 });

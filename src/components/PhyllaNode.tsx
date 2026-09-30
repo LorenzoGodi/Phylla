@@ -20,6 +20,8 @@ export interface PhyllaNodeData extends Record<string, unknown> {
   /** For a junction: how the fork it draws is resolved. */
   resolution?: VisualResolutionStatus;
   onToggleCollapse: (id: string) => void;
+  /** The layout that built the node: the canvas reveals a layout once React Flow has measured its nodes. */
+  layoutGen: number;
 }
 
 export type PhyllaFlowNode = Node<PhyllaNodeData, 'phylla'>;

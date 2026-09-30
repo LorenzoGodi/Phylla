@@ -6,10 +6,17 @@ export type ActiveOverlay = 'search' | 'inspector' | null;
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ToastTone = 'success' | 'info' | 'error';
 
+/** A button on a toast, for the one thing the message invites the user to do next. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface Toast {
   id: number;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
 }
 
 let toastCounter = 0;
@@ -42,7 +49,7 @@ interface UiState {
   setSearchQuery: (query: string) => void;
   setRankFilter: (rank: string | null) => void;
   requestFocus: (nodeId: string) => void;
-  pushToast: (message: string, tone?: ToastTone) => void;
+  pushToast: (message: string, tone?: ToastTone, action?: ToastAction) => void;
   dismissToast: (id: number) => void;
 }
 
@@ -94,7 +101,7 @@ export const useUiStore = create<UiState>((set) => ({
       focusNonce: state.focusNonce + 1
     })),
   // At most three toasts on screen: the oldest makes room for a new one.
-  pushToast: (message, tone = 'success') =>
-    set((state) => ({ toasts: [...state.toasts.slice(-2), { id: (toastCounter += 1), message, tone }] })),
+  pushToast: (message, tone = 'success', action) =>
+    set((state) => ({ toasts: [...state.toasts.slice(-2), { id: (toastCounter += 1), message, tone, action }] })),
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) }))
 }));

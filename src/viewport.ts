@@ -32,6 +32,13 @@ export function boundsOf(geometry: NodeGeometry, ids?: Iterable<string>): Rect |
   return Number.isFinite(minX) ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY } : null;
 }
 
+/** Whether a relayout moved anything: a node placed elsewhere, added or taken away. */
+export function positionsMoved(before: NodeGeometry['positions'], after: NodeGeometry['positions']): boolean {
+  const ids = Object.keys(before);
+  if (ids.length !== Object.keys(after).length) return true;
+  return ids.some((id) => after[id]?.x !== before[id].x || after[id]?.y !== before[id].y);
+}
+
 /** Viewport that fits `bounds` inside `area`, a sub-rectangle of the canvas in screen pixels. */
 export function fitBounds(
   bounds: Rect,

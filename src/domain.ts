@@ -112,6 +112,29 @@ export function visibleTree(options: {
   };
 }
 
+/**
+ * Why the Poster leaves out a taxon of the data: the collapsed ancestors that
+ * hide it, nearest first, and whether the rank filter drops it even with every
+ * branch expanded. Null for a taxon the data does not hold (yet).
+ */
+export function hiddenBy(
+  id: string,
+  options: { nodes: ScientificNode[]; placements: Placement[]; collapsedIds: string[]; rankFilter: string | null }
+): { collapsedAncestors: string[]; byRankFilter: boolean } | null {
+  if (!options.nodes.some((node) => node.id === id)) return null;
+  const { parent } = buildRelations(options.placements);
+  const collapsed = new Set(options.collapsedIds);
+  const collapsedAncestors: string[] = [];
+  // The walk tracks visited ids, so corrupted data with a cycle still returns.
+  const seen = new Set([id]);
+  for (let current = parent.get(id); current !== undefined && !seen.has(current); current = parent.get(current)) {
+    seen.add(current);
+    if (collapsed.has(current)) collapsedAncestors.push(current);
+  }
+  const byRankFilter = options.rankFilter !== null && !visibleNodeIds({ ...options, collapsedIds: [] }).has(id);
+  return { collapsedAncestors, byRankFilter };
+}
+
 /** Each node's scientific parent: a local override wins over the placement it replaced. */
 export function scientificParents(placements: Placement[]): Map<string, string> {
   const parentByChild = new Map<string, string>();

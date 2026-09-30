@@ -3,6 +3,7 @@ import {
   MiniMapNode,
   ReactFlow,
   useNodesState,
+  useStore,
   type AriaLabelConfig,
   type Edge,
   type EdgeTypes,
@@ -10,7 +11,9 @@ import {
   type Node,
   type NodeMouseHandler,
   type NodeTypes,
+  type OnMove,
   type OnMoveStart,
+  type ReactFlowState,
   type Viewport
 } from '@xyflow/react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -20,7 +23,14 @@ import { buildBinaryCladogram, cladogramAnchorBox, CladogramLayoutError, describ
 import { PARTIAL_BRANCH_DASH, PARTIAL_BRANCH_DASHARRAY, RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
-import { buildRelations, cardAccessibleName, countDescendants, visibleTree } from '../domain';
+import {
+  buildRelations,
+  cardAccessibleName,
+  countDescendants,
+  hiddenBy,
+  taxonDisplayName,
+  visibleTree
+} from '../domain';
 import { cladogramAnchors } from '../edgePath';
 import { OVERRIDE_BRANCH_LEGEND, PARTIAL_BRANCH_LEGEND } from '../forkLabels';
 import { calculateLayout } from '../layout';
@@ -36,12 +46,22 @@ import {
 import { prefersReducedMotion } from '../motion';
 import { useUiStore, type ActiveOverlay } from '../store';
 import { buildAssignedTaxonTags } from '../tags';
-import type { LayoutState } from '../types';
+import type {
+  AssignedTaxonTag,
+  LayoutState,
+  Placement,
+  ScientificNode,
+  Specimen,
+  TagDefinition,
+  TagTheme,
+  TaxonTagAssignment
+} from '../types';
 import {
   anchorWorldPoint,
   boundsOf,
   easeInOutCubic,
   fitBounds,
+  positionsMoved,
   viewportPath,
   zoomAround,
   type NodeGeometry,
@@ -78,8 +98,25 @@ const FIT_MS = 520;
 const ZOOM_MS = 240;
 // Must match the card transform transition used while morphing in canvas.css.
 const MORPH_MS = 420;
+// How long the veil rises over the old tree (--dur-fast in canvas.css) before a
+// relayout that reshapes the poster may swap it: the swap is never seen.
+const VEIL_MS = 140;
+// Longest wait for React Flow to measure a new tree before the veil lifts anyway.
+const REVEAL_TIMEOUT_MS = 600;
 
-type CanvasMotion = 'entering' | 'fading' | 'morphing' | null;
+type CanvasMotion = 'morphing' | null;
+// How the next revealed layout is framed: the first tree is fitted as it is
+// committed, a new appearance or rank filter re-frames the whole poster.
+type Framing = 'first' | 'fit';
+
+// Stable stand-ins while a live query loads: a fresh [] on every render would
+// re-run whatever depends on it.
+const NO_GRAPH: { nodes: ScientificNode[]; placements: Placement[] } = { nodes: [], placements: [] };
+const NO_SPECIMENS: Specimen[] = [];
+const NO_TAG_THEMES: TagTheme[] = [];
+const NO_TAG_DEFINITIONS: TagDefinition[] = [];
+const NO_TAG_ASSIGNMENTS: TaxonTagAssignment[] = [];
+const NO_TAGS: AssignedTaxonTag[] = [];
 
 // React Flow's own descriptions are English and offer dragging, arrow-key moves
 // and deleting, none of which the canvas does. Cards say what Enter and Space do
@@ -131,6 +168,26 @@ function LegendSwatch({ dashed, strokeWidth }: { dashed: boolean; strokeWidth: n
   );
 }
 
+/**
+ * The layout whose nodes React Flow has measured, or null while it measures.
+ * Fresh nodes are drawn hidden and without branches until then; the layout
+ * generation on their data tells them from the previous layout's nodes, which
+ * the store still holds, measured, for a render after each commit.
+ */
+function measuredLayoutGen(state: ReactFlowState): number | null {
+  if (!state.nodesInitialized) return null;
+  return (state.nodes.at(-1)?.data as Partial<PhyllaNodeData> | undefined)?.layoutGen ?? null;
+}
+
+/** Tells the canvas once the nodes of a layout are measured, so it can reveal them. */
+function LayoutMeasuredProbe({ onMeasured }: { onMeasured: (gen: number) => void }) {
+  const gen = useStore(measuredLayoutGen);
+  useEffect(() => {
+    if (gen !== null) onMeasured(gen);
+  }, [gen, onMeasured]);
+  return null;
+}
+
 /** Part of the canvas not hidden behind the open drawer or inspector. */
 function safeArea(width: number, height: number, overlay: ActiveOverlay): Rect {
   const left = overlay === 'search' ? SIDEBAR_INSET : 0;
@@ -139,12 +196,23 @@ function safeArea(width: number, height: number, overlay: ActiveOverlay): Rect {
 }
 
 export function TreeCanvas() {
-  const nodes = useLiveQuery(() => db.nodes.toArray(), []) ?? [];
-  const placements = useLiveQuery(() => db.placements.toArray(), []) ?? [];
-  const specimens = useLiveQuery(() => db.specimens.toArray(), []) ?? [];
-  const tagThemes = useLiveQuery(() => db.tagThemes.toArray(), []) ?? [];
-  const tagDefinitions = useLiveQuery(() => db.tagDefinitions.toArray(), []) ?? [];
-  const tagAssignments = useLiveQuery(() => db.taxonTagAssignments.toArray(), []) ?? [];
+  // Nodes and placements in one snapshot. Read apart, the nodes of an addition
+  // could arrive a render before its placements, and the new taxon would be
+  // laid out once as a second root.
+  const graph =
+    useLiveQuery(
+      () =>
+        db.transaction('r', db.nodes, db.placements, async () => ({
+          nodes: await db.nodes.toArray(),
+          placements: await db.placements.toArray()
+        })),
+      []
+    ) ?? NO_GRAPH;
+  const { nodes, placements } = graph;
+  const specimens = useLiveQuery(() => db.specimens.toArray(), []) ?? NO_SPECIMENS;
+  const tagThemes = useLiveQuery(() => db.tagThemes.toArray(), []) ?? NO_TAG_THEMES;
+  const tagDefinitions = useLiveQuery(() => db.tagDefinitions.toArray(), []) ?? NO_TAG_DEFINITIONS;
+  const tagAssignments = useLiveQuery(() => db.taxonTagAssignments.toArray(), []) ?? NO_TAG_ASSIGNMENTS;
   const nodeAppearance = useUiStore((state) => state.nodeAppearance);
   const minimapOpen = useUiStore((state) => state.minimapOpen);
   const selectedNodeId = useUiStore((state) => state.selectedNodeId);
@@ -165,6 +233,9 @@ export function TreeCanvas() {
   // Flow's own measurements, which lag behind a fresh layout.
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 });
   const [motion, setMotion] = useState<CanvasMotion>(null);
+  // The veil covers the tree while a relayout that reshapes the poster swaps
+  // it, and from the first render until the first tree is drawn.
+  const [veiled, setVeiled] = useState(true);
   const [focusOnCanvas, setFocusOnCanvas] = useState(false);
   // The latest layout state, written synchronously: collapse buttons keep the
   // callback of the last successful layout, so they must not read a stale copy.
@@ -178,7 +249,25 @@ export function TreeCanvas() {
   const pendingFocusRef = useRef<string | null>(null);
   const pendingFitRef = useRef(false);
   const handledFocusNonceRef = useRef(0);
-  const handles = useRef({ animation: 0, motion: 0 });
+  const handles = useRef({ animation: 0, motion: 0, reveal: 0 });
+  // The data the canvas last received, for focus requests to tell a taxon not
+  // laid out yet from one the view hides.
+  const graphRef = useRef(graph);
+  const layoutGenRef = useRef(0);
+  // Set while a layout is computed and, when it reshapes the poster, until it is
+  // revealed: the geometry is about to change, so focus requests wait for it.
+  const layoutInFlightRef = useRef(false);
+  const framingRef = useRef<Framing | null>(null);
+  // The layout waiting under the veil for React Flow to measure it.
+  const revealRef = useRef<{ gen: number; framing: Framing } | null>(null);
+  // A pan or zoom of the user's own while a relayout was veiled: it keeps the view.
+  const userMovedRef = useRef(false);
+  // A fit the user asked for while a layout was on its way, made once it is drawn.
+  const fitRequestedRef = useRef(false);
+
+  useEffect(() => {
+    graphRef.current = graph;
+  }, [graph]);
 
   useEffect(() => {
     void getOrCreatePosterLayout()
@@ -218,9 +307,12 @@ export function TreeCanvas() {
         return;
       }
       const at = viewportPath(viewportRef.current, target, canvas.clientWidth, canvas.clientHeight, mode);
-      const start = performance.now();
+      // The clock starts at the first frame, so work done before it (e.g. a new
+      // tree drawn as it is revealed) does not swallow the start of the motion.
+      let start = 0;
       setAnimating(true);
       const step = (now: number) => {
+        start ||= now;
         const t = Math.min(1, (now - start) / duration);
         applyViewport(at(easeInOutCubic(t)));
         if (t < 1) {
@@ -246,6 +338,7 @@ export function TreeCanvas() {
     return () => {
       cancelAnimationFrame(current.animation);
       window.clearTimeout(current.motion);
+      window.clearTimeout(current.reveal);
     };
   }, []);
 
@@ -264,21 +357,99 @@ export function TreeCanvas() {
     [animateTo]
   );
 
+  const saveCollapsedIds = useCallback((collapsedIds: string[]) => {
+    const current = layoutStateRef.current;
+    if (!current) return;
+    const updated = { ...current, collapsedIds, updatedAt: new Date().toISOString() };
+    layoutStateRef.current = updated;
+    setLayoutState(updated);
+    // Puts on one store run in issue order, so the last toggle always wins.
+    void db.layoutStates.put(updated).catch(() => {
+      useUiStore.getState().pushToast('Impossibile salvare i rami compressi', 'error');
+    });
+  }, []);
+
   const focusNode = useCallback(
     (id: string) => {
+      // A layout on its way will move the taxon: frame it once that layout is drawn.
+      if (layoutInFlightRef.current) {
+        pendingFocusRef.current = id;
+        fitRequestedRef.current = false;
+        return;
+      }
       const canvas = canvasRef.current;
       const geometry = geometryRef.current;
       const bounds = geometry && boundsOf(geometry, [id]);
-      if (!canvas || !bounds) {
-        // Not laid out yet (e.g. just added): focus it after the next layout.
-        pendingFocusRef.current = id;
+      if (canvas && bounds) {
+        pendingFocusRef.current = null;
+        const area = safeArea(canvas.clientWidth, canvas.clientHeight, useUiStore.getState().activeOverlay);
+        const target = fitBounds(bounds, area, MIN_ZOOM, FOCUS_MAX_ZOOM, FOCUS_PADDING);
+        if (target) animateTo(target, FLY_MS);
         return;
       }
-      const area = safeArea(canvas.clientWidth, canvas.clientHeight, useUiStore.getState().activeOverlay);
-      const target = fitBounds(bounds, area, MIN_ZOOM, FOCUS_MAX_ZOOM, FOCUS_PADDING);
-      if (target) animateTo(target, FLY_MS);
+      // Not drawn: laid out by the next layout (e.g. just added), or hidden by the view.
+      pendingFocusRef.current = id;
+      const layout = layoutStateRef.current;
+      if (!geometry || !layout) return;
+      const store = useUiStore.getState();
+      const hidden = hiddenBy(id, {
+        ...graphRef.current,
+        collapsedIds: layout.collapsedIds,
+        rankFilter: store.rankFilter
+      });
+      if (!hidden) return;
+      if (hidden.byRankFilter) {
+        // The filter is the user's choice: offer to lift it rather than lift it for them.
+        pendingFocusRef.current = null;
+        const node = graphRef.current.nodes.find((candidate) => candidate.id === id);
+        store.pushToast(`${node ? taxonDisplayName(node) : 'Il taxon'} è nascosto dal filtro per rango.`, 'info', {
+          label: 'Mostra nell’albero',
+          run: () => {
+            const { setRankFilter, requestFocus } = useUiStore.getState();
+            setRankFilter(null);
+            requestFocus(id);
+          }
+        });
+      } else if (hidden.collapsedAncestors.length) {
+        // Expanding them lays it out, and the pending focus then frames it.
+        const expanded = new Set(hidden.collapsedAncestors);
+        saveCollapsedIds(layout.collapsedIds.filter((collapsedId) => !expanded.has(collapsedId)));
+      }
     },
-    [animateTo]
+    [animateTo, saveCollapsedIds]
+  );
+
+  // A fit the user asks for replaces a focus still waiting for its layout, and
+  // itself waits for a layout on its way, which changes what there is to frame.
+  const fitView = useCallback(
+    (duration: number) => {
+      pendingFocusRef.current = null;
+      if (layoutInFlightRef.current) fitRequestedRef.current = true;
+      else fitAll(duration);
+    },
+    [fitAll]
+  );
+
+  // Lifts the veil once React Flow has measured the layout under it, and frames
+  // the new tree: a focus or a fit asked for meanwhile wins, then the user's own pan.
+  const reveal = useCallback(
+    (gen: number) => {
+      const pending = revealRef.current;
+      if (!pending || pending.gen !== gen) return;
+      window.clearTimeout(handles.current.reveal);
+      revealRef.current = null;
+      framingRef.current = null;
+      layoutInFlightRef.current = false;
+      setLayoutPending(false);
+      setVeiled(false);
+      const focusId = pendingFocusRef.current;
+      const fitRequested = fitRequestedRef.current;
+      fitRequestedRef.current = false;
+      if (focusId) focusNode(focusId);
+      // The first tree was fitted when it was committed, under the veil.
+      else if (fitRequested || (pending.framing === 'fit' && !userMovedRef.current)) fitAll(FIT_MS);
+    },
+    [fitAll, focusNode]
   );
 
   const zoomBy = useCallback(
@@ -304,23 +475,29 @@ export function TreeCanvas() {
     [tagAssignments, tagDefinitions, tagThemes]
   );
 
-  // Changes that reshape the whole poster: they crossfade and re-frame it.
-  const structureSignature = useMemo(
-    () => [nodeAppearance, rankFilter ?? '', nodes.length, placements.length].join('|'),
-    [nodeAppearance, nodes.length, placements.length, rankFilter]
-  );
-
-  const saveCollapsedIds = useCallback((collapsedIds: string[]) => {
-    const current = layoutStateRef.current;
-    if (!current) return;
-    const updated = { ...current, collapsedIds, updatedAt: new Date().toISOString() };
-    layoutStateRef.current = updated;
-    setLayoutState(updated);
-    // Puts on one store run in issue order, so the last toggle always wins.
-    void db.layoutStates.put(updated).catch(() => {
-      useUiStore.getState().pushToast('Impossibile salvare i rami compressi', 'error');
+  // Specimens and tags change what a card shows, never where it sits: the layout
+  // reads them from here, and later changes are patched into the drawn cards.
+  const cardContentRef = useRef({ specimenCounts, assignedTagsByTaxon });
+  useEffect(() => {
+    cardContentRef.current = { specimenCounts, assignedTagsByTaxon };
+    setFlowNodes((current) => {
+      let changed = false;
+      const next = current.map((node) => {
+        if (node.type !== 'phylla') return node;
+        const data = node.data as PhyllaNodeData;
+        const specimenCount = specimenCounts.get(node.id) ?? 0;
+        const tags = assignedTagsByTaxon.get(node.id) ?? NO_TAGS;
+        if (data.specimenCount === specimenCount && data.tags === tags) return node;
+        changed = true;
+        return { ...node, data: { ...data, specimenCount, tags } };
+      });
+      return changed ? next : current;
     });
-  }, []);
+  }, [assignedTagsByTaxon, setFlowNodes, specimenCounts]);
+
+  // Changes that reshape the whole poster: the veil hides the swap, and the
+  // poster is re-framed. Data edits (an addition, a move) keep the view instead.
+  const structureSignature = `${nodeAppearance}|${rankFilter ?? ''}`;
 
   const toggleCollapse = useCallback(
     (id: string) => {
@@ -348,13 +525,27 @@ export function TreeCanvas() {
   const expandAll = useCallback(() => saveCollapsedIds([]), [saveCollapsedIds]);
 
   useEffect(() => {
-    if (!nodes.length || !layoutState) return;
+    if (!nodes.length || !layoutState) {
+      layoutInFlightRef.current = false;
+      return;
+    }
     let cancelled = false;
-    const firstLayout = structureSignatureRef.current === '';
-    const structureChanged = structureSignatureRef.current !== structureSignature;
+    const gen = (layoutGenRef.current += 1);
+    // A layout still waiting under the veil is replaced by this one, which
+    // inherits its framing.
+    window.clearTimeout(handles.current.reveal);
+    revealRef.current = null;
+    if (!framingRef.current) {
+      if (!geometryRef.current) framingRef.current = 'first';
+      else if (structureSignatureRef.current !== structureSignature) framingRef.current = 'fit';
+      userMovedRef.current = false;
+    }
+    structureSignatureRef.current = structureSignature;
+    const framing = framingRef.current;
+    layoutInFlightRef.current = true;
     setLayoutPending(true);
     setLayoutError(null);
-    if (structureChanged && !firstLayout) setMotion('fading');
+    if (framing) setVeiled(true);
     const {
       nodes: visibleNodes,
       placements: visiblePlacements,
@@ -369,14 +560,23 @@ export function TreeCanvas() {
     const isCard = (id: string) => kindById.get(id) !== 'branch';
     const visual = buildBinaryCladogram(visibleNodes, visiblePlacements, { allActivePlacements, allNodes: nodes });
 
-    void calculateLayout({
-      appearance: nodeAppearance,
-      nodes: visual.nodes,
-      placements: visual.placements,
-      ranks: seed.ranks
-    })
-      .then(({ positions, nodeWidths, rankBands, junctionCorridors, metrics }) => {
+    // The veil gets the time to rise before the old tree is swapped.
+    const veilRisen =
+      framing === 'fit' && !prefersReducedMotion()
+        ? new Promise((resolve) => window.setTimeout(resolve, VEIL_MS))
+        : undefined;
+    void Promise.all([
+      calculateLayout({
+        appearance: nodeAppearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      }),
+      veilRisen
+    ])
+      .then(([{ positions, nodeWidths, rankBands, junctionCorridors, metrics }]) => {
         if (cancelled) return;
+        const { specimenCounts, assignedTagsByTaxon } = cardContentRef.current;
         const rankMap = new Map(seed.ranks.map((rank) => [rank.key, rank]));
         const parents = new Map<string, VisualParent>(
           visual.placements.map((placement) => [
@@ -421,12 +621,13 @@ export function TreeCanvas() {
             appearance: nodeAppearance,
             cardWidth: nodeWidths[node.id] ?? metrics.cardWidth,
             specimenCount: specimenCounts.get(node.id) ?? 0,
-            tags: assignedTagsByTaxon.get(node.id) ?? [],
+            tags: assignedTagsByTaxon.get(node.id) ?? NO_TAGS,
             collapsed: collapsedIds.has(node.id),
             hasChildren: (children.get(node.id)?.length ?? 0) > 0,
             hiddenCount: collapsedIds.has(node.id) ? countDescendants(children, node.id, isCard) : 0,
             resolution: node.kind === 'branch' ? node.visualResolutionStatus : undefined,
-            onToggleCollapse: toggleCollapse
+            onToggleCollapse: toggleCollapse,
+            layoutGen: gen
           }
         }));
 
@@ -506,40 +707,55 @@ export function TreeCanvas() {
             };
           })
         );
-        setLayoutPending(false);
         setJunctionCorridorCount(junctionCorridors.length);
         setFocusOnCanvas(lineage.edges.size > 0);
+        const previous = geometryRef.current;
         geometryRef.current = {
           positions,
           widths: nodeWidths,
           cardWidth: metrics.cardWidth,
           cardHeight: metrics.cardHeight
         };
-
         const anchor = pendingAnchorRef.current;
         pendingAnchorRef.current = null;
-        const focusId = pendingFocusRef.current;
-        if (focusId && positions[focusId]) pendingFocusRef.current = null;
 
-        if (structureChanged) {
-          structureSignatureRef.current = structureSignature;
-          if (firstLayout) {
-            fitAll(0);
-            flashMotion('entering', 700);
-          } else {
-            setMotion(null);
-            if (focusId && positions[focusId]) focusNode(focusId);
-            else fitAll(FIT_MS);
-          }
-        } else if (anchor && positions[anchor.id]) {
-          flashMotion('morphing', MORPH_MS + 120);
-          animateTo(
-            anchorWorldPoint(viewportRef.current, positions[anchor.id], anchor.screenX, anchor.screenY),
-            MORPH_MS,
-            'linear'
-          );
-        } else if (focusId && positions[focusId]) {
-          focusNode(focusId);
+        if (framing) {
+          // The new tree stays under the veil, at the old view, until React Flow
+          // has measured it (LayoutMeasuredProbe), or for a bounded wait.
+          revealRef.current = { gen, framing };
+          handles.current.reveal = window.setTimeout(() => reveal(gen), contentNodes.length ? REVEAL_TIMEOUT_MS : 0);
+          if (framing === 'first') fitAll(0);
+          return;
+        }
+
+        layoutInFlightRef.current = false;
+        setLayoutPending(false);
+        const focusId = pendingFocusRef.current;
+        const fitRequested = fitRequestedRef.current;
+        fitRequestedRef.current = false;
+        // Asked for while this layout was computed, a focus or a fit wins over keeping the view.
+        if (focusId) return focusNode(focusId);
+        if (fitRequested) return fitAll(FIT_MS);
+        if (previous && !positionsMoved(previous.positions, positions)) return;
+        flashMotion('morphing', MORPH_MS + 120);
+        // One card stays put on screen while the tree re-forms around it: the one
+        // just collapsed or expanded, else the selected one, e.g. just moved or
+        // restored in the inspector.
+        const selectedId = useUiStore.getState().selectedNodeId;
+        const selectedBefore = selectedId ? previous?.positions[selectedId] : undefined;
+        const view = viewportRef.current;
+        const pinned =
+          anchor && positions[anchor.id]
+            ? anchor
+            : selectedId && selectedBefore && positions[selectedId]
+              ? {
+                  id: selectedId,
+                  screenX: selectedBefore.x * view.zoom + view.x,
+                  screenY: selectedBefore.y * view.zoom + view.y
+                }
+              : null;
+        if (pinned) {
+          animateTo(anchorWorldPoint(view, positions[pinned.id], pinned.screenX, pinned.screenY), MORPH_MS, 'linear');
         }
       })
       .catch((error) => {
@@ -551,15 +767,21 @@ export function TreeCanvas() {
               ? error.message
               : 'Layout non disponibile'
         );
+        layoutInFlightRef.current = false;
         setLayoutPending(false);
-        setMotion(null);
+        // The last tree that could be drawn stays readable under the error.
+        setVeiled(false);
+        pendingAnchorRef.current = null;
+        const focusId = pendingFocusRef.current;
+        if (focusId && geometryRef.current?.positions[focusId]) focusNode(focusId);
+        else if (fitRequestedRef.current) fitAll(FIT_MS);
+        fitRequestedRef.current = false;
       });
     return () => {
       cancelled = true;
     };
   }, [
     animateTo,
-    assignedTagsByTaxon,
     fitAll,
     flashMotion,
     focusNode,
@@ -568,9 +790,9 @@ export function TreeCanvas() {
     nodes,
     placements,
     rankFilter,
+    reveal,
     setFlowEdges,
     setFlowNodes,
-    specimenCounts,
     structureSignature,
     toggleCollapse
   ]);
@@ -622,13 +844,13 @@ export function TreeCanvas() {
       if (!event.isTrusted) return;
       if (event.metaKey || event.ctrlKey || event.altKey || isEditingTarget(event.target) || isModalOpen()) return;
       // No preventDefault: these keys have no browser default worth blocking.
-      if (event.key === 'f' || event.key === 'F') fitAll(FIT_MS);
+      if (event.key === 'f' || event.key === 'F') fitView(FIT_MS);
       else if (event.key === '+' || event.key === '=') zoomBy(ZOOM_STEP);
       else if (event.key === '-' || event.key === '_') zoomBy(1 / ZOOM_STEP);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [fitAll, zoomBy]);
+  }, [fitView, zoomBy]);
 
   const onNodeClick: NodeMouseHandler = useCallback(
     (_event, node) => {
@@ -675,6 +897,15 @@ export function TreeCanvas() {
     [stopAnimation]
   );
 
+  // Once the user moves the view, a focus or a fit still waiting for its layout
+  // is dropped, and a relayout being revealed keeps their view instead of re-framing.
+  const onMove: OnMove = useCallback((event) => {
+    if (!(event instanceof Event)) return;
+    pendingFocusRef.current = null;
+    fitRequestedRef.current = false;
+    userMovedRef.current = true;
+  }, []);
+
   // The legend keys only the encodings the canvas draws right now.
   const legend = useMemo(() => {
     let partial = false;
@@ -710,6 +941,7 @@ export function TreeCanvas() {
         viewport={viewport}
         onViewportChange={applyViewport}
         onMoveStart={onMoveStart}
+        onMove={onMove}
         minZoom={MIN_ZOOM}
         maxZoom={MAX_ZOOM}
         zoomOnScroll={false}
@@ -729,6 +961,9 @@ export function TreeCanvas() {
         onlyRenderVisibleElements
         proOptions={{ hideAttribution: true }}
       >
+        {/* Over the tree, under React Flow's panels (the minimap). */}
+        <div className="canvas-veil" data-motion={veiled ? 'fading' : undefined} aria-hidden="true" />
+        <LayoutMeasuredProbe onMeasured={reveal} />
         {minimapOpen && (
           <MiniMap
             pannable
@@ -748,7 +983,7 @@ export function TreeCanvas() {
         minimapOpen={minimapOpen}
         onZoomIn={() => zoomBy(ZOOM_STEP)}
         onZoomOut={() => zoomBy(1 / ZOOM_STEP)}
-        onFit={() => fitAll(FIT_MS)}
+        onFit={() => fitView(FIT_MS)}
         onToggleMinimap={() => setMinimapOpen(!minimapOpen)}
       />
       {(legend.partial || legend.override) && (

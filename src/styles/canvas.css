@@ -4,6 +4,10 @@
   inset: 0;
   min-width: 0;
   min-height: 0;
+}
+/* The veil (below) is the canvas's own background, so it hides the tree without a trace. */
+.tree-canvas,
+.canvas-veil {
   background: radial-gradient(120% 95% at 50% 42%, var(--bg-canvas) 58%, var(--canvas-vignette) 100%);
 }
 .tree-canvas .react-flow__pane {
@@ -12,7 +16,6 @@
 .tree-canvas .react-flow__pane:active {
   cursor: grabbing;
 }
-.tree-canvas .react-flow__viewport,
 .tree-canvas .react-flow__edges {
   transition: opacity var(--dur-slow) var(--ease-out);
 }
@@ -21,14 +24,26 @@
   shape-rendering: geometricPrecision;
 }
 
-/* Motion states, driven by data-motion on the canvas (see TreeCanvas). */
-.tree-canvas[data-motion='entering'] .react-flow__viewport {
-  animation: fade-in 0.6s var(--ease-out) backwards;
+/* A relayout that reshapes the poster (first load, appearance, rank filter)
+   happens under a veil, driven by its data-motion (see TreeCanvas): it rises
+   over the old tree, holds while React Flow mounts and measures the new one,
+   then lifts as the view re-frames. Only the veil changes, not the tree. */
+.canvas-veil {
+  position: absolute;
+  /* Over React Flow's renderer, which comes before it, under its panels. */
+  z-index: 4;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-slower) var(--ease);
 }
-.tree-canvas[data-motion='fading'] .react-flow__viewport {
-  opacity: 0.18;
+.canvas-veil[data-motion='fading'] {
+  opacity: 1;
+  /* VEIL_MS in TreeCanvas waits for this. */
   transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-out);
 }
+/* Motion states of the tree itself, driven by data-motion on the canvas. */
 /* Cards glide to their new place; edges would lag behind, so they fade out and back. */
 .tree-canvas[data-motion='morphing'] .react-flow__node {
   transition:

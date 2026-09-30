@@ -6,6 +6,7 @@ import {
   buildRelations,
   cardAccessibleName,
   countDescendants,
+  hiddenBy,
   scientificParents,
   taxonDisplayName,
   taxonRelations,
@@ -118,6 +119,33 @@ describe('dataset migrato', () => {
     expect(visibleNodeIds({ nodes, placements, collapsedIds: [first.id], rankFilter: 'specie' })).toEqual(
       new Set([first.id])
     );
+  });
+
+  it('dice perché un taxon non è disegnato: gli antenati compressi e il filtro di rango', () => {
+    const id = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!.id;
+    const options = { nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter: null };
+    expect(hiddenBy('assente', options)).toBeNull();
+    expect(hiddenBy(id('Larix decidua'), options)).toEqual({ collapsedAncestors: [], byRankFilter: false });
+    // Nearest first, and only the collapsed ones.
+    expect(
+      hiddenBy(id('Larix decidua'), { ...options, collapsedIds: [id('Gimnosperme'), id('Larix'), id('Ginkgo')] })
+    ).toEqual({ collapsedAncestors: [id('Larix'), id('Gimnosperme')], byRankFilter: false });
+    // The filter keeps the ancestors of what it shows, and drops the rest.
+    expect(hiddenBy(id('Larix'), { ...options, rankFilter: 'genere' })?.byRankFilter).toBe(false);
+    expect(hiddenBy(id('Pinaceae'), { ...options, rankFilter: 'genere' })?.byRankFilter).toBe(false);
+    expect(hiddenBy(id('Larix decidua'), { ...options, rankFilter: 'genere' })?.byRankFilter).toBe(true);
+  });
+
+  it('dice perché un taxon non è disegnato anche su un ciclo nei dati', () => {
+    const species = seed.nodes.find((node) => node.rank === 'specie')!;
+    const [first, second] = ['ciclo-a', 'ciclo-b'].map((id) => ({ ...species, id }));
+    const placements = [
+      { ...seed.placements[0], id: 'ciclo-ab', parentId: first.id, childId: second.id, status: 'active' as const },
+      { ...seed.placements[0], id: 'ciclo-ba', parentId: second.id, childId: first.id, status: 'active' as const }
+    ];
+    expect(
+      hiddenBy(first.id, { nodes: [first, second], placements, collapsedIds: [second.id], rankFilter: null })
+    ).toEqual({ collapsedAncestors: [second.id], byRankFilter: false });
   });
 
   it('filtra per rango anche un taxon salvato con il rango della fonte', () => {
