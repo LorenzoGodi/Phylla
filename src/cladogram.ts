@@ -41,8 +41,16 @@ export interface DrawnJunction {
   stroke: ForkStroke;
   /** `rake` from three arms up: they all leave one bar, in no known order. */
   shape: ForkShape;
-  /** Children the view still shows that Open Tree nests in a sibling arm (they do not change the stroke). */
+  /**
+   * Children the view still shows that Open Tree nests in a sibling arm: they dash the fork only when no taxa that
+   * move explain it (`arms_mixed`).
+   */
   nestedMembers: string[];
+  /**
+   * The plan junction whose arms it draws: itself, or the one below that replaced it when the view left this one a
+   * single arm (the rejected groupings it dissolved, for the Inspector). Absent in an unverified fork.
+   */
+  armsFrom?: string;
 }
 
 export interface VisualNode extends ScientificNode {
@@ -271,11 +279,11 @@ const syntheticPlacement = (
  * a junction left with no arm goes, and one left with a single arm is replaced by
  * that arm, and a rake left with two arms is a fork. Its stroke follows its
  * evidence, as the generator derives it (strokeOf); it keeps the nested members
- * still visible, which do not change it (the arm of the taxon that crosses is
- * dashed instead: see uncertainPlacementsOf). A junction that replaces another
- * stands for the same visible children, so the displayed grouping is implied by
- * either: it is solid when either is, and takes the verdict of the solid one (the
- * inner one when both agree).
+ * still visible, which change it only when no taxa that move explain them (the
+ * arm of each taxon that moves is dashed instead: see uncertainPlacementsOf). A
+ * junction that replaces another stands for the same visible children, so the
+ * displayed grouping is implied by either: it is solid when either is, and takes
+ * the verdict of the solid one (the inner one when both agree).
  */
 function prunedJunction(junction: Junction, visible: ReadonlySet<string>): DrawnJunction | ChildArm | null {
   const arms = junction.arms.flatMap((arm) => {
@@ -284,9 +292,21 @@ function prunedJunction(junction: Junction, visible: ReadonlySet<string>): Drawn
   });
   if (!arms.length) return null;
   const nestedMembers = junction.nestedMembers.filter((id) => visible.has(id));
-  const stroke = strokeOf(junction.status, junction.evidence);
+  // Arms Open Tree mixes stay uncertain while a nested child is drawn.
+  const reasons = nestedMembers.length
+    ? junction.reasons
+    : junction.reasons.filter((reason) => reason !== 'arms_mixed');
+  const stroke = strokeOf(junction.status, junction.evidence, reasons);
   if (arms.length > 1) {
-    return { id: junction.id, arms, status: junction.status, stroke, shape: shapeOf(arms.length), nestedMembers };
+    return {
+      id: junction.id,
+      arms,
+      status: junction.status,
+      stroke,
+      shape: shapeOf(arms.length),
+      nestedMembers,
+      armsFrom: junction.id
+    };
   }
   const [only] = arms;
   if ('childId' in only || only.stroke === 'solid' || stroke === 'dashed') return only;
@@ -488,9 +508,11 @@ function drawnTopology(
 
 /**
  * The active children of `parentId` that the view leaves out (a rank filter, or a
- * collapse of the parent itself), counted as taxa: an anonymous child stands for
- * its own children, whether the view draws it or not, since it has no card of its
- * own to say so. The canvas's '+N' and the Inspector count with this.
+ * collapse of the parent itself), counted as the branches the card would draw to
+ * them ('rami', see filteredBranchesLine), not as the taxa below: an anonymous
+ * child stands for its own children, whether the view draws it or not, since it
+ * has no card of its own to say so. The canvas's '+N' and the Inspector count
+ * with this.
  */
 function viewHiddenChildCount(parentId: string, drawn: DrawnTopology, drawnIds: ReadonlySet<string>): number {
   const seen = new Set([parentId]);
@@ -504,14 +526,19 @@ function viewHiddenChildCount(parentId: string, drawn: DrawnTopology, drawnIds: 
   return count(parentId);
 }
 
+/** The children below a plan junction, through the junctions below it. */
+const planLeavesOf = (junction: Junction): string[] =>
+  junction.arms.flatMap((arm) => ('childId' in arm ? [arm.childId] : planLeavesOf(arm)));
+
 /**
  * Why Open Tree places `nodeId` elsewhere than the view draws it: the uncertain
- * placements of the verification (from each plan's nestedVia) that still hold,
- * the outermost first. One holds while the taxon still hangs from its `member`
- * (or is it), which still hangs from `parentId`, and the view draws one of the
- * `siblings` the taxon groups with or sits outside of: with them all hidden, the
- * drawing claims nothing Open Tree disputes. A taxon moved away is no longer
- * where it was judged.
+ * placements of the verification (the taxa that move at each plan's junctions)
+ * that still hold, the outermost first. One holds while the taxon still hangs
+ * from its `member` (or is it), which still hangs from `parentId`, and the view
+ * draws another child of that junction there: with them all hidden, the drawing
+ * claims nothing Open Tree disputes. A taxon moved away is no longer where it
+ * was judged. A taxon from outside the grouping (no `member`) holds while it
+ * stays outside it and the view draws a child of the junction.
  */
 function uncertainPlacementsOf(nodeId: string, drawn: DrawnTopology, support: BranchSupport): UncertainPlacement[] {
   const entries = support.uncertainPlacements?.[nodeId];
@@ -530,14 +557,17 @@ function uncertainPlacementsOf(nodeId: string, drawn: DrawnTopology, support: Br
     for (let cursor = parentOf.get(id); cursor && depth <= parentOf.size; cursor = parentOf.get(cursor)) depth += 1;
     return depth;
   };
-  return entries
-    .filter(
-      (entry) =>
-        parentOf.get(entry.member) === entry.parentId &&
-        hangsFrom(nodeId, entry.member) &&
-        entry.siblings.some((id) => drawnIds.has(id) && parentOf.get(id) === entry.parentId)
-    )
-    .sort((a, b) => depthOf(a.parentId) - depthOf(b.parentId));
+  const holds = ({ parentId, junctionRef, member }: UncertainPlacement) => {
+    const plan = support.parents[parentId];
+    const junction = plan && junctionsOf(plan.root).find((candidate) => candidate.id === junctionRef);
+    if (!junction) return false;
+    const othersDrawn = planLeavesOf(junction).some(
+      (id) => id !== member && drawnIds.has(id) && parentOf.get(id) === parentId
+    );
+    if (!member) return othersDrawn && !hangsFrom(nodeId, parentId);
+    return othersDrawn && parentOf.get(member) === parentId && hangsFrom(nodeId, member);
+  };
+  return entries.filter(holds).sort((a, b) => depthOf(a.parentId) - depthOf(b.parentId));
 }
 
 /** A parent's child placements in their local order (sorted in place). */
@@ -608,6 +638,16 @@ export interface JunctionAbove {
   /** The parent's plan and the plan junction the drawn one stands for; null in an unverified fork. */
   plan: ParentPlan | null;
   planned: Junction | null;
+  /**
+   * The plan junction whose arms the drawn one draws (see DrawnJunction.armsFrom): the planned one, or the one below
+   * it that a view folded into it (a rake of rejected groupings, under a named parent's root).
+   */
+  armsPlanned: Junction | null;
+  /**
+   * The taxa that move at this junction (the plan's `moved`) that the view draws and whose placement still holds
+   * (see uncertainPlacementsOf), in plan order: those whose arms the canvas dashes for this fork.
+   */
+  moved: string[];
 }
 
 /** What the Inspector says of the branches around a node, as the canvas draws them. */
@@ -649,12 +689,26 @@ export function describeBranches(
       : undefined;
     if (junction) {
       const plan = junction.status === 'unverified' ? null : (support.parents[into.parentId] ?? null);
+      const planJunction = (id: string | undefined) =>
+        (plan && id !== undefined && junctionsOf(plan.root).find((candidate) => candidate.id === id)) || null;
+      const planned = planJunction(junction.id);
+      const armsPlanned = planJunction(junction.armsFrom) ?? planned;
+      const refs = new Set([planned?.id, armsPlanned?.id]);
+      const moved = [...new Set([...(planned?.moved ?? []), ...(armsPlanned?.moved ?? [])].map(({ taxon }) => taxon))];
       above = {
         parentId: into.parentId,
         armId,
         junction,
         plan,
-        planned: (plan && junctionsOf(plan.root).find((candidate) => candidate.id === junction.id)) ?? null
+        planned,
+        armsPlanned,
+        moved: moved.filter(
+          (taxon) =>
+            nodeById.has(taxon) &&
+            uncertainPlacementsOf(taxon, drawn, support).some(
+              (placement) => placement.parentId === into.parentId && refs.has(placement.junctionRef)
+            )
+        )
       };
       break;
     }

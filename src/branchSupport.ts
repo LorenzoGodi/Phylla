@@ -13,7 +13,12 @@ export type JunctionStatus =
   | 'unresolved_in_synth'
   | 'untestable';
 
-export type JunctionReason = 'members_nested' | 'members_unresolved' | 'shared_anchor' | 'unplaced_members';
+/**
+ * `arms_mixed`: a child is nested in a sibling and no set of three poster taxa or fewer that move explains it (or
+ * several do, alike): the split itself is uncertain, and the fork is dashed.
+ */
+export type JunctionReason =
+  'members_nested' | 'members_unresolved' | 'shared_anchor' | 'unplaced_members' | 'arms_mixed';
 
 export interface ChildArm {
   childId: string;
@@ -36,11 +41,15 @@ export interface Junction {
   unresolvedMembers: string[];
   /** Root only: children with nothing the synth places (`?`). */
   unplacedMembers: string[];
-  /** One per nested member, when there is one: why Open Tree cannot separate it from the siblings it holds. */
-  nestedVia?: NestedVia[];
+  /**
+   * The poster taxa that move ("rogue" taxa): the fewest whose placement explains why Open Tree nests a child in a
+   * sibling here, or mixes taxa from outside into the grouping. Their incoming arms are dashed, not this fork.
+   */
+  moved?: Moved[];
   /**
    * Inner junction only, `contradicted`: poster taxa outside the parent that Open Tree places inside the grouping
-   * (Aquifoliales beside Garryales among the lamiids). The root of an anonymous clade has them in `clades`.
+   * (the highest of them), which no move explains: not Aquifoliales beside Garryales among the lamiids, since
+   * Aquifoliales moves there (none with opentree16.1). The root of an anonymous clade has them in `clades`.
    */
   mixedWith?: string[];
   /**
@@ -71,33 +80,37 @@ export interface Dissolved {
   contestingStudies: string[];
   /** Only when there is one: studies with results both ways, counted on neither side. */
   mixedStudies?: string[];
+  /**
+   * The poster taxa of the clade that every contesting study draws instead (a witness in a tree of each), which
+   * leaves out some of the grouping's children; absent when they draw different ones.
+   */
+  alternative?: string[];
+}
+
+/** A poster taxon that moves at a junction (see `moved`). */
+export interface Moved {
+  taxon: string;
+  /**
+   * The child of the junction that holds it (the taxon itself, or an ancestor of it); absent for a taxon from outside
+   * the grouping that Open Tree places inside it (the COM clade among the malvids).
+   */
+  member?: string;
+  /**
+   * Where Open Tree's synthetic tree puts it: the poster taxa of its sister group there (Aquifoliales beside
+   * Garryales), or those it is mixed with when the synthetic tree does not keep it together.
+   */
+  synthSister: string[];
 }
 
 /**
- * A poster taxon whose placement Open Tree disagrees with: a member of it, or the taxon itself, is nested in a sibling
- * of `member` at junction `junctionRef` of `parentId`'s plan (`nestedVia`). Its incoming arm is dashed, not that fork.
- * `with`: the taxon groups with `siblings` (Metteniusales with the campanulids); `outside`: it sits outside them and the
- * rest of `member` (Vitales beside Saxifragales and the other rosids). A nested member that names no such taxon is
- * itself the taxon, `with`.
+ * A poster taxon that moves at junction `junctionRef` of `parentId`'s plan (its `moved`): its incoming arm is dashed,
+ * not that fork.
  */
 export interface UncertainPlacement {
   parentId: string;
   junctionRef: string;
-  kind: 'with' | 'outside';
-  member: string;
-  siblings: string[];
-}
-
-/**
- * A nested member (`^`) and the poster taxa below it that make it inseparable from `siblings` in the synthetic tree:
- * `with` group with those siblings (Dilleniales with Gunnerales), `outside` sit outside them and the rest of the
- * member (Vitales beside Saxifragales and the other rosids). Both can be empty when no taxon is to blame.
- */
-export interface NestedVia {
-  member: string;
-  siblings: string[];
-  with: string[];
-  outside: string[];
+  member?: string;
+  synthSister: string[];
 }
 
 export type ChildIntegrity = 'coherent' | 'entangled_nested' | 'entangled_unresolved' | 'unplaced';
@@ -167,7 +180,10 @@ export interface CladeVerdict {
   status: Exclude<JunctionStatus, 'given'>;
   /** `contradicted`: what Open Tree groups instead (frontier units of the clade's named context). */
   synthAlternatives?: Array<{ units: string[]; status: JunctionStatus }>;
-  /** `contradicted`: poster taxa outside the clade's named context that Open Tree places inside the clade. */
+  /**
+   * `contradicted`: poster taxa outside the clade's named context that Open Tree places inside the clade, which no move
+   * explains (when one does, the clade has the status of its test within its context).
+   */
   mixedWith?: string[];
   /** `untestable`: units with nothing the synth places. */
   unplacedUnits?: string[];
@@ -200,7 +216,7 @@ export interface BranchSupportFile {
   };
   /** One per parent with two or more children. */
   parents: Record<string, ParentPlan>;
-  /** By poster taxon: why Open Tree places it elsewhere, from every plan's `nestedVia`. */
+  /** By poster taxon: where Open Tree places it, from every plan's `moved`. */
   uncertainPlacements: Record<string, UncertainPlacement[]>;
   coverage: Record<string, Coverage>;
   clades: Record<string, CladeVerdict>;
@@ -223,10 +239,15 @@ export const BRANCH_SUPPORT = branchSupportJson as BranchSupportFile;
  * the evidence. That is when the status is anything but given, supported or contested, or when the distinct studies
  * that contest the grouping are at least as many as those that support it (and a contested grouping stays dashed while
  * its supporters leave a placed child unsampled). A study with results both ways is in neither list, so it counts on
- * neither side. A child nested in a sibling does not dash the fork: the incoming arm of each poster taxon that crosses
- * is uncertain instead (`uncertainPlacements`).
+ * neither side. A child nested in a sibling does not dash the fork when a few taxa that move explain it: their incoming
+ * arms are uncertain instead (`uncertainPlacements`). When none do (`arms_mixed`), the split itself is uncertain.
  */
-export function strokeOf(status: JunctionStatus, evidence?: Junction['evidence']): Junction['stroke'] {
+export function strokeOf(
+  status: JunctionStatus,
+  evidence?: Junction['evidence'],
+  reasons: readonly JunctionReason[] = []
+): Junction['stroke'] {
+  if (reasons.includes('arms_mixed')) return 'dashed';
   if (status === 'given' || status === 'supported') return 'solid';
   if (status !== 'contested') return 'dashed';
   if (evidence?.unsampledUnits.length) return 'dashed';

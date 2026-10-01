@@ -1,6 +1,5 @@
 import {
   BRANCH_SUPPORT,
-  junctionsOf,
   type BranchSupportFile,
   type Coverage,
   type Junction,
@@ -31,8 +30,8 @@ export const RAKE_LEGEND = 'Ordine di divergenza non noto';
 export const UNVERIFIED_LEGEND = 'Ordine non verificato: gruppo modificato dopo la verifica';
 /** Legend key of the coverage mark, the dots below a bar (see COVERAGE_DOTS). */
 export const COVERAGE_LEGEND = 'Altri membri del gruppo non nel poster';
-/** Legend key of the funnel and '+N' beside a card whose descendants the filters leave out. */
-export const FILTERED_LEGEND = 'Taxa nascosti dai filtri';
+/** Legend key of the funnel and '+N' beside a card whose branches the filters leave out. */
+export const FILTERED_LEGEND = 'Rami nascosti dai filtri';
 /** Legend key of the wedge and '+N' beside a collapsed branch. */
 export const COLLAPSED_LEGEND = 'Ramo compresso: taxa nascosti';
 /**
@@ -67,6 +66,25 @@ const from = (name: string) =>
 /** 'di Rosales', 'del clade COM', 'delle rosidi'. */
 const of = (name: string) =>
   name.startsWith('il ') ? `del ${name.slice(3)}` : name.startsWith('le ') ? `delle ${name.slice(3)}` : `di ${name}`;
+/** 'a Rosales', 'ad Asterales', 'al clade COM', 'alle rosidi'. */
+const to = (name: string) =>
+  name.startsWith('il ')
+    ? `al ${name.slice(3)}`
+    : name.startsWith('le ')
+      ? `alle ${name.slice(3)}`
+      : /^[aàAÀ]/.test(name)
+        ? `ad ${name}`
+        : `a ${name}`;
+/** 'in Aroideae', 'nel clade COM', 'nelle Gimnosperme'. */
+const into = (name: string) =>
+  name.startsWith('il ') ? `nel ${name.slice(3)}` : name.startsWith('le ') ? `nelle ${name.slice(3)}` : `in ${name}`;
+/**
+ * Names in a list after a preposition: once before the list, or before each
+ * name where one has an article, as Italian repeats it ('a Saxifragales, alle
+ * eurosidi I (fabidi) e alle eurosidi II (malvidi)').
+ */
+const eachWith = (preposition: (name: string) => string, names: string[]) =>
+  names.some((name) => /^(il|le) /.test(name)) ? listOf(names.map(preposition)) : preposition(listOf(names));
 /**
  * A name with the article Italian gives it in a sentence: a vernacular plural
  * clade is feminine ('le rosidi', 'le monocotiledoni'), a clade named 'clade …'
@@ -109,6 +127,11 @@ export interface NameOf {
   the: (id: string) => string;
   /** Whether the node is a named clade, which leads a list of the taxa it is named with ('il clade COM e Zygophyllales'). */
   isClade: (id: string) => boolean;
+  /**
+   * The pronoun that stands for the node as an object: 'le' for a vernacular plural clade ('le colloca'), 'la' for a
+   * taxon of a feminine rank (famiglia, tribù, specie…), 'lo' otherwise (an order, a genus, a clade, a group).
+   */
+  pronoun: (id: string) => 'lo' | 'la' | 'le';
 }
 
 /** Members of an anonymous clade named before the rest are counted. */
@@ -155,12 +178,18 @@ export function nodeNamer(nodes: ScientificNode[], placements: Placement[]): Nam
     const names = membersOf(id).map((member) => articled(taxonDisplayName(member), isPlural(member.id)));
     return names.length ? groupOf(names) : 'un gruppo anonimo';
   };
+  const isFeminine = (id: string) => {
+    const node = nodeById.get(id);
+    const rank = node ? posterRankOf(node) : null;
+    return rank !== null && RANK_NOUNS[rank].feminine;
+  };
   return Object.assign(nameOf, {
     isGroup: (id: string) => nodeById.get(id)?.kind === 'branch',
     membersOf,
     isPlural,
     the: (id: string) => articled(nameOf(id), isPlural(id)),
-    isClade: (id: string) => nodeById.get(id)?.kind === 'clade'
+    isClade: (id: string) => nodeById.get(id)?.kind === 'clade',
+    pronoun: (id: string) => (isPlural(id) ? 'le' : isFeminine(id) ? 'la' : 'lo')
   });
 }
 
@@ -217,70 +246,6 @@ function groupedWith(junction: DrawnJunction, armId: string, nameOf: NameOf): st
   return `con ${named}`;
 }
 
-/**
- * The rest of a nested member once `taken` are out of it, after 'sia': its
- * other members by name when it is an anonymous clade that holds them all
- * ('da Cucurbitales'), or 'dal resto delle rosidi'.
- */
-function restOf(memberId: string, taken: string[], nameOf: NameOf): string {
-  if (nameOf.isGroup(memberId)) {
-    const members = nameOf.membersOf(memberId);
-    const rest = members.filter((member) => !taken.includes(member.id));
-    if (rest.length && taken.every((id) => members.some((member) => member.id === id))) {
-      return from(shortList(rest.map((member) => nameOf.the(member.id))));
-    }
-  }
-  return `dal resto ${of(nameOf.the(memberId))}`;
-}
-
-/** Named clades first, as a list leads with them: 'il clade COM e Zygophyllales'. */
-const cladesFirst = (ids: string[], nameOf: NameOf) =>
-  [...ids].sort((a, b) => Number(nameOf.isClade(b)) - Number(nameOf.isClade(a)));
-
-/**
- * The taxa whose placement the synthetic tree disputes at a junction where a
- * child is nested in a sibling (its clade holds the sibling: see analyzeUnits in
- * scripts/lib/split-analysis.mjs), in short, two taxa a clause at most: the
- * canvas dashes their own arms, whose Inspector says it in full
- * (uncertainPlacementLine), not this fork, which keeps the stroke of its evidence. Some group with the sibling (Dilleniales with
- * Gunnerales), others sit outside both (Vitales beside Saxifragales and the other
- * rosids), as the plan records them (nestedVia). Never the whole child inside the
- * sibling: a single member is to blame. With no member recorded, it says only
- * that the arms are not apart. A contradicted clade whose alternatives already
- * place every crossing taxon (Fagales with Fabales, above Rosales) needs no second
- * line to say it.
- */
-function forkUncertainLine(above: JunctionAbove, data: VerdictData, nameOf: NameOf): VerdictLine | null {
-  const { junction, plan } = above;
-  const nested = new Set(junction.nestedMembers);
-  if (!nested.size) return null;
-  const vias = (plan ? junctionsOf(plan.root) : [])
-    .flatMap((planned) => planned.nestedVia ?? [])
-    .filter((via) => nested.has(via.member));
-  if (junction.status === 'contradicted' && junction.id === 'root' && vias.length) {
-    const placed = new Set(data.clades[above.parentId]?.synthAlternatives?.flatMap(({ units }) => units));
-    if (vias.every((via) => [...via.with, ...via.outside].every((id) => placed.has(id)))) return null;
-  }
-  // Each taxon's own Inspector names it in full: here two at most, then how many more.
-  const named = (ids: string[]) => {
-    const names = cladesFirst(ids, nameOf).map(nameOf.the);
-    return names.length > 2 ? `${names[0]} e altri ${names.length - 1}` : listOf(names);
-  };
-  const groups = vias.flatMap((via) => {
-    const siblings = listOf(via.siblings.map(nameOf.the));
-    const outside = `fuori sia ${from(siblings)} sia ${restOf(via.member, [...via.with, ...via.outside], nameOf)}`;
-    return [
-      ...(via.with.length ? [`${named(via.with)} con ${siblings}`] : []),
-      ...(via.outside.length ? [`${named(via.outside)} ${outside}`] : [])
-    ];
-  });
-  if (!groups.length) {
-    return [`Per ${SYNTH}, ${listOf(junction.arms.map((arm) => armName(arm, nameOf)))} non sono separati`];
-  }
-  const taxa = vias.reduce((count, via) => count + via.with.length + via.outside.length, 0);
-  return [`${taxa > 1 ? 'Posizioni incerte' : 'Posizione incerta'} per ${SYNTH}: ${groups.join('; ')}`];
-}
-
 /** A taxon whose arm the canvas dashes because Open Tree places it elsewhere (see describeBranches). */
 export interface UncertainArm {
   nodeId: string;
@@ -289,52 +254,92 @@ export interface UncertainArm {
 }
 
 /**
- * Why the canvas dashes a taxon's own arm: where the synthetic tree places it
- * instead, at the outermost fork it crosses. It groups with that fork's other
- * arm ('Metteniusales si raggruppa con le campanulidi'), or sits outside both
- * that arm and the rest of its own ('Pinales sta fuori sia da Gnetopsida sia dal
- * resto di Pinopsida'). The forks it crosses at, inside that one, are about
- * smaller groups of the synthetic tree, which a single sentence would blur:
- * their own lines say them (forkUncertainLine).
+ * Why the canvas dashes a taxon's own arm: it is one of the taxa that move
+ * (`moved` in the plans), and Open Tree's synthetic tree places it beside its
+ * sister group there, at the outermost fork it moves at ('Posizione incerta di
+ * Aquifoliales: l’albero di sintesi di Open Tree lo colloca accanto a
+ * Garryales'). The forks it moves at inside that one are about smaller groups,
+ * which a single sentence would blur.
  */
 function uncertainPlacementLine({ nodeId, placements }: UncertainArm, nameOf: NameOf): VerdictLine | null {
   const [placement] = placements;
-  if (!placement) return null;
-  const many = nameOf.isPlural(nodeId);
-  const siblings = listOf(placement.siblings.map(nameOf.the));
-  const where =
-    placement.kind === 'with'
-      ? `si raggrupp${many ? 'ano' : 'a'} con ${siblings}`
-      : `${many ? 'stanno' : 'sta'} fuori sia ${from(siblings)} sia ${restOf(placement.member, [nodeId], nameOf)}`;
-  return [`Posizione incerta: per ${SYNTH} ${nameOf.the(nodeId)} ${where}`];
+  if (!placement?.synthSister.length) return null;
+  const beside = eachWith(to, placement.synthSister.map(nameOf.the));
+  return [`Posizione incerta ${of(nameOf.the(nodeId))}: ${SYNTH} ${nameOf.pronoun(nodeId)} colloca accanto ${beside}`];
+}
+
+/**
+ * The taxa that move at the fork above a node, in short: only those the view
+ * draws and that still move there (JunctionAbove.moved), never the node itself,
+ * whose own line says it. The canvas dashes their arms, and each one's Inspector
+ * says where Open Tree places it (uncertainPlacementLine). A taxon of the
+ * grouping moves out of it; one from outside, which the plan names without a
+ * member, moves into it (the clade COM among the malvids).
+ */
+function forkMovedLines(above: JunctionAbove, nodeId: string, nameOf: NameOf): VerdictLine[] {
+  const entries = [...(above.planned?.moved ?? []), ...(above.armsPlanned?.moved ?? [])];
+  const fromOutside = new Set(entries.filter((entry) => !entry.member).map((entry) => entry.taxon));
+  const shown = above.moved.filter((taxon) => taxon !== nodeId);
+  const members = shown.filter((taxon) => !fromOutside.has(taxon)).map(nameOf.the);
+  const outsiders = shown.filter((taxon) => fromOutside.has(taxon)).map(nameOf.the);
+  const head = `${SYNTH.charAt(0).toLocaleUpperCase('it')}${SYNTH.slice(1)}`;
+  return [
+    ...(members.length
+      ? [[`${members.length > 1 ? 'Posizioni incerte' : 'Posizione incerta'} ${eachWith(of, members)} per ${SYNTH}`]]
+      : []),
+    ...(outsiders.length
+      ? [[`${head} colloca in questo raggruppamento anche ${listOf(outsiders)}, di posizione incerta`]]
+      : [])
+  ];
+}
+
+/**
+ * A fork whose arms Open Tree mixes beyond a few taxa that move, or where several
+ * would explain it alike (`arms_mixed`): the split itself is uncertain, while a
+ * nested child is still drawn.
+ */
+function mixedArmsLine(above: JunctionAbove, nameOf: NameOf): VerdictLine | null {
+  const { junction, planned } = above;
+  if (!planned?.reasons.includes('arms_mixed') || !junction.nestedMembers.length) return null;
+  const arms = junction.arms.map((arm) => armName(arm, nameOf));
+  return [`Incerta la divisione tra ${listOf(arms)}: ${SYNTH} ne mescola i membri`];
 }
 
 /**
  * Children whose members Open Tree scatters in one polytomy with their
  * siblings' (see analyzeUnits in scripts/lib/split-analysis.mjs): it does not
- * resolve their order. Two arms claim no order, so this is not the rake's line,
- * and it dashes nothing (strokeOf).
+ * tell them apart. Two arms claim no order, so this is not the rake's line, and
+ * it dashes nothing (strokeOf). The node's own arm first: 'Open Tree non separa
+ * Crassula da Kalanchoe'.
  */
-function unresolvedLine(junction: DrawnJunction, planned: Junction | null, nameOf: NameOf): VerdictLine | null {
+function unresolvedLine(above: JunctionAbove, nameOf: NameOf): VerdictLine | null {
+  const { junction, planned, armId } = above;
   const unresolved = new Set(planned?.unresolvedMembers);
-  const isMixed = (arm: DrawnJunction['arms'][number]) => 'childId' in arm && unresolved.has(arm.childId);
-  const mixed = junction.arms.filter(isMixed).map((arm) => armName(arm, nameOf));
-  if (!mixed.length) return null;
-  const others = junction.arms.filter((arm) => !isMixed(arm)).map((arm) => armName(arm, nameOf));
-  if (!others.length) return [`Open Tree non risolve l’ordine tra i membri ${of(listOf(mixed))}`];
-  return [`Open Tree non risolve l’ordine tra ${listOf([...mixed, ...others])}`];
+  if (!junction.arms.some((arm) => 'childId' in arm && unresolved.has(arm.childId))) return null;
+  const own = (arm: DrawnJunction['arms'][number]) => Number('childId' in arm && arm.childId === armId);
+  const [first, ...rest] = [...junction.arms].sort((a, b) => own(b) - own(a)).map((arm) => armName(arm, nameOf));
+  return [`Open Tree non separa ${first} ${eachWith(from, rest)}`];
 }
 
 /**
  * The groupings the studies reject among the arms of a rake (dissolved into it,
  * see isRejected in scripts/lib/policy.mjs) that hold the arm of `armId`, with
- * the studies for and against each: why its order is not known. The children
- * of each are joined by '+', as the grouping the canvas does not draw. An arm
- * that none of them holds is the one they would leave out: the line names the
- * largest ones, which would exclude it.
+ * the studies for and against each, so the poster draws no order among them.
+ * The children of each are joined by '+', as the grouping the canvas does not
+ * draw. An arm that none of them holds is the one they would leave out: the
+ * line names the largest ones, which would exclude it. Read from the junction
+ * whose arms the rake draws, also when a view folds it into its parent's root.
+ * Whether the studies against a grouping agree on another (`alternative`, the
+ * clade a tree of each draws instead) is said too: when none of the groupings
+ * has one, that they agree on no alternative; otherwise, on a line of its own,
+ * the clade they draw and the children it leaves out ('Gli studi contrari
+ * raggruppano invece Bruniales, Apiales, Paracryphiales e Dipsacales, senza
+ * Escalloniales'), naming the grouping when not every one shares it. The
+ * poster does not draw it either: no study it verifies claims it.
  */
-function dissolvedLine(above: JunctionAbove, nameOf: NameOf): VerdictLine | null {
-  const dissolved = above.planned?.dissolved ?? [];
+function dissolvedLines(above: JunctionAbove, nameOf: NameOf): VerdictLine[] {
+  // A view may fold the rake into its parent's root: the groupings are still those of the junction it draws.
+  const dissolved = above.armsPlanned?.dissolved ?? [];
   const members = (grouping: (typeof dissolved)[number]) => grouping.arms.flat();
   const holding = dissolved.filter((grouping) => members(grouping).includes(above.armId));
   // The groupings no other one holds, when none holds the arm.
@@ -349,19 +354,40 @@ function dissolvedLine(above: JunctionAbove, nameOf: NameOf): VerdictLine | null
               members(grouping).every((id) => members(other).includes(id))
           )
       );
-  if (!rejected.length) return null;
+  if (!rejected.length) return [];
+  const named = (grouping: (typeof dissolved)[number]) => members(grouping).map(nameOf).join(' + ');
   const groupings = rejected.map((grouping) => {
-    const counts = `${new Set(grouping.supportingStudies).size} contro ${new Set(grouping.contestingStudies).size}`;
-    return `${members(grouping).map(nameOf).join(' + ')} (${counts})`;
+    const supporting = new Set(grouping.supportingStudies).size;
+    const counts = `${supporting ? plural(supporting, 'studio', 'studi') : 'nessuno studio'} a favore, ${new Set(grouping.contestingStudies).size} contro`;
+    return `${named(grouping)} (${counts})`;
   });
   const many = rejected.length > 1;
   const excluding = holding.length
     ? ''
     : `, che ${many ? 'escluderebbero' : 'escluderebbe'} ${nameOf.the(above.armId)}`;
-  return [
-    `Gli studi respingono ${many ? 'i raggruppamenti' : 'il raggruppamento'} ${listOf(groupings)}${excluding}: ` +
-      'l’ordine di questi rami non è noto'
-  ];
+  const head = `Gli studi respingono ${many ? 'i raggruppamenti' : 'il raggruppamento'} ${listOf(groupings)}${excluding}`;
+  // The alternatives the studies against each grouping share, each once, with the groupings that share it.
+  const shared = new Map<string, { alternative: string[]; groupings: typeof rejected }>();
+  for (const grouping of rejected) {
+    if (!grouping.alternative?.length) continue;
+    const key = [...grouping.alternative].sort().join('|');
+    const entry = shared.get(key) ?? { alternative: grouping.alternative, groupings: [] };
+    entry.groupings.push(grouping);
+    shared.set(key, entry);
+  }
+  if (!shared.size) {
+    // A comma before the 'e' that follows a list or a clause, which run on their own 'e' and comma.
+    const joint = many || excluding ? ', e' : ' e';
+    return [[`${head}${joint} non concordano su un’alternativa: il poster non ne disegna l’ordine`]];
+  }
+  const alternatives = [...shared.values()].map(({ alternative, groupings: sharing }) => {
+    const left = [...new Set(sharing.flatMap(members))].filter((id) => !alternative.includes(id));
+    const against = sharing.length === rejected.length ? 'contrari' : `contrari ${to(listOf(sharing.map(named)))}`;
+    return [
+      `Gli studi ${against} raggruppano invece ${listOf(alternative.map(nameOf.the))}, senza ${listOf(left.map(nameOf.the))}`
+    ];
+  });
+  return [[`${head}: il poster non ne disegna l’ordine`], ...alternatives];
 }
 
 /** Studies with results both ways, which count on neither side (mixedStudies): 'A ha risultati in entrambi i sensi'. */
@@ -379,14 +405,21 @@ const sameUnits = (a: readonly string[], b: readonly string[]) =>
  * sentence: the alternatives recorded for an anonymous clade (the root of its
  * own plan), with those of an anonymous clade among its arms that place one of
  * its arms (Rosales with Cucurbitales, beside Fabales with Fagales), and the
- * poster taxa from outside that it groups with the junction's members
- * (mixedWith, Aquifoliales beside Garryales among the lamiids). Those are not in
- * the smallest synthetic group that holds the clade's own members, not in an
- * alternative: beside one, the sentence says the synthetic tree does not
- * separate those members from them. With no alternative, it names the arms
- * that cross (the clade COM, not the nitrogen-fixing clade beside it), or all.
+ * poster taxa from outside that it puts in the grouping (mixedWith: the
+ * superrosids among the superasterids), named as such, never as taxa the
+ * grouping's members join. After an alternative they are placed among the
+ * grouping's own taxa ('colloca le superrosidi tra Santalales, Caryophyllales e
+ * le asteridi'), never 'in questo raggruppamento', which would read as the pair
+ * just named. An alternative that the node's own placement line
+ * already says (Fagales beside Fabales, for Fagales) is left out, and the line
+ * too when nothing else is left to say.
  */
-function contradictedLine(above: JunctionAbove, data: VerdictData, nameOf: NameOf): VerdictLine {
+function contradictedLine(
+  above: JunctionAbove,
+  data: VerdictData,
+  nameOf: NameOf,
+  uncertain: UncertainArm | null
+): VerdictLine | null {
   const { junction, planned } = above;
   const clade = junction.id === 'root' ? data.clades[above.parentId] : undefined;
   const armIds = junction.arms.flatMap((arm) => ('childId' in arm ? [arm.childId] : []));
@@ -399,29 +432,37 @@ function contradictedLine(above: JunctionAbove, data: VerdictData, nameOf: NameO
       }
     }
   }
-  const groups = alternatives.map(({ units }) => {
-    const [first, ...rest] = units.map(nameOf.the);
-    return rest.length ? `${first} con ${listOf(rest)}` : first;
-  });
+  // Said by the placement line: the node with nothing but its sister group there, or that sister group alone.
+  const node = uncertain?.nodeId;
+  const sister = uncertain?.placements[0]?.synthSister ?? [];
+  const said = ({ units }: { units: string[] }) =>
+    sister.length > 0 &&
+    ((units.includes(node!) && units.every((unit) => unit === node || sister.includes(unit))) ||
+      sameUnits(units, sister));
+  const groups = alternatives
+    .filter((alternative) => !said(alternative))
+    .map(({ units }) => {
+      const [first, ...rest] = units.map(nameOf.the);
+      return rest.length ? `${first} con ${listOf(rest)}` : first;
+    });
   // A comma before the 'e' that joins the groups, whose own lists run on 'e'.
   const instead = groups.length > 1 ? `${groups.slice(0, -1).join(', ')}, e ${groups.at(-1)}` : groups[0];
   const mixedWith = (junction.id === 'root' ? clade?.mixedWith : planned?.mixedWith) ?? [];
   const others = mixedWith.length ? listOf(mixedWith.map(nameOf.the)) : null;
   const head = `${SYNTH.charAt(0).toLocaleUpperCase('it')}${SYNTH.slice(1)}`;
+  // After an alternative, 'questo raggruppamento' would read as the pair just named, which may hold none of them: the
+  // grouping the poster draws is named by its taxa instead, through its anonymous clades.
+  const drawn = leavesOf(junction).flatMap((id) =>
+    nameOf.isGroup(id) ? nameOf.membersOf(id).map((member) => member.id) : [id]
+  );
+  // A semicolon after several groups, each already joined by a comma and an 'e'.
   if (instead && others) {
-    const members = shortList(nameOf.membersOf(above.parentId).map((member) => nameOf.the(member.id)));
-    // A semicolon after several groups, each already joined by a comma and an 'e'.
-    const between = groups.length > 1 ? ';' : ', e';
-    return [`${head} raggruppa invece ${instead}${between} non separa ${members} ${from(others)}`];
+    const among = `colloca ${others} tra ${shortList(drawn.map(nameOf.the))}`;
+    return [`${head} raggruppa invece ${instead}${groups.length > 1 ? '; ' : ', e '}${among}`];
   }
   if (instead) return [`${head} raggruppa invece ${instead}`];
-  // The arms that cross, by name, or every arm, a child before a group, whose own list would blur where the arms part.
-  const crossing = junction.arms.filter((arm) => 'childId' in arm && data.uncertainPlacements?.[arm.childId]?.length);
-  const isGroup = (arm: DrawnJunction['arms'][number]) => Number(!('childId' in arm) || nameOf.isGroup(arm.childId));
-  const arms = (crossing.length ? crossing : [...junction.arms].sort((a, b) => isGroup(a) - isGroup(b))).map((arm) =>
-    armName(arm, nameOf)
-  );
-  if (others) return [`${head} raggruppa invece ${listOf(arms)} con ${others}`];
+  if (others) return [`${head} colloca in questo raggruppamento anche ${others}`];
+  if (alternatives.length) return null;
   return [`${head} disegna diversamente questo raggruppamento`];
 }
 
@@ -430,7 +471,12 @@ function contradictedLine(above: JunctionAbove, data: VerdictData, nameOf: NameO
  * judges, from the arm of the node (see groupedWith), and who supports it, or
  * why it is uncertain.
  */
-function statusLine(above: JunctionAbove, data: VerdictData, nameOf: NameOf): VerdictLine | null {
+function statusLine(
+  above: JunctionAbove,
+  data: VerdictData,
+  nameOf: NameOf,
+  placed: UncertainArm | null
+): VerdictLine | null {
   const { junction, planned } = above;
   const evidence = planned?.evidence;
   const supporting = [...new Set(evidence?.supportingStudies ?? [])];
@@ -440,7 +486,10 @@ function statusLine(above: JunctionAbove, data: VerdictData, nameOf: NameOf): Ve
   const uncertain = () => `Incerto il raggruppamento ${grouping()}: `;
   switch (junction.status) {
     case 'given':
-      return ['Posizione data dalla classificazione'];
+      // A rake claims no order: the classification gives only who belongs.
+      return [
+        junction.shape === 'rake' ? 'Appartenenza data dalla classificazione' : 'Posizione data dalla classificazione'
+      ];
     case 'supported':
       return [`Raggruppamento ${grouping()} sostenuto da ${studies(supporting.length)}`, ...cited(supporting, data)];
     case 'contested': {
@@ -479,7 +528,7 @@ function statusLine(above: JunctionAbove, data: VerdictData, nameOf: NameOf): Ve
       ];
     }
     case 'contradicted':
-      return contradictedLine(above, data, nameOf);
+      return contradictedLine(above, data, nameOf, placed);
     case 'taxonomy_only':
       return [`${uncertain()}lo sostiene soltanto la tassonomia di Open Tree`];
     case 'no_direct_support':
@@ -498,11 +547,12 @@ function statusLine(above: JunctionAbove, data: VerdictData, nameOf: NameOf): Ve
  * after the verification claims nothing; a child Open Tree cannot place says
  * so. Otherwise it leads with the reason the arm is drawn as it is: where Open
  * Tree places the node instead, when only that dashes its arm (`uncertain`);
- * an order that is not known (a rake), with the groupings the studies reject
- * there; the status of the grouping with the studies behind it, which a given
- * one leaves out beside a disputed placement. Then the taxa whose placement Open
- * Tree disputes at the fork, children whose order it does not resolve, and
- * studies with results both ways.
+ * arms Open Tree mixes beyond a few taxa that move; an order that is not known
+ * (a rake), with the groupings the studies reject there; the status of the
+ * grouping with the studies behind it, which a given one leaves out beside a
+ * disputed placement or mixed arms. Then the other taxa that move at the fork
+ * and the view draws, children Open Tree does not tell apart, and studies with
+ * results both ways: one line per fact.
  */
 export function placementLines(
   above: JunctionAbove | null,
@@ -516,15 +566,17 @@ export function placementLines(
   if (junction.status === 'unverified') return [[UNVERIFIED_LINE], ...(own ? [own] : [])];
   if (plan?.root.unplacedMembers.includes(armId)) return [['Non collocabile nell’albero di Open Tree']];
   // The rake's own words only where the canvas draws one, or Open Tree resolves nothing.
-  const order =
-    junction.shape === 'rake'
-      ? (dissolvedLine(above, nameOf) ?? [RAKE_LEGEND])
-      : junction.status === 'unresolved_in_synth'
-        ? [RAKE_LEGEND]
-        : null;
-  const status = own && junction.status === 'given' ? null : statusLine(above, data, nameOf);
-  const lines = junction.stroke === 'dashed' ? [order, status, own] : [own, order, status];
-  lines.push(forkUncertainLine(above, data, nameOf), unresolvedLine(junction, planned, nameOf));
+  const rejected = junction.shape === 'rake' ? dissolvedLines(above, nameOf) : [];
+  const order: VerdictLine[] = rejected.length
+    ? rejected
+    : junction.shape === 'rake' || junction.status === 'unresolved_in_synth'
+      ? [[RAKE_LEGEND]]
+      : [];
+  // Arms Open Tree mixes beyond a few taxa that move: the reason a fork is dashed comes first.
+  const mixed = mixedArmsLine(above, nameOf);
+  const status = (own || mixed) && junction.status === 'given' ? null : statusLine(above, data, nameOf, uncertain);
+  const lines = junction.stroke === 'dashed' ? [mixed, ...order, status, own] : [own, ...order, status];
+  lines.push(...forkMovedLines(above, uncertain?.nodeId ?? armId, nameOf), unresolvedLine(above, nameOf));
   lines.push(mixedStudiesLine(planned, data));
   return lines.filter((line): line is VerdictLine => line !== null);
 }
@@ -651,7 +703,10 @@ export function coverageLines(
   if (!coverage || coverage.reason === 'local_clade') return [];
   const lines: VerdictLine[] = [];
   const named = (ids: string[] | undefined) => listOf((ids ?? []).map(nameOf.the));
-  const ofParent = of(articled(parentName, nameOf.isPlural(parentId)));
+  const theParent = articled(parentName, nameOf.isPlural(parentId));
+  const ofParent = of(theParent);
+  // The units are Open Tree's: its taxonomy's circumscription of the parent, not a complete list of its members.
+  const attributed = `che la tassonomia di Open Tree attribuisce ${to(theParent)}`;
   const lumped = Object.entries(coverage.mergedChildIds ?? {});
   for (const [unit, ids] of lumped) lines.push([`Open Tree riunisce ${named(ids)} in un solo gruppo, ${unit}`]);
   // Whether a line gives a count, which a change since the verification makes stale.
@@ -672,21 +727,18 @@ export function coverageLines(
       }
     } else if (coverage.status === 'partial') {
       counted = true;
-      lines.push([`Nel poster ${represented} ${ofThe(total, rankNoun(coverage, memberRanks))} ${ofParent}`]);
+      lines.push([`Nel poster ${represented} ${ofThe(total, rankNoun(coverage, memberRanks))} ${attributed}`]);
+      // Examples, never a whole list (see missingExamples).
       const examples = coverage.missingExamples ?? [];
-      // Every missing unit is listed while they are few (see missingExamples), a selection otherwise.
-      if (examples.length) {
-        const more = total - represented > examples.length;
-        lines.push([`Mancano${more ? ', tra gli altri' : ''}: ${listOf(examples)}`]);
-      }
+      if (examples.length) lines.push([`Tra i mancanti: ${listOf(examples)}`]);
     } else if (coverage.status === 'complete') {
       counted = true;
       const noun = rankNoun(coverage, memberRanks);
       const breakdown = rankBreakdown(coverage, memberRanks);
       lines.push([
         total === 1
-          ? `L’unic${noun.feminine ? 'a' : 'o'} ${noun.one} ${ofParent} è nel poster`
-          : `${allOf(noun)} ${ofParent} sono nel poster${breakdown ? ` (${breakdown})` : ''}`
+          ? `L’unic${noun.feminine ? 'a' : 'o'} ${noun.one} ${attributed} è nel poster`
+          : `${allOf(noun)} ${attributed} sono nel poster${breakdown ? ` (${breakdown})` : ''}`
       ]);
     }
   }
@@ -696,7 +748,7 @@ export function coverageLines(
       return `${nameOf.the(id)} ${taxon ? `in ${taxon}` : 'altrove'}`;
     });
     // Where it explains a count of nothing, it leads: with representedElsewhere there is no count before it.
-    lines.push([`Open Tree colloca ${listOf(where)}`]);
+    lines.push([`Open Tree colloca ${listOf(where)}, non ${into(theParent)}`]);
   }
   // Left out of the count by Open Tree's flags or by the generator's own rules (a hybrid), so blamed on neither.
   if (counted && coverage.excludedChildIds?.length) {
@@ -719,13 +771,14 @@ export function provenanceLine(provider: VerdictData['provider'] = BRANCH_SUPPOR
 }
 
 /**
- * How many taxa the filters leave out below a card, as its '+N' says it for
+ * How many branches the filters leave out below a card, as its '+N' says it for
  * assistive technology: its active children the view does not draw, counted
- * through the anonymous clades they hang from (see viewHiddenChildCount), so
- * taxa rather than children.
+ * through the anonymous clades they hang from (see viewHiddenChildCount), each
+ * a branch the card would have; not the taxa below them, which the collapsed
+ * wedge counts (collapsedBranchLine).
  */
-export function filteredTaxaLine(count: number): string {
-  return `${plural(count, 'taxon nascosto', 'taxa nascosti')} dai filtri`;
+export function filteredBranchesLine(count: number): string {
+  return `${plural(count, 'ramo nascosto', 'rami nascosti')} dai filtri`;
 }
 
 /**

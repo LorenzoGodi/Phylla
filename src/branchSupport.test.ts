@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BRANCH_SUPPORT, junctionsOf, shapeOf, strokeOf } from './branchSupport';
+import { BRANCH_SUPPORT, junctionsOf, shapeOf, strokeOf, type Junction, type JunctionStatus } from './branchSupport';
 
 const junctions = Object.values(BRANCH_SUPPORT.parents).flatMap((plan) => junctionsOf(plan.root));
 
@@ -7,7 +7,7 @@ describe('tratto delle giunzioni verificate', () => {
   it('deriva di nuovo il tratto e la forma di ogni giunzione del file', () => {
     expect(junctions).toHaveLength(BRANCH_SUPPORT.counts.junctions.total);
     for (const junction of junctions) {
-      expect(strokeOf(junction.status, junction.evidence), junction.id).toBe(junction.stroke);
+      expect(strokeOf(junction.status, junction.evidence, junction.reasons), junction.id).toBe(junction.stroke);
       expect(shapeOf(junction.arms.length), junction.id).toBe(junction.shape);
     }
   });
@@ -19,7 +19,7 @@ describe('tratto delle giunzioni verificate', () => {
       contestingStudies: Array.from({ length: contesting }, (_, index) => `c${index}`),
       unsampledUnits
     });
-    const cases: Array<[...Parameters<typeof strokeOf>, 'solid' | 'dashed']> = [
+    const cases: Array<[JunctionStatus, Junction['evidence'], 'solid' | 'dashed']> = [
       ['given', undefined, 'solid'],
       ['supported', evidence(3, 0), 'solid'],
       // Contested: solid only with more supporting studies, all sampling every child.
@@ -38,6 +38,9 @@ describe('tratto delle giunzioni verificate', () => {
       expect(strokeOf(status, studies), `${status} ${JSON.stringify(studies)}`).toBe(stroke);
     }
     expect([2, 3, 7].map(shapeOf)).toEqual(['fork', 'rake', 'rake']);
+    // Arms Open Tree mixes beyond a few taxa that move: the split is uncertain whatever the evidence.
+    expect(strokeOf('supported', evidence(10, 0), ['members_nested', 'arms_mixed'])).toBe('dashed');
+    expect(strokeOf('given', undefined, ['members_nested'])).toBe('solid');
   });
 
   it('uno studio con risultati in entrambi i sensi non conta da nessuna parte', () => {
@@ -57,30 +60,40 @@ describe('tratto delle giunzioni verificate', () => {
     }
   });
 
-  it('ogni figlio annidato dice quali taxa lo legano ai fratelli', () => {
+  it('ogni figlio annidato si spiega con i taxa che si spostano, o la biforcazione è incerta', () => {
+    const leaves = (junction: Junction): string[] =>
+      junction.arms.flatMap((arm) => ('childId' in arm ? [arm.childId] : leaves(arm)));
     const nested = junctions.filter((junction) => junction.nestedMembers.length);
     for (const junction of nested) {
-      expect(
-        junction.nestedVia?.map((via) => via.member),
-        junction.id
-      ).toEqual(junction.nestedMembers);
-      for (const via of junction.nestedVia ?? []) expect(via.siblings.length, junction.id).toBeGreaterThan(0);
+      const below = (junction.moved ?? []).filter((entry) => entry.member && leaves(junction).includes(entry.member));
+      // Never both: the taxa that move explain the nesting, or nothing does and the fork is dashed.
+      expect(below.length > 0, junction.id).toBe(!junction.reasons.includes('arms_mixed'));
+      if (junction.reasons.includes('arms_mixed')) expect(junction.stroke, junction.id).toBe('dashed');
     }
     // superrosidi: Open Tree keeps Vitales outside Saxifragales and the other rosids.
-    const superrosids = BRANCH_SUPPORT.parents['legacy-0158'].root;
-    expect(superrosids.nestedVia).toEqual([
-      { member: 'legacy-0168', siblings: ['legacy-0159'], with: [], outside: ['legacy-0169'] }
+    expect(BRANCH_SUPPORT.parents['legacy-0158'].root.moved).toEqual([
+      { taxon: 'legacy-0169', member: 'legacy-0168', synthSister: ['legacy-0159', 'legacy-0175', 'legacy-0246'] }
     ]);
+    // The fabids and the malvids: no three taxa explain how Open Tree mixes them.
+    expect(BRANCH_SUPPORT.parents['legacy-0174'].root).toMatchObject({
+      reasons: ['members_nested', 'arms_mixed'],
+      stroke: 'dashed'
+    });
+    expect(BRANCH_SUPPORT.parents['legacy-0174'].root.moved).toBeUndefined();
   });
 
-  it('uno snodo interno con taxa esterni al genitore è contraddetto, e li nomina', () => {
+  it('uno snodo interno con taxa esterni al genitore è contraddetto, e li nomina, se nessun taxon che si sposta li spiega', () => {
     const inner = junctions.filter((junction) => junction.id !== 'root');
     for (const junction of inner)
       expect(Boolean(junction.mixedWith?.length), junction.id).toBe(junction.status === 'contradicted');
-    // lamiidi: Open Tree puts Aquifoliales, a campanulid, beside Garryales.
-    expect(inner.filter((junction) => junction.mixedWith)).toEqual([
-      expect.objectContaining({ id: 'j80185ba4', status: 'contradicted', stroke: 'dashed', mixedWith: ['legacy-0350'] })
-    ]);
+    // lamiidi: Open Tree puts Aquifoliales, a campanulid, beside Garryales; Aquifoliales moves there, from outside, as
+    // at the fork of the euasterids, and the grouping keeps the status of its studies (one for, one against: dashed).
+    expect(inner.filter((junction) => junction.mixedWith)).toEqual([]);
+    expect(inner.find((junction) => junction.id === 'j80185ba4')).toMatchObject({
+      status: 'contested',
+      stroke: 'dashed',
+      moved: [{ taxon: 'legacy-0350', synthSister: ['legacy-0317'] }]
+    });
     // The root of an anonymous clade has them in `clades`.
     for (const { root } of Object.values(BRANCH_SUPPORT.parents)) expect(root.mixedWith).toBeUndefined();
   });
@@ -138,24 +151,19 @@ describe('tratto delle giunzioni verificate', () => {
     expect(BRANCH_SUPPORT.parents['legacy-0357'].root.arms).toHaveLength(5);
   });
 
-  it('un annidamento tratteggia il ramo del taxon che attraversa, non la biforcazione', () => {
+  it('un taxon che si sposta ha il ramo tratteggiato, non la biforcazione', () => {
     const placements = BRANCH_SUPPORT.uncertainPlacements;
-    // Every nested member's crossing taxa, and only them, have an uncertain placement there.
+    // Every taxon that moves, and only them, have an uncertain placement there.
     const expected = new Map<string, string[]>();
     for (const [parentId, plan] of Object.entries(BRANCH_SUPPORT.parents))
       for (const junction of junctionsOf(plan.root))
-        for (const via of junction.nestedVia ?? [])
-          for (const [kind, ids] of [
-            ['with', via.with],
-            ['outside', via.outside]
-          ] as const)
-            for (const id of ids)
-              expected.set(id, [...(expected.get(id) ?? []), `${parentId}/${junction.id}/${via.member}/${kind}`]);
+        for (const { taxon, member } of junction.moved ?? [])
+          expected.set(taxon, [...(expected.get(taxon) ?? []), `${parentId}/${junction.id}/${member ?? '-'}`]);
     expect(
       Object.fromEntries(
         Object.entries(placements).map(([id, list]) => [
           id,
-          list.map((item) => `${item.parentId}/${item.junctionRef}/${item.member}/${item.kind}`)
+          list.map((item) => `${item.parentId}/${item.junctionRef}/${item.member ?? '-'}`)
         ])
       )
     ).toEqual(Object.fromEntries([...expected].sort(([a], [b]) => (a < b ? -1 : 1))));
@@ -170,36 +178,37 @@ describe('tratto delle giunzioni verificate', () => {
       nestedMembers: ['legacy-0156'],
       stroke: 'solid'
     });
-    expect(BRANCH_SUPPORT.parents['legacy-0158'].root).toMatchObject({
-      nestedMembers: ['legacy-0168'],
-      stroke: 'solid'
-    });
-    // The arms that are dashed instead: Metteniusales (with the campanulids), Pinales (outside Gnetopsida and the
-    // other conifers), Dilleniales (with Gunnerales), Vitales (outside Saxifragales and the other rosids).
+    // The arms that are dashed instead, beside their sister group in the synthetic tree: Metteniusales (beside the
+    // core campanulids), Aquifoliales (beside Garryales), Pinales (beside the other conifers and Gnetopsida),
+    // Dilleniales (beside Gunnerales).
     expect(placements['legacy-0316']).toEqual([
-      { parentId: 'legacy-0313', junctionRef: 'root', kind: 'with', member: 'legacy-0314', siblings: ['legacy-0349'] }
+      {
+        parentId: 'legacy-0313',
+        junctionRef: 'root',
+        member: 'legacy-0314',
+        synthSister: ['legacy-0352', 'legacy-0358', 'legacy-0359', 'legacy-0360', 'legacy-0365', 'legacy-0366']
+      }
+    ]);
+    expect(placements['legacy-0350']).toEqual([
+      { parentId: 'legacy-0313', junctionRef: 'root', member: 'legacy-0349', synthSister: ['legacy-0317'] },
+      { parentId: 'legacy-0314', junctionRef: 'j80185ba4', synthSister: ['legacy-0317'] }
     ]);
     expect(placements['legacy-0016']).toEqual([
       {
         parentId: 'legacy-0007',
         junctionRef: 'ja5be5cd7',
-        kind: 'outside',
         member: 'legacy-0015',
-        siblings: ['legacy-0031']
+        synthSister: ['legacy-0020', 'legacy-0023', 'legacy-0031']
       }
     ]);
     expect(placements['legacy-0157']).toEqual([
-      { parentId: 'legacy-0154', junctionRef: 'root', kind: 'with', member: 'legacy-0156', siblings: ['legacy-0155'] }
+      { parentId: 'legacy-0154', junctionRef: 'root', member: 'legacy-0156', synthSister: ['legacy-0155'] }
     ]);
-    expect(placements['legacy-0169']).toEqual([
-      {
-        parentId: 'legacy-0158',
-        junctionRef: 'root',
-        kind: 'outside',
-        member: 'legacy-0168',
-        siblings: ['legacy-0159']
-      }
-    ]);
-    expect(Object.keys(placements)).toHaveLength(21);
+    // Garryales, Picramniales and Zygophyllales do not move: Open Tree does not blame bystanders. Nor do the
+    // commelinids or Asparagales, which would explain the monocot fork #0078 alike (a tie: that fork is dashed).
+    for (const id of ['legacy-0317', 'legacy-0256', 'legacy-0176', 'legacy-0112', 'legacy-0081'])
+      expect(placements[id], id).toBeUndefined();
+    expect(BRANCH_SUPPORT.parents['legacy-0078'].root).toMatchObject({ reasons: ['members_nested', 'arms_mixed'] });
+    expect(Object.keys(placements)).toHaveLength(14);
   });
 });

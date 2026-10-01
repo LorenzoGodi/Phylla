@@ -41,7 +41,7 @@ const APG_SUNK_FAMILIES = Object.freeze({
 });
 
 export const POLICY = Object.freeze({
-  id: 'unit-majority-6+coverage-4',
+  id: 'unit-majority-7+coverage-5',
   tnrs: { contextName: 'Land plants', synonymRanks: ['specie', 'sottospecie', 'cultivar'] },
   anchors: {
     includeInternalNamedNodes: true,
@@ -67,7 +67,7 @@ export const POLICY = Object.freeze({
     tier2: 'on'
   },
   stroke:
-    'solid iff status∈{given,supported} or (status=contested and unsampledUnits=∅ and |supportingStudies|>|contestingStudies|); shape rake iff arms≥3',
+    'solid iff arms_mixed∉reasons and (status∈{given,supported} or (status=contested and unsampledUnits=∅ and |supportingStudies|>|contestingStudies|)); shape rake iff arms≥3',
   // An inner grouping most studies reject is not drawn: its arms join the junction above (owner's decision of
   // 2026-10-01). Counts after the mixed studies leave both lists; a root is never dissolved.
   dissolve:
@@ -78,11 +78,21 @@ export const POLICY = Object.freeze({
   // A local clade whose synth MRCA (in Γ) holds an anchor of a poster taxon outside the clade's context, other than
   // one that holds a clade anchor itself (a wider circumscription), is contradicted.
   outsideContext: 'mrca-holds-foreign-anchor⇒contradicted',
-  // A nested member names the taxa that cross: its anchors outside its largest clade free of the siblings it holds.
-  nestedVia: 'anchors-outside-the-largest-sibling-free-clade',
-  // Nesting dashes the incoming arm of each crossing poster taxon, not the fork (lead's correction of 2026-10-01); a
-  // nested member that names no crossing taxon has its own placement uncertain.
-  uncertainPlacements: 'nestedVia.with∪nestedVia.outside, else the member',
+  // F1: a fork whose arms the synth nests, or a grouping it mixes with taxa from outside (when that is its only
+  // problem), is explained by the fewest poster taxa that move ("rogue" taxa): removing them leaves every arm a clade,
+  // or the grouping's MRCA free of outside taxa. At most two thirds of a group's anchors may move. Every smallest set is
+  // recorded; a tie goes to the sets with the fewest taxa the synth scatters, then to those with the most taxa that
+  // already move (at the same fork, or at a fork of a plan above), each a named rule the generator reports; a tie
+  // neither settles explains nothing.
+  moves:
+    'smallest-set≤3-of-poster-taxa; ≤two-thirds-of-each-group; ties: fewest-scattered, then-most-already-moving; else⇒none',
+  // Each taxon that moves has its incoming arm dashed, not the fork (lead's correction of 2026-10-01). A nesting no
+  // move explains leaves the split itself uncertain: the fork is dashed (`arms_mixed`). A mixed grouping that moves
+  // explain takes the status of its own test, within its context or among the parent's children.
+  uncertainPlacements: 'moved taxa; unexplained-nesting⇒fork-dashed; explained-mixing⇒status-of-the-inner-test',
+  // Where the synth puts a moved taxon: the poster taxa of its sister group among the junction's anchors, or those it
+  // is mixed with when the synth does not keep it together.
+  synthSister: 'sister-group-in-the-restriction, else-the-taxa-inside-its-mrca',
   // Study labels: one author by surname, two joined by "&", more as the first one "et al.".
   studyLabel: 'surname|surname-&-surname|surname-et-al. + year',
   coverage: {
@@ -132,7 +142,7 @@ export const SPECIES_LEVEL_RANKS = new Set(['species', 'subspecies', 'varietas',
 export const TIP_RANKS = new Set(POLICY.tnrs.synonymRanks);
 export const CORE_MAX_DEPTH = POLICY.anchors.coreMaxDepth;
 
-export const ALGORITHM_VERSION = 'phylla-branch-support-7';
+export const ALGORITHM_VERSION = 'phylla-branch-support-8';
 export const GENERATOR = 'scripts/review-branch-support.mjs';
 export const SCHEMA_VERSION = 2;
 export const FILE_KIND = 'phylla-branch-support';
@@ -152,10 +162,11 @@ export const TAXONOMY_KEY = /^ott\d/;
  * not dash a textbook relationship, but only when its supporters sample every placed child, as `supported` requires.
  * `evidence` carries `supportingStudies`, `contestingStudies` and `unsampledUnits` (the clade's evidence for the root of
  * an anonymous clade); a study with results both ways is in neither list (`mixedStudies`), so it counts on neither
- * side. A child nested in a sibling does not dash the fork: the incoming arm of each poster taxon that crosses is
- * dashed instead (`uncertainPlacements`).
+ * side. A child nested in a sibling does not dash the fork when a few taxa that move explain it: their incoming arms
+ * are dashed instead (`uncertainPlacements`). When none do (`arms_mixed` among `reasons`), the split is uncertain.
  */
-export function strokeOf(status, evidence) {
+export function strokeOf(status, evidence, reasons = []) {
+  if (reasons.includes('arms_mixed')) return 'dashed';
   if (status === 'given' || status === 'supported') return 'solid';
   if (status !== 'contested') return 'dashed';
   const supporting = new Set(evidence?.supportingStudies ?? []).size;

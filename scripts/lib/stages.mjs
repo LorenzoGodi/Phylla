@@ -39,10 +39,11 @@ import { collapse, parseExemplified, tipChains, tipSynthNode, unreliableTips } f
 import {
   analyzeUnits,
   buildSplitTree,
-  crossingAnchors,
   frontierVerdicts,
+  minimalMoves,
   outsideAnchors,
-  properClusters
+  properClusters,
+  sisterAnchors
 } from './split-analysis.mjs';
 
 export async function mapConcurrent(items, concurrency, mapper) {
@@ -497,6 +498,73 @@ export async function runPipeline({
     };
   };
 
+  // ---------- F1: the taxa that move ----------
+  /** The anchors an analysis keeps for its units, as entries `{localId, synthNode}` of the poster taxa that own them. */
+  const entriesOf = (analysis, units) =>
+    units.flatMap((unit) => {
+      const effective = new Set(analysis.effective.get(unit) ?? []);
+      return unitCache.get(unit).used.filter((entry) => effective.has(entry.synthNode));
+    });
+  const depthBelow = (id, rootId) => {
+    let depth = 0;
+    for (let current = id; current !== rootId; current = tree.parentOf.get(current)) depth++;
+    return depth;
+  };
+  /**
+   * Every poster node below each of `rootIds` (the root itself at depth 0) as a move candidate of `groupOf(rootId)`,
+   * with the anchors of `entries` its subtree owns.
+   */
+  const candidatesBelow = (rootIds, entries, groupOf) =>
+    rootIds.flatMap((rootId) =>
+      tree.subtree(rootId).map((id) => ({
+        id,
+        labels: entries.filter((entry) => tree.isWithin(entry.localId, id)).map((entry) => entry.synthNode),
+        depth: depthBelow(id, rootId),
+        group: groupOf(rootId)
+      }))
+    );
+  /**
+   * F1: every smallest set of taxa that moves and explains a conflict (`minimalMoves`), and where the synth puts each
+   * taxon of them: the poster taxa of its sister group among the context's anchors (`sisterAnchors`), named from
+   * `rootIds` with `entries`. Which set the poster blames, if any, is decided when the plans are built (`chooseMoves`),
+   * once the taxa that move at the forks above are known. `size` is null when no set of three taxa or fewer works.
+   */
+  const movesFor = ({ groups, foreign = [], candidates, rootIds, entries }) => {
+    const found = minimalMoves(gIndex, { groups, foreign, candidates });
+    const out = { size: found?.size ?? null, sets: found?.sets ?? [], scattered: found?.scattered ?? [] };
+    const context = [...groups.flat(), ...foreign];
+    const labelsOf = new Map(candidates.map((candidate) => [candidate.id, candidate.labels]));
+    out.placements = new Map(
+      [...new Set(out.sets.flat())].map((taxon) => {
+        const sister = sisterAnchors(gIndex, context, labelsOf.get(taxon));
+        return [taxon, { synthSister: nameTaxa(rootIds, entries, new Set(sister)), sisterAnchors: sister }];
+      })
+    );
+    return out;
+  };
+  /**
+   * A grouping the synth mixes with taxa from outside it (G2, `outsideOf`): the fewest of its own taxa, or of those
+   * from outside, whose placement explains it. Their removal must leave the grouping's MRCA free of every outside
+   * anchor, mixed in or loose (`foreign`).
+   */
+  const mixedMoves = (analysis, units, rootIds, outside) => {
+    const memberEntries = entriesOf(analysis, units);
+    const foreign = sortedUnique([...outside.anchors, ...outside.loose]);
+    const foreignSet = new Set(outside.anchors);
+    const foreignEntries = anchorEntries.filter((entry) => foreignSet.has(entry.synthNode));
+    const foreignRoots = nameTaxa(roots, anchorEntries, foreignSet);
+    return movesFor({
+      groups: [memberEntries.map((entry) => entry.synthNode)],
+      foreign,
+      candidates: [
+        ...candidatesBelow(rootIds, memberEntries, () => 0),
+        ...candidatesBelow(foreignRoots, foreignEntries, () => null)
+      ],
+      rootIds: [...rootIds, ...foreignRoots],
+      entries: [...memberEntries, ...foreignEntries]
+    });
+  };
+
   // ---------- S7: children mode ----------
   const claims = new Map();
   const addClaim = (mode, contextId, contextUnits, placed, cluster) => {
@@ -518,25 +586,29 @@ export async function runPipeline({
     for (const cluster of properClusters(analysis)) {
       addClaim('children', parentId, U, analysis.placed, cluster);
       const found = outsideOf(analysis, cluster.units, isOutside);
-      if (found) outside.set(cluster.key, found);
+      if (!found) continue;
+      // F1: taxa from outside mixed into the grouping, which the parent's children alone form.
+      if (found.anchors.length) found.moves = mixedMoves(analysis, cluster.units, cluster.units, found);
+      outside.set(cluster.key, found);
     }
-    // G3: which taxa of a nested child cross into the siblings it holds.
-    const nestedVia = new Map();
-    for (const childId of U) {
-      if (analysis.integrity.get(childId)?.kind !== 'entangled_nested') continue;
-      const crossing = crossingAnchors(analysis, childId);
-      const effective = new Set(analysis.effective.get(childId));
-      const entries = unitCache.get(childId).used.filter((entry) => effective.has(entry.synthNode));
-      nestedVia.set(childId, {
-        siblings: crossing.siblings,
-        with: nameTaxa(tree.children(childId), entries, new Set(crossing.with)).filter((id) => id !== childId),
-        outside: nameTaxa(tree.children(childId), entries, new Set(crossing.outside)).filter((id) => id !== childId),
-        withAnchors: crossing.with,
-        outsideAnchors: crossing.outside
-      });
-    }
-    parents.set(parentId, { parentId, U, analysis, skeleton, nestedVia, outside });
+    parents.set(parentId, { parentId, U, analysis, skeleton, outside });
   }
+  /**
+   * F1: why the synth cannot separate the arms of a junction of `parentId`'s plan (one nests a sibling): the fewest
+   * poster taxa below them whose placement explains it. `arms` holds the children of each arm.
+   */
+  const explainNesting = (parentId, arms) => {
+    const { analysis } = parents.get(parentId);
+    const rootIds = arms.flat();
+    const entries = entriesOf(analysis, rootIds);
+    const armOf = new Map(arms.flatMap((ids, index) => ids.map((id) => [id, index])));
+    return movesFor({
+      groups: arms.map((ids) => ids.flatMap((id) => analysis.effective.get(id) ?? [])),
+      candidates: candidatesBelow(rootIds, entries, (id) => armOf.get(id)),
+      rootIds,
+      entries
+    });
+  };
 
   // ---------- S8: frontier mode ----------
   const contexts = sortedUnique(tree.branchIds.map((branchId) => tree.ctx(branchId)).filter(Boolean));
@@ -563,6 +635,8 @@ export async function runPipeline({
           entry.withinContext = verdict.kind;
           verdict = { kind: 'contradicted', alternatives: [] };
           entry.verdict = verdict;
+          // F1: when taxa from outside are its only problem, the fewest taxa that move may explain them.
+          outside.moves = mixedMoves(analysis, local.units, tree.children(local.id), outside);
         }
       } else if (outside) {
         // Beside taxa from outside in a polytomy of its MRCA: the synth does not resolve the clade.
@@ -772,6 +846,7 @@ export async function runPipeline({
     memberOwners,
     impureCores,
     parents,
+    explainNesting,
     frontier,
     cladeVerdicts,
     claims,

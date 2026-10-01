@@ -22,7 +22,7 @@ import {
   strokeOf,
   studyUrl
 } from './policy.mjs';
-import { junctionId } from './split-analysis.mjs';
+import { chooseMoves, junctionId } from './split-analysis.mjs';
 
 // ---------- contract of the runtime file (schemaVersion 2) ----------
 /**
@@ -34,15 +34,18 @@ import { junctionId } from './split-analysis.mjs';
  * @property {JunctionStatus} status `given` only at the root of a named parent
  * @property {'solid'|'dashed'} stroke
  * @property {'fork'|'rake'} shape `rake` from three arms up
- * @property {Array<'members_nested'|'members_unresolved'|'shared_anchor'|'unplaced_members'>} reasons
+ * @property {Array<'members_nested'|'members_unresolved'|'shared_anchor'|'unplaced_members'|'arms_mixed'>} reasons
+ *   `arms_mixed`: a child is nested (`^`) and no set of three poster taxa or fewer that move explains it (or several
+ *   do, a tie): the split itself is uncertain, and the fork is dashed
  * @property {string[]} nestedMembers child arms nested in a sibling in the synth (`^`)
  * @property {string[]} unresolvedMembers child arms scattered in a synth polytomy with a sibling (`°`)
  * @property {string[]} unplacedMembers root only: children with nothing the synth places (`?`)
- * @property {Array<{member: string, siblings: string[], with: string[], outside: string[]}>} [nestedVia] one per
- *   nested member, when there is one: the siblings it holds in the synth, and its poster taxa (below it) that make the
- *   two inseparable, grouping `with` those siblings or sitting `outside` them and the rest of the member
+ * @property {Moved[]} [moved] F1: the poster taxa that move ("rogue" taxa), when one smallest set of them explains why
+ *   the synth nests a child in a sibling (each arm is a clade of the synth without them), or why it mixes taxa from
+ *   outside into the grouping (its MRCA holds none without them): their incoming arms are dashed, not the fork
  * @property {string[]} [mixedWith] inner junction only, `contradicted`: poster taxa outside the parent that the synth
- *   places inside the grouping (the highest of them); the root of an anonymous clade has them in `clades`
+ *   places inside the grouping (the highest of them), which no move explains; the root of an anonymous clade has them
+ *   in `clades`
  * @property {Dissolved[]} [dissolved] the inner groupings the studies reject (`isRejected`) whose arms this junction
  *   received, outermost first: it claims no order among them
  * @property {{supportingStudies: string[], contestingStudies: string[], unsampledUnits: string[], mixedStudies?: string[]}} [evidence]
@@ -55,13 +58,19 @@ import { junctionId } from './split-analysis.mjs';
  * @property {string[]} supportingStudies
  * @property {string[]} contestingStudies
  * @property {string[]} [mixedStudies] only when there is one
- * @typedef {object} UncertainPlacement a poster taxon whose placement Open Tree disagrees with: its incoming arm is dashed
- * @property {string} parentId the plan whose junction holds the nested member
+ * @property {string[]} [alternative] the poster taxa of the clade that every contesting study draws instead (a witness
+ *   in a tree of each), which leaves out some of the grouping's children; absent when they draw different ones
+ * @typedef {object} Moved a poster taxon that moves at a junction (F1)
+ * @property {string} taxon
+ * @property {string} [member] the child of the junction that holds it (the taxon itself, or an ancestor of it); absent
+ *   for a taxon from outside the grouping that the synth places inside it (the COM clade among the malvids)
+ * @property {string[]} synthSister where the synth puts it: the poster taxa of its sister group among the junction's
+ *   (and the outside taxa's) anchors, or those it is mixed with when the synth does not keep it together
+ * @typedef {object} UncertainPlacement a poster taxon that moves (`moved`): its incoming arm is dashed
+ * @property {string} parentId the plan whose junction it moves at
  * @property {string} junctionRef that junction's id
- * @property {'with'|'outside'} kind the taxon groups with the member's siblings, or sits outside them and the rest of
- *   the member (also `with` for a nested member that names no crossing taxon: the member itself)
- * @property {string} member the nested child of that junction (the taxon itself, or an ancestor of it)
- * @property {string[]} siblings the children the member holds in the synth
+ * @property {string} [member] as in `moved`
+ * @property {string[]} synthSister as in `moved`
  * @typedef {object} ParentPlan
  * @property {string} parentId
  * @property {string|null} parentName
@@ -79,8 +88,8 @@ import { junctionId } from './split-analysis.mjs';
  * @property {number} [total] comparable OTT children (units)
  * @property {string} [childRank] OTT rank of most units (`family`, `genus`, `no rank`…); `ranks` says whether mixed
  * @property {Record<string, number>} [ranks] units per OTT rank, only when mixed
- * @property {string[]} [missingExamples] up to 5 units not represented, largest first: all of them when
- *   `total − represented` ≤ 5, a selection otherwise
+ * @property {string[]} [missingExamples] up to 5 units not represented, largest first, only of the prevalent rank
+ *   (`childRank`) when the ranks are mixed: never presented as the whole list
  * @property {string[]} [outsideChildIds] local children OTT places outside the parent
  * @property {string[]} [excludedChildIds] local children OTT places only among the units that do not count
  * @property {string[]} [unmatchedChildIds] local children without an OTT taxon of their own
@@ -94,7 +103,8 @@ import { junctionId } from './split-analysis.mjs';
  * @property {Array<{units: string[], status: JunctionStatus}>} [synthAlternatives] `contradicted`: what Open Tree
  *   groups instead (frontier units of the clade's named context)
  * @property {string[]} [mixedWith] `contradicted`: poster taxa outside the clade's named context that the synth places
- *   inside the clade (the highest of them)
+ *   inside the clade (the highest of them), which no move explains (when one does, the clade has the status of its
+ *   test within the context, and its root junction names the taxa that move)
  * @property {string[]} [unplacedUnits] `untestable`: units with nothing the synth places
  * @typedef {object} BranchSupportFile
  * @property {2} schemaVersion
@@ -106,7 +116,7 @@ import { junctionId } from './split-analysis.mjs';
  * @property {{synthId: string, taxonomyVersion: string, recordedOn: string, recordingSha256: string}} provider
  * @property {object} counts
  * @property {Record<string, ParentPlan>} parents one per parent with two or more children
- * @property {Record<string, UncertainPlacement[]>} uncertainPlacements by poster taxon, from every plan's `nestedVia`
+ * @property {Record<string, UncertainPlacement[]>} uncertainPlacements by poster taxon, from every plan's `moved`
  * @property {Record<string, Coverage>} coverage
  * @property {Record<string, CladeVerdict>} clades
  * @property {Record<string, {shortLabel: string, year: number|null, doi: string|null, url: string}>} studies
@@ -128,7 +138,7 @@ const UNPLACED_PRECEDENCE = [
   'no_ott_mapping',
   'broken_internal'
 ];
-const REASON_ORDER = ['members_nested', 'members_unresolved', 'shared_anchor', 'unplaced_members'];
+const REASON_ORDER = ['members_nested', 'members_unresolved', 'shared_anchor', 'unplaced_members', 'arms_mixed'];
 const INTEGRITIES = ['coherent', 'entangled_nested', 'entangled_unresolved', 'unplaced'];
 const PLACED_VIA = ['taxon', 'broken_core', 'type_family'];
 const COVERAGE_REASONS = [
@@ -237,16 +247,92 @@ function childRecord(result, parent, childId) {
   return record;
 }
 
-/** Status and evidence of an inner junction: its claim among the parent's children, then G2's taxa from outside. */
-function innerVerdict(skeleton, { parentId, claimFor, outsideFor }) {
+/**
+ * F1: the set of taxa that move the poster blames for a conflict (`chooseMoves`, given the taxa that already move
+ * `elsewhere`), and where the synth puts each of them (`moved`, null when no set or a tie leaves none).
+ */
+function resolveMoves(moves, elsewhere) {
+  if (!moves) return null;
+  const { chosen, rule } = chooseMoves(moves, elsewhere);
+  const moved = chosen && chosen.map((taxon) => ({ taxon, ...moves.placements.get(taxon) }));
+  return { ...moves, chosen, rule, moved };
+}
+
+/** The audit's record of a conflict's moves: every smallest set, the one blamed and the rule that settled a tie. */
+const movesRecord = ({ size, sets, chosen, rule }) => ({
+  size,
+  sets: sets.map((set) => [...set]),
+  chosen: chosen ? [...chosen] : null,
+  ...(rule ? { rule } : {})
+});
+
+/** The children below an arm of a split tree, skeleton or decorated. */
+const leavesOfArm = (arm) => (arm.childId ? [arm.childId] : arm.arms.flatMap(leavesOfArm));
+
+/** The child arms of a junction the synth nests in a sibling (`^`), in local order. */
+function nestedArmsOf(skeleton, { analysis, childIndex }) {
+  const nested = (id) => !analysis.unplaced.includes(id) && analysis.integrity.get(id)?.kind === 'entangled_nested';
+  return skeleton.arms
+    .filter((arm) => arm.childId && nested(arm.childId))
+    .map((arm) => arm.childId)
+    .sort((a, b) => childIndex.get(a) - childIndex.get(b));
+}
+
+/**
+ * F1: why the synth nests a child of a junction in a sibling, once the rejected groupings below it are gone: the
+ * fewest poster taxa below its arms that move, preferring in a tie those that move at a fork above (`context.above`).
+ * Null without a nested child. Once per junction of a plan.
+ */
+function nestingOf(skeleton, context) {
+  if (!context.nestings.has(skeleton.id)) {
+    const nesting = nestedArmsOf(skeleton, context).length
+      ? resolveMoves(context.explainNesting(context.parentId, skeleton.arms.map(leavesOfArm)), context.above)
+      : null;
+    context.nestings.set(skeleton.id, nesting);
+  }
+  return context.nestings.get(skeleton.id);
+}
+
+/**
+ * Status and evidence of an inner junction: its claim among the parent's children, then G2's taxa from outside. Taxa
+ * from outside the parent inside the grouping contradict it, unless a few taxa that move explain them (F1, `mixing`;
+ * a tie prefers those that move at the same fork or one above): then the claim decides and those taxa's arms are
+ * dashed. Beside it in a polytomy, they leave it unresolved. The studies stay: they are what the test among the
+ * parent's children found (`withinParent`). Of a junction without the rejected groupings below it.
+ */
+function innerVerdict(skeleton, context) {
+  const { parentId, claimFor, outsideFor } = context;
   const claim = claimFor(skeleton.clusterKey);
   if (!claim) throw new Error(`Nessuna verifica per lo snodo ${skeleton.id} di ${parentId}`);
-  // G2: taxa outside the parent inside the grouping contradict it; beside it in a polytomy, leave it unresolved.
-  // The studies stay: they are what the test among the parent's children found (`withinParent`).
   const outside = outsideFor(skeleton.clusterKey) ?? null;
-  const status = outside?.anchors.length ? 'contradicted' : outside ? 'unresolved_in_synth' : claim.status;
-  return { claim, status, evidence: claim.evidence, outside };
+  const elsewhere = new Set([...context.above, ...(nestingOf(skeleton, context)?.chosen ?? [])]);
+  const mixing = outside?.moves ? resolveMoves(outside.moves, elsewhere) : null;
+  const explained = Boolean(mixing?.moved);
+  const status =
+    outside?.anchors.length && !explained
+      ? 'contradicted'
+      : outside && !explained
+        ? 'unresolved_in_synth'
+        : claim.status;
+  return { claim, status, evidence: claim.evidence, outside, mixing };
 }
+
+/**
+ * The runtime record of the taxa that move, each once (the nesting's first), with the anchors behind each sister group
+ * for the audit.
+ */
+const movedRecords = (resolved, member) => {
+  const seen = new Set();
+  return resolved
+    .flatMap((moves) => moves?.moved ?? [])
+    .filter(({ taxon }) => !seen.has(taxon) && seen.add(taxon))
+    .map(({ taxon, synthSister, sisterAnchors }) => ({
+      taxon,
+      ...(member(taxon) ? { member: member(taxon) } : {}),
+      synthSister: [...synthSister],
+      sisterAnchors: [...sisterAnchors]
+    }));
+};
 
 /**
  * R1: the split tree without the inner groupings the studies reject (`isRejected`). Each one's arms take its place
@@ -263,7 +349,7 @@ function withoutRejected(skeleton, context) {
       continue;
     }
     const kept = withoutRejected(arm, context);
-    const { status, evidence } = innerVerdict(arm, context);
+    const { status, evidence } = innerVerdict(kept, context);
     if (!isRejected(status, evidence)) {
       arms.push(kept);
       continue;
@@ -285,13 +371,13 @@ function withoutRejected(skeleton, context) {
 }
 
 function decorateJunction(skeleton, context) {
-  const { parentNamed, analysis, rootStatus, rootEvidence, childIndex, nestedVia } = context;
+  const { parentNamed, analysis, rootStatus, rootEvidence, rootMixing, childIndex, isWithin } = context;
   const isRoot = skeleton.id === 'root';
   const arms = skeleton.arms.map((arm) => (arm.childId ? { childId: arm.childId } : decorateJunction(arm, context)));
   const byLocal = (a, b) => childIndex.get(a) - childIndex.get(b);
   const childArms = arms.filter((arm) => arm.childId).map((arm) => arm.childId);
   const integrityOf = (id) => (analysis.unplaced.includes(id) ? null : analysis.integrity.get(id));
-  const nestedMembers = childArms.filter((id) => integrityOf(id)?.kind === 'entangled_nested').sort(byLocal);
+  const nestedMembers = nestedArmsOf(skeleton, context);
   const unresolvedMembers = childArms.filter((id) => integrityOf(id)?.kind === 'entangled_unresolved').sort(byLocal);
   const unplacedMembers = isRoot ? [...analysis.unplaced].sort(byLocal) : [];
   const shared = childArms.some((id) => integrityOf(id)?.sharedAnchor);
@@ -304,38 +390,44 @@ function decorateJunction(skeleton, context) {
   let evidence;
   let outside = null;
   let claim = null;
+  let mixing;
   if (isRoot) {
     status = rootStatus;
     evidence = rootEvidence;
-  } else ({ status, evidence, outside, claim } = innerVerdict(skeleton, context));
+    mixing = rootMixing;
+  } else ({ status, evidence, outside, claim, mixing } = innerVerdict(skeleton, context));
   if (isRoot && parentNamed && status !== 'given') throw new Error(`Radice di ${context.parentId} con stato ${status}`);
+  // F1: a child nested in a sibling is explained by the fewest poster taxa below the arms that move; with none, or a
+  // tie no rule settles, the split itself is uncertain (`arms_mixed`). Taxa from outside mixed into the grouping may be
+  // explained too (`mixing`), by the same taxa or others.
+  const nesting = nestingOf(skeleton, context);
+  if (nesting && !nesting.moved) reasonSet.add('arms_mixed');
+  const leaves = arms.flatMap(leavesOfArm);
+  const memberOf = (taxon) => leaves.find((id) => isWithin(taxon, id));
+  const moved = movedRecords([nesting, mixing], memberOf);
+  const reasons = REASON_ORDER.filter((reason) => reasonSet.has(reason));
   const junction = {
     id: skeleton.id,
     leafIds: [...skeleton.leafIds],
     arms,
     status,
-    reasons: REASON_ORDER.filter((reason) => reasonSet.has(reason)),
+    reasons,
     nestedMembers,
     unresolvedMembers,
     unplacedMembers,
-    stroke: strokeOf(status, evidence),
+    stroke: strokeOf(status, evidence, reasons),
     shape: shapeOf(arms.length)
   };
-  if (nestedMembers.length) {
-    junction.nestedVia = nestedMembers.map((member) => {
-      const via = nestedVia.get(member);
-      return {
-        member,
-        siblings: [...via.siblings],
-        with: [...via.with],
-        outside: [...via.outside],
-        withAnchors: [...via.withAnchors],
-        outsideAnchors: [...via.outsideAnchors]
-      };
-    });
-  }
+  if (moved.length) junction.moved = moved;
+  // For the audit: every set of the smallest size that explains each conflict, the one blamed and the rule that
+  // settled a tie (`chooseMoves`).
+  const moves = [
+    ['nesting', nesting],
+    ['mixing', mixing]
+  ].filter(([, resolved]) => resolved);
+  if (moves.length) junction.moves = moves.map(([kind, resolved]) => ({ kind, ...movesRecord(resolved) }));
   if (outside) {
-    if (outside.mixedWith.length) junction.mixedWith = [...outside.mixedWith];
+    if (outside.mixedWith.length && !mixing?.moved) junction.mixedWith = [...outside.mixedWith];
     junction.outsideParent = { mrca: outside.mrca, anchors: [...outside.anchors], loose: [...outside.loose] };
     junction.withinParent = { status: claim.status };
   }
@@ -357,94 +449,144 @@ function walkJunctions(junction, visit, isRoot = true) {
 }
 
 /**
+ * The verdict of an anonymous clade, from the frontier test in its named context (`entry`), and with `mixing`, the
+ * taxa that move and explain the outsiders in its MRCA, resolved (F1).
+ */
+function cladeVerdictOf(branchId, entry, claims, mixing) {
+  const verdict = {
+    cladeId: branchId,
+    contextId: entry.contextId,
+    contextUnits: [...entry.contextUnits],
+    units: [...entry.units]
+  };
+  const { kind } = entry.verdict;
+  // F1: taxa from outside the context were the clade's only problem, and a few taxa that move explain them: what the
+  // context alone said decides, and those taxa's arms are dashed.
+  const explained = Boolean(entry.withinContext && mixing?.moved);
+  if (explained) {
+    const claim = entry.claimId ? claims.get(entry.claimId) : null;
+    verdict.status = claim ? claim.status : entry.withinContext;
+    if (claim) verdict.evidence = claim.evidence;
+  } else if (kind === 'cluster') {
+    const claim = claims.get(entry.claimId);
+    verdict.status = claim.status;
+    verdict.evidence = claim.evidence;
+  } else if (kind === 'contradicted') {
+    verdict.status = 'contradicted';
+    if (entry.alternatives.length) {
+      verdict.synthAlternatives = entry.alternatives.map((alternative) => {
+        const claim = claims.get(alternative.claimId);
+        return { units: [...alternative.units], status: claim.status, synthNodeIds: [...alternative.pathNodes] };
+      });
+    }
+  } else if (kind === 'untestable') {
+    verdict.status = 'untestable';
+    verdict.unplacedUnits = [...entry.verdict.unplacedUnits];
+  } else verdict.status = 'unresolved_in_synth';
+  if (entry.outside) {
+    if (entry.outside.mixedWith.length && !explained) verdict.mixedWith = [...entry.outside.mixedWith];
+    verdict.outsideContext = {
+      mrca: entry.outside.mrca,
+      anchors: [...entry.outside.anchors],
+      loose: [...entry.outside.loose]
+    };
+  }
+  if (mixing) verdict.moves = movesRecord(mixing);
+  // What the context alone said, before the taxa outside it contradicted the clade.
+  if (entry.withinContext) {
+    const claim = entry.claimId ? claims.get(entry.claimId) : null;
+    verdict.withinContext = claim
+      ? { kind: entry.withinContext, status: claim.status, evidence: claim.evidence }
+      : { kind: entry.withinContext };
+  }
+  return orderKeys(verdict, [
+    'cladeId',
+    'contextId',
+    'contextUnits',
+    'units',
+    'status',
+    'unplacedUnits',
+    'synthAlternatives',
+    'mixedWith',
+    'outsideContext',
+    'withinContext',
+    'moves',
+    'evidence'
+  ]);
+}
+
+/**
  * Every parent's plan and every anonymous clade's verdict with all their detail: the source trees, witnesses and
  * synth nodes of each grouping, the anchors of each child. The audit keeps them whole; the runtime file slims them.
+ * F1: top-down, so that a tie between taxa that move may prefer those that already move at a fork above (a junction of
+ * an enclosing plan whose children hold the parent); an anonymous clade's verdict follows the nesting at its own root,
+ * whose taxa the outsiders' explanation may prefer too.
  */
 export function buildPlans(result) {
   const { tree, claims, cladeVerdicts } = result;
+  const depthOf = (id) => {
+    let depth = 0;
+    for (let current = tree.parentOf.get(id); current != null; current = tree.parentOf.get(current)) depth++;
+    return depth;
+  };
+  const multi = new Set(tree.multiChildParents);
+  const order = sortedUnique([...tree.multiChildParents, ...tree.branchIds]).sort(
+    (a, b) => depthOf(a) - depthOf(b) || compareCodeUnits(a, b)
+  );
+  // The taxa that move at each junction drawn so far, by the children below it.
+  const movedAt = [];
+  const movedAbove = (id) =>
+    new Set(
+      movedAt.filter(({ leafIds }) => leafIds.some((leafId) => tree.isWithin(id, leafId))).flatMap(({ taxa }) => taxa)
+    );
   const clades = {};
-  for (const branchId of tree.branchIds) {
-    const entry = cladeVerdicts.get(branchId);
-    const verdict = {
-      cladeId: branchId,
-      contextId: entry.contextId,
-      contextUnits: [...entry.contextUnits],
-      units: [...entry.units]
-    };
-    const { kind } = entry.verdict;
-    if (kind === 'cluster') {
-      const claim = claims.get(entry.claimId);
-      verdict.status = claim.status;
-      verdict.evidence = claim.evidence;
-    } else if (kind === 'contradicted') {
-      verdict.status = 'contradicted';
-      if (entry.alternatives.length) {
-        verdict.synthAlternatives = entry.alternatives.map((alternative) => {
-          const claim = claims.get(alternative.claimId);
-          return { units: [...alternative.units], status: claim.status, synthNodeIds: [...alternative.pathNodes] };
-        });
-      }
-    } else if (kind === 'untestable') {
-      verdict.status = 'untestable';
-      verdict.unplacedUnits = [...entry.verdict.unplacedUnits];
-    } else verdict.status = 'unresolved_in_synth';
-    if (entry.outside) {
-      if (entry.outside.mixedWith.length) verdict.mixedWith = [...entry.outside.mixedWith];
-      verdict.outsideContext = {
-        mrca: entry.outside.mrca,
-        anchors: [...entry.outside.anchors],
-        loose: [...entry.outside.loose]
-      };
-    }
-    // What the context alone said, before the taxa outside it contradicted the clade.
-    if (entry.withinContext) {
-      const claim = entry.claimId ? claims.get(entry.claimId) : null;
-      verdict.withinContext = claim
-        ? { kind: entry.withinContext, status: claim.status, evidence: claim.evidence }
-        : { kind: entry.withinContext };
-    }
-    clades[branchId] = orderKeys(verdict, [
-      'cladeId',
-      'contextId',
-      'contextUnits',
-      'units',
-      'status',
-      'unplacedUnits',
-      'synthAlternatives',
-      'mixedWith',
-      'outsideContext',
-      'withinContext',
-      'evidence'
-    ]);
-  }
-
   const parents = {};
-  for (const parentId of tree.multiChildParents) {
-    const parent = result.parents.get(parentId);
-    const node = tree.nodeById.get(parentId);
+  for (const id of order) {
+    const node = tree.nodeById.get(id);
     const named = node.kind !== 'branch';
-    const childIndex = new Map(parent.U.map((id, index) => [id, index]));
+    const above = movedAbove(id);
+    let context = null;
+    let shaped = null;
+    if (multi.has(id)) {
+      const parent = result.parents.get(id);
+      context = {
+        parentId: id,
+        parentNamed: named,
+        analysis: parent.analysis,
+        childIndex: new Map(parent.U.map((childId, index) => [childId, index])),
+        claimFor: (key) => claims.get(`children|${id}|${key}`),
+        outsideFor: (key) => parent.outside.get(key),
+        explainNesting: result.explainNesting,
+        isWithin: tree.isWithin,
+        above,
+        nestings: new Map()
+      };
+      shaped = withoutRejected(parent.skeleton, context);
+    }
+    if (!named) {
+      const entry = cladeVerdicts.get(id);
+      const rootNesting = shaped ? nestingOf(shaped, context) : null;
+      const elsewhere = new Set([...above, ...(rootNesting?.chosen ?? [])]);
+      const mixing = entry.outside?.moves ? resolveMoves(entry.outside.moves, elsewhere) : null;
+      clades[id] = cladeVerdictOf(id, entry, claims, mixing);
+      if (context) context.rootMixing = mixing;
+    }
+    if (!shaped) continue;
+    const parent = result.parents.get(id);
+    context.rootStatus = named ? 'given' : clades[id].status;
+    context.rootEvidence = named ? undefined : clades[id].evidence;
+    const root = decorateJunction(shaped, context);
+    walkJunctions(root, (junction) => {
+      if (junction.moved) movedAt.push({ leafIds: junction.leafIds, taxa: junction.moved.map(({ taxon }) => taxon) });
+    });
     const children = {};
     for (const childId of parent.U) children[childId] = childRecord(result, parent, childId);
-    const clade = clades[parentId];
-    const context = {
-      parentId,
-      parentNamed: named,
-      analysis: parent.analysis,
-      childIndex,
-      claimFor: (key) => claims.get(`children|${parentId}|${key}`),
-      outsideFor: (key) => parent.outside.get(key),
-      nestedVia: parent.nestedVia,
-      rootStatus: named ? 'given' : clade.status,
-      rootEvidence: named ? undefined : clade.evidence
-    };
-    const root = decorateJunction(withoutRejected(parent.skeleton, context), context);
-    parents[parentId] = {
-      parentId,
+    parents[id] = {
+      parentId: id,
       parentName: node.canonicalName ?? null,
       parentKind: node.kind,
       childIds: [...parent.U],
-      overridePlacementIds: parent.U.map((id) => tree.placementOfChild.get(id))
+      overridePlacementIds: parent.U.map((childId) => tree.placementOfChild.get(childId))
         .filter((placement) => placement?.status === 'local_override')
         .map((placement) => placement.id)
         .sort(compareCodeUnits),
@@ -452,7 +594,11 @@ export function buildPlans(result) {
       root
     };
   }
-  return { parents, clades };
+  // In the order the files have always had: the clades as the seed lists them, the parents by id.
+  return {
+    parents: Object.fromEntries(tree.multiChildParents.map((id) => [id, parents[id]])),
+    clades: Object.fromEntries(tree.branchIds.map((id) => [id, clades[id]]))
+  };
 }
 
 /**
@@ -466,14 +612,43 @@ const slimEvidence = (evidence) => ({
   ...(evidence.mixedStudies?.length ? { mixedStudies: [...evidence.mixedStudies] } : {})
 });
 
-/** The runtime record of a rejected grouping: its arms and its distinct studies. */
-const slimDissolved = (entry) => ({
-  id: entry.id,
-  arms: entry.arms.map((ids) => [...ids]),
-  supportingStudies: [...entry.evidence.supportingStudies],
-  contestingStudies: [...entry.evidence.contestingStudies],
-  ...(entry.evidence.mixedStudies?.length ? { mixedStudies: [...entry.evidence.mixedStudies] } : {})
-});
+/**
+ * The clade that every study against a grouping draws instead, when they share one: a witness (its poster taxa, as the
+ * witness lists them) in a tree of each contesting study, which holds some of the grouping's `members` and leaves out
+ * others; the studies with results both ways count on neither side. Null when they draw different ones, or several
+ * alike, or none the poster can name (without the second tier a witness lists nothing): then they agree on no
+ * alternative.
+ */
+function sharedAlternative(evidence, members) {
+  const contesting = new Set(evidence.contestingStudies);
+  const separates = (inside) =>
+    inside.length >= 2 && members.some((id) => inside.includes(id)) && members.some((id) => !inside.includes(id));
+  const byStudy = new Map();
+  for (const { tree, inside = [] } of evidence.contestingTrees ?? []) {
+    const study = tree.split('@')[0];
+    if (!contesting.has(study) || !separates(inside)) continue;
+    const witnesses = byStudy.get(study) ?? new Map();
+    witnesses.set([...inside].sort(compareCodeUnits).join('|'), inside);
+    byStudy.set(study, witnesses);
+  }
+  if (!contesting.size || byStudy.size !== contesting.size) return null;
+  const [first, ...rest] = [...byStudy.values()];
+  const shared = [...first.keys()].filter((key) => rest.every((witnesses) => witnesses.has(key)));
+  return shared.length === 1 ? first.get(shared[0]) : null;
+}
+
+/** The runtime record of a rejected grouping: its arms, its distinct studies and what those against it draw instead. */
+const slimDissolved = (entry) => {
+  const alternative = sharedAlternative(entry.evidence, entry.arms.flat());
+  return {
+    id: entry.id,
+    arms: entry.arms.map((ids) => [...ids]),
+    supportingStudies: [...entry.evidence.supportingStudies],
+    contestingStudies: [...entry.evidence.contestingStudies],
+    ...(entry.evidence.mixedStudies?.length ? { mixedStudies: [...entry.evidence.mixedStudies] } : {}),
+    ...(alternative ? { alternative: [...alternative] } : {})
+  };
+};
 
 export function slimJunction(junction) {
   const out = {
@@ -487,12 +662,11 @@ export function slimJunction(junction) {
     unresolvedMembers: [...junction.unresolvedMembers],
     unplacedMembers: [...junction.unplacedMembers]
   };
-  if (junction.nestedVia) {
-    out.nestedVia = junction.nestedVia.map((via) => ({
-      member: via.member,
-      siblings: [...via.siblings],
-      with: [...via.with],
-      outside: [...via.outside]
+  if (junction.moved) {
+    out.moved = junction.moved.map(({ taxon, member, synthSister }) => ({
+      taxon,
+      ...(member ? { member } : {}),
+      synthSister: [...synthSister]
     }));
   }
   if (junction.mixedWith) out.mixedWith = [...junction.mixedWith];
@@ -527,26 +701,17 @@ export function slimClade(verdict) {
 }
 
 /**
- * R2: every poster taxon whose placement Open Tree disagrees with, from each plan's nested members (`nestedVia`). The
- * nesting does not dash the fork, whose stroke follows its evidence: the incoming arm of each taxon that crosses does
- * (`with`: it groups with the member's siblings; `outside`: it sits outside them and the rest of the member). A nested
- * member that names no such taxon leaves its own placement uncertain. By taxon id, sorted; each list in plan order.
+ * F1: every poster taxon that moves (`moved` of each plan's junctions), with where the synth puts it. The fork keeps
+ * the stroke of its evidence: the taxon's incoming arm is dashed instead. By taxon id, sorted; each list in plan order.
  */
 export function uncertainPlacementsOf(parents) {
   const byTaxon = new Map();
-  const add = (taxonId, placement) => {
-    const list = byTaxon.get(taxonId) ?? [];
-    list.push(placement);
-    byTaxon.set(taxonId, list);
-  };
   for (const parentId of Object.keys(parents).sort(compareCodeUnits)) {
     walkJunctions(parents[parentId].root, (junction) => {
-      for (const via of junction.nestedVia ?? []) {
-        const base = { parentId, junctionRef: junction.id };
-        const tail = { member: via.member, siblings: [...via.siblings] };
-        for (const taxonId of via.with) add(taxonId, { ...base, kind: 'with', ...tail });
-        for (const taxonId of via.outside) add(taxonId, { ...base, kind: 'outside', ...tail });
-        if (!via.with.length && !via.outside.length) add(via.member, { ...base, kind: 'with', ...tail });
+      for (const { taxon, member, synthSister } of junction.moved ?? []) {
+        const list = byTaxon.get(taxon) ?? [];
+        list.push({ parentId, junctionRef: junction.id, ...(member ? { member } : {}), synthSister: [...synthSister] });
+        byTaxon.set(taxon, list);
       }
     });
   }
@@ -943,12 +1108,16 @@ const junctionSchema = z.lazy(() =>
       status: junctionStatus,
       stroke: z.enum(['solid', 'dashed']),
       shape: z.enum(['fork', 'rake']),
-      reasons: z.array(z.enum(['members_nested', 'members_unresolved', 'shared_anchor', 'unplaced_members'])),
+      reasons: z.array(z.enum(REASON_ORDER)),
       nestedMembers: idList,
       unresolvedMembers: idList,
       unplacedMembers: idList,
-      nestedVia: z
-        .array(z.object({ member: z.string().min(1), siblings: idList.min(1), with: idList, outside: idList }).strict())
+      moved: z
+        .array(
+          z
+            .object({ taxon: z.string().min(1), member: z.string().min(1).optional(), synthSister: idList.min(1) })
+            .strict()
+        )
         .min(1)
         .optional(),
       mixedWith: idList.min(1).optional(),
@@ -960,7 +1129,8 @@ const junctionSchema = z.lazy(() =>
               arms: z.array(idList.min(1)).min(2),
               supportingStudies: idList,
               contestingStudies: idList,
-              mixedStudies: idList.min(1).optional()
+              mixedStudies: idList.min(1).optional(),
+              alternative: idList.min(2).optional()
             })
             .strict()
         )
@@ -982,9 +1152,8 @@ const uncertainPlacementSchema = z
   .object({
     parentId: z.string().min(1),
     junctionRef: z.string().regex(/^(root|j[0-9a-f]{8})$/),
-    kind: z.enum(['with', 'outside']),
-    member: z.string().min(1),
-    siblings: idList.min(1)
+    member: z.string().min(1).optional(),
+    synthSister: idList.min(1)
   })
   .strict();
 const count = z.number().int().nonnegative();
@@ -1091,8 +1260,6 @@ const same = (a, b) => canonicalJson(a) === canonicalJson(b);
 const sortedIds = (ids) => [...ids].sort(compareCodeUnits);
 /** The children below a runtime junction. */
 const leavesOf = (junction) => junction.arms.flatMap((arm) => (arm.childId ? [arm.childId] : leavesOf(arm)));
-/** A runtime junction and every junction below it. */
-const junctionsIn = (junction) => [junction, ...junction.arms.flatMap((arm) => (arm.childId ? [] : junctionsIn(arm)))];
 
 /**
  * Validates a runtime file: zod schema plus the numbered self-consistency checks below, against the local tree it
@@ -1169,7 +1336,8 @@ export function validateRuntime(file, tree) {
         problems.push(`${where}: nestedMembers diversi dai figli annidati`);
       if (!same(sortedIds(junction.unresolvedMembers), sortedIds(marked('entangled_unresolved'))))
         problems.push(`${where}: unresolvedMembers diversi dai figli irrisolti`);
-      if (junction.stroke !== strokeOf(junction.status, junction.evidence)) problems.push(`${where}: tratto errato`);
+      if (junction.stroke !== strokeOf(junction.status, junction.evidence, junction.reasons))
+        problems.push(`${where}: tratto errato`);
       // R1: no grouping the studies reject is drawn; the junction that received one's arms names it and claims no
       // order among them (a rake: the absorbed grouping had two arms or more, in place of one).
       if (!isRoot && isRejected(junction.status, junction.evidence))
@@ -1195,24 +1363,33 @@ export function validateRuntime(file, tree) {
           )
         )
           problems.push(`${where}: ${entry.id} dissolto con uno studio misto fra quelli a favore o contro`);
+        // What those against it draw instead holds some of its children and leaves out others.
+        const alternative = entry.alternative ?? [];
+        if (alternative.some((id) => !tree.nodeById.has(id)))
+          problems.push(`${where}: ${entry.id} con un’alternativa che nomina taxa sconosciuti`);
+        if (
+          entry.alternative &&
+          (!ids.some((id) => alternative.includes(id)) || ids.every((id) => alternative.includes(id)))
+        )
+          problems.push(`${where}: ${entry.id} con un’alternativa che non ne separa i figli`);
       }
       if (junction.dissolved && junction.shape !== 'rake')
         problems.push(`${where}: assorbe raggruppamenti ma non è un pettine`);
-      // nestedVia: one entry per nested member, naming taxa below it and siblings among the children.
-      const via = junction.nestedVia ?? [];
-      if (
-        !same(
-          via.map((entry) => entry.member),
-          junction.nestedMembers
-        )
-      )
-        problems.push(`${where}: nestedVia non segue nestedMembers`);
-      for (const entry of via) {
-        if (entry.siblings.some((id) => id === entry.member || !record.children[id]))
-          problems.push(`${where}: nestedVia di ${entry.member} con fratelli che non sono figli`);
-        const named = [...entry.with, ...entry.outside];
-        if (named.some((id) => id === entry.member || !tree.isWithin(id, entry.member)))
-          problems.push(`${where}: nestedVia di ${entry.member} nomina taxa che non gli appartengono`);
+      // F1: a nested child is explained by taxa that move below the arms, or the split is uncertain (`arms_mixed`);
+      // a taxon that moves lies in the child it names, or outside the parent when it names none.
+      const mixedArms = junction.reasons.includes('arms_mixed');
+      if (mixedArms && !junction.nestedMembers.length) problems.push(`${where}: arms_mixed senza figli annidati`);
+      const movedBelow = (junction.moved ?? []).filter((entry) => entry.member);
+      if (junction.nestedMembers.length && mixedArms === movedBelow.length > 0)
+        problems.push(`${where}: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi`);
+      for (const entry of junction.moved ?? []) {
+        if (!tree.nodeById.has(entry.taxon)) problems.push(`${where}: ${entry.taxon} si sposta ma è sconosciuto`);
+        else if (entry.member ? !own.has(entry.member) || !tree.isWithin(entry.taxon, entry.member) : false)
+          problems.push(`${where}: ${entry.taxon} non sta in ${entry.member}, figlio dello snodo`);
+        else if (!entry.member && (tree.isWithin(entry.taxon, parentId) || tree.isWithin(parentId, entry.taxon)))
+          problems.push(`${where}: ${entry.taxon} si sposta da fuori ma sta nel genitore`);
+        if (entry.synthSister.some((id) => id === entry.taxon || !tree.nodeById.has(id)))
+          problems.push(`${where}: synthSister di ${entry.taxon} errato`);
       }
       // Taxa from outside the parent: an inner junction is contradicted exactly when it has them (its children always
       // form a cluster of the synth among themselves); the root of an anonymous clade has them in `clades`.
@@ -1243,21 +1420,9 @@ export function validateRuntime(file, tree) {
     visit(record.root, true);
     if (!same(sortedIds(seen), sortedIds(record.childIds))) problems.push(`${parentId}: i bracci non coprono childIds`);
   }
-  // R2: the uncertain placements are those of the plans' nested members, each naming the member itself or a taxon
-  // below it, and a junction of the plan that holds the member as an arm.
+  // F1: the uncertain placements are the plans' taxa that move.
   if (!same(file.uncertainPlacements, uncertainPlacementsOf(file.parents)))
-    problems.push('uncertainPlacements non coincide con i nestedVia dei piani');
-  for (const [taxonId, list] of Object.entries(file.uncertainPlacements)) {
-    if (!tree.nodeById.has(taxonId)) problems.push(`uncertainPlacements: ${taxonId} sconosciuto`);
-    for (const placement of list) {
-      if (!tree.isWithin(taxonId, placement.member))
-        problems.push(`uncertainPlacements: ${taxonId} non sta in ${placement.member}`);
-      const plan = file.parents[placement.parentId];
-      const junction = plan && junctionsIn(plan.root).find((item) => item.id === placement.junctionRef);
-      if (!junction?.arms.some((arm) => arm.childId === placement.member))
-        problems.push(`uncertainPlacements: ${taxonId} rimanda a uno snodo senza ${placement.member}`);
-    }
-  }
+    problems.push('uncertainPlacements non coincide con i taxa che si spostano nei piani');
   // 5. every study key is cited
   for (const studyId of Object.keys(file.studies))
     if (!cited.has(studyId)) problems.push(`studies: ${studyId} non è citato`);
@@ -1321,10 +1486,14 @@ export function coverageProblems(parentId, entry, tree) {
       problems.push(`${where}: ${entry.reason ?? entry.status} richiede represented + figli non abbinati < total`);
     if (entry.reason === 'unmatched_children' && !(represented < total && couldComplete))
       problems.push(`${where}: unmatched_children richiede che i figli non abbinati possano completare il conto`);
+    // F2: of mixed ranks, only the units of the principal rank are examples, so there may be fewer.
     const missing = total - represented;
     const examples = entry.missingExamples?.length ?? 0;
-    if (examples !== Math.min(MISSING_EXAMPLES, missing))
-      problems.push(`${where}: missingExamples devono essere min(${MISSING_EXAMPLES}, total − represented)`);
+    const most = Math.min(MISSING_EXAMPLES, missing);
+    if (entry.ranks ? examples > most : examples !== most)
+      problems.push(
+        `${where}: missingExamples devono essere ${entry.ranks ? 'al più ' : ''}min(${MISSING_EXAMPLES}, total − represented)`
+      );
     const ranks = entry.ranks ?? { [entry.childRank]: total };
     const counts = Object.values(ranks);
     if (counts.reduce((sum, n) => sum + n, 0) !== total) problems.push(`${where}: ranks non somma a total`);
@@ -1375,8 +1544,19 @@ export function validateAudit(audit, runtime) {
       for (const core of child.cores ?? [])
         if (!(core.share > 0.5 && core.share <= 1)) problems.push(`audit: ${parentId}/${childId} quota ${core.share}`);
     walkJunctions(full.root, (junction) => {
-      if (junction.stroke !== strokeOf(junction.status, junction.evidence))
+      if (junction.stroke !== strokeOf(junction.status, junction.evidence, junction.reasons))
         problems.push(`audit: ${parentId}/${junction.id} tratto errato`);
+      // F1: every smallest set is on record; the one blamed is one of them, by a named rule when there were several,
+      // and its taxa are those that move there.
+      for (const moves of junction.moves ?? []) {
+        const where = `audit: ${parentId}/${junction.id} (${moves.kind})`;
+        if (moves.chosen && !moves.sets.some((set) => same(set, moves.chosen)))
+          problems.push(`${where}: l’insieme scelto non è tra quelli minimi`);
+        if (Boolean(moves.rule) !== Boolean(moves.chosen && moves.sets.length > 1))
+          problems.push(`${where}: un pareggio deciso senza regola, o una regola senza pareggio`);
+        const taxa = new Set((junction.moved ?? []).map(({ taxon }) => taxon));
+        if (moves.chosen?.some((taxon) => !taxa.has(taxon))) problems.push(`${where}: taxa scelti che non si spostano`);
+      }
     });
     if (record.parentKind === 'branch' && !same(full.root.evidence ?? null, audit.clades?.[parentId]?.evidence ?? null))
       problems.push(`audit: ${parentId}: evidenze della radice diverse da quelle del clade`);

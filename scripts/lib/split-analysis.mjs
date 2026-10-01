@@ -375,65 +375,143 @@ export function outsideAnchors(gIndex, analysis, units, anchorLabels, ownersOf, 
 }
 
 /**
- * Which anchors of a nested unit make it inseparable from the siblings it holds in the restriction R
- * (`entangledWith`). The unit's core is its largest clade of R (most of its anchors, then first in pre-order) that holds
- * none of those siblings' anchors; its other anchors cross. A crossing anchor inside the MRCA of the siblings and the
- * core groups `with` the siblings (Dilleniales with Gunnerales; Santalales and Caryophyllales with the superrosids);
- * one outside it sits `outside` both (Vitales beside Saxifragales and the other rosids, Bruniales beside Asterales and
- * the other campanulids, Pinales beside Gnetales and the other conifers). Without such a clade nothing is named.
- * Returns `{siblings, with: label[], outside: label[]}`.
+ * F1: the fewest poster taxa whose placement explains why some groups are not clades of Γ (`moves`, "rogue" taxa).
+ * `groups` are anchor sets that must each be a clade among the anchors that remain (the arms of a fork the synth
+ * nests, or one clade); `foreign` anchors, of taxa from outside, must stay out of every group's MRCA (a clade the synth
+ * mixes with them). `candidates` are poster taxa, `{id, labels, depth, group}`: their anchors, how far below the arm or
+ * clade they sit (its children are 0), and the index of the group they belong to (null for a taxon from outside).
+ * Removing a set takes its anchors away. It explains the conflict when every group keeps some anchors and is a clade
+ * that holds no other remaining anchor, and when no group loses more than two thirds of its anchors: a taxon of the
+ * group moves, not the group itself (removing all of the superasterids but Berberidopsidales would also leave clades).
+ * Below that margin anchor counts follow how densely the poster samples a taxon, so they rank nothing: Asparagales (23
+ * of 44 anchors) and the commelinids (21) are alike. Sets of 1, then 2, up to `maxSize` disjoint candidates are tried,
+ * and every set of the smallest size that works is returned: several are a tie, which `chooseMoves` may settle.
+ * Returns `{size, sets: id[][], scattered: id[]}` (ids in candidate order; `scattered`: the taxa of those sets that the
+ * synth does not keep together among the context's anchors), or null when no set of at most `maxSize` works.
  */
-export function crossingAnchors(analysis, id) {
-  const R = analysis.restricted;
-  const info = analysis.integrity.get(id);
-  const siblings = [...(info?.entangledWith ?? [])];
-  const mine = new Set(analysis.effective.get(id) ?? []);
-  const theirs = new Set(siblings.flatMap((other) => analysis.effective.get(other) ?? []));
-  const counts = new Map();
-  for (const node of R.bottomUp) {
-    let own = mine.has(node.label) ? 1 : 0;
-    let foreign = theirs.has(node.label);
-    for (const child of R.childrenOf.get(node)) {
-      own += counts.get(child).own;
-      foreign ||= counts.get(child).foreign;
-    }
-    counts.set(node, { own, foreign });
+export function minimalMoves(gIndex, { groups, foreign = [], candidates, maxSize = 3 }) {
+  // Pre-order intervals of Γ: a node holds a label when the label's index lies within the node's interval.
+  const enter = new Map(gIndex.preorder.map((node, index) => [node, index]));
+  const exit = new Map();
+  for (let index = gIndex.preorder.length - 1; index >= 0; index--) {
+    const node = gIndex.preorder[index];
+    exit.set(node, Math.max(index, ...node.children.map((child) => exit.get(child))));
   }
-  let core = null;
-  for (const node of R.preorder) {
-    const here = counts.get(node);
-    if (!here.foreign && here.own > (core ? counts.get(core).own : 0)) core = node;
-  }
-  const empty = { siblings, with: [], outside: [] };
-  if (!core) return empty;
-  const below = (node) => {
-    const out = new Set();
-    const stack = [node];
-    while (stack.length) {
-      const current = stack.pop();
-      out.add(current.label);
-      stack.push(...R.childrenOf.get(current));
+  const indexOf = (label) => {
+    const node = gIndex.byLabel.get(label);
+    if (!node) throw new Error(`minimalMoves: ${label} non è nell’albero indotto globale`);
+    return enter.get(node);
+  };
+  const groupIndices = groups.map((labels) => [...new Set(labels)].map(indexOf));
+  const foreignIndices = [...new Set(foreign)].map(indexOf);
+  // The MRCA of nodes in pre-order: the LCA of the first and the last.
+  const span = (indices) => {
+    let low = Infinity;
+    let high = -Infinity;
+    for (const index of indices) {
+      if (index < low) low = index;
+      if (index > high) high = index;
     }
-    return out;
+    const top = gIndex.lca(gIndex.preorder[low], gIndex.preorder[high]);
+    return [enter.get(top), exit.get(top)];
   };
-  const inCore = below(core);
-  const crossing = [...mine].filter((label) => !inCore.has(label));
-  // MRCA of the siblings' anchors and the core: the lowest ancestor of the core holding every sibling anchor.
-  const parent = new Map();
-  for (const node of R.preorder) for (const child of R.childrenOf.get(node)) parent.set(child, node);
-  const ancestorsOf = (node) => {
-    const out = new Set();
-    for (let current = node; current; current = parent.get(current)) out.add(current);
-    return out;
+  const works = (removed) => {
+    const kept = groupIndices.map((indices) => indices.filter((index) => !removed.has(index)));
+    if (kept.some((indices, g) => !indices.length || groupIndices[g].length - indices.length > 2 * indices.length))
+      return false;
+    const others = foreignIndices.filter((index) => !removed.has(index));
+    return kept.every((indices, g) => {
+      const [low, high] = span(indices);
+      const inside = (index) => index >= low && index <= high;
+      return !others.some(inside) && kept.every((other, h) => h === g || !other.some(inside));
+    });
   };
-  const theirNodes = R.preorder.filter((node) => theirs.has(node.label)).map(ancestorsOf);
-  let top = core;
-  while (top && !theirNodes.every((ancestors) => ancestors.has(top))) top = parent.get(top);
-  const joint = top ? below(top) : null;
-  const sorted = (labels) => [...labels].sort(compareCodeUnits);
-  return {
-    siblings,
-    with: sorted(crossing.filter((label) => joint?.has(label))),
-    outside: sorted(crossing.filter((label) => !joint?.has(label)))
+  // Candidates with the same anchors are one move: the highest stands for them.
+  const byLabels = new Map();
+  for (const candidate of candidates) {
+    const labels = [...new Set(candidate.labels)].sort(compareCodeUnits);
+    if (!labels.length) continue;
+    const key = labels.join('|');
+    const seen = byLabels.get(key);
+    if (!seen || candidate.depth < seen.depth) byLabels.set(key, { ...candidate, indices: labels.map(indexOf) });
+  }
+  const order = new Map(candidates.map((candidate, index) => [candidate.id, index]));
+  const context = [...new Set([...groupIndices.flat(), ...foreignIndices])];
+  // Whether the synth keeps a candidate together among the context's anchors: its MRCA holds none of the others.
+  const scattered = (candidate) => {
+    const own = new Set(candidate.indices);
+    const [low, high] = span(candidate.indices);
+    return context.some((index) => !own.has(index) && index >= low && index <= high);
   };
+  const pool = [...byLabels.values()]
+    .sort((a, b) => order.get(a.id) - order.get(b.id))
+    .map((candidate) => ({ ...candidate, scattered: scattered(candidate) }));
+  const overlaps = (a, b) => a.indices.some((index) => b.indices.includes(index));
+  for (let size = 1; size <= maxSize; size++) {
+    const found = [];
+    const visit = (start, chosen) => {
+      if (chosen.length === size) {
+        if (works(new Set(chosen.flatMap((candidate) => candidate.indices)))) found.push([...chosen]);
+        return;
+      }
+      for (let k = start; k < pool.length; k++) {
+        if (chosen.some((candidate) => overlaps(candidate, pool[k]))) continue;
+        chosen.push(pool[k]);
+        visit(k + 1, chosen);
+        chosen.pop();
+      }
+    };
+    visit(0, []);
+    if (!found.length) continue;
+    const sets = found.map((set) => set.map((candidate) => candidate.id));
+    const inSets = new Set(sets.flat());
+    const split = pool.filter((candidate) => candidate.scattered && inSets.has(candidate.id));
+    return { size, sets, scattered: split.map((candidate) => candidate.id) };
+  }
+  return null;
+}
+
+/**
+ * F1: which of the smallest sets that explain a conflict (`minimalMoves`) the poster blames. One set is blamed alone.
+ * Several are a tie, which two rules may settle, in this order, each named in `rule` so that the generator reports it:
+ * - `kept_together`: the sets with the fewest taxa the synth scatters, since a taxon it splits moves as several
+ *   (the nitrogen-fixing clade: Fagales beside Fabales, not the poster's group of Cucurbitales and Fagales);
+ * - `moves_elsewhere`: the sets with the most taxa that already move (`elsewhere`), at the same fork for another
+ *   reason or at a fork that holds it, so one move explains both (Fagales at #0202 as at the nitrogen-fixing clade,
+ *   Huerteales for the outsiders of #0257 as for its nesting).
+ * A tie they leave explains nothing: `chosen` is null, and every set stays on record.
+ * Returns `{chosen: id[]|null, rule: 'kept_together'|'moves_elsewhere'|null}`.
+ */
+export function chooseMoves({ sets, scattered = [] }, elsewhere = new Set()) {
+  if (sets.length <= 1) return { chosen: sets[0] ?? null, rule: null };
+  const lowest = (pool, score) => {
+    const best = Math.min(...pool.map(score));
+    return pool.filter((set) => score(set) === best);
+  };
+  const together = lowest(sets, (set) => set.filter((id) => scattered.includes(id)).length);
+  if (together.length === 1) return { chosen: together[0], rule: 'kept_together' };
+  const known = (set) => set.filter((id) => elsewhere.has(id)).length;
+  const moving = lowest(together, (set) => -known(set));
+  if (moving.length === 1 && known(moving[0]) > 0) return { chosen: moving[0], rule: 'moves_elsewhere' };
+  return { chosen: null, rule: null };
+}
+
+/**
+ * Where the synth puts a taxon among the anchors of a context (`context`, the taxon's own `mine` among them): beside
+ * the anchors of its sister group, the other context anchors below the lowest ancestor of its MRCA that holds some.
+ * When the taxon is not a clade of the context (Open Tree mixes the members of the COM clade with Sapindales,
+ * Huerteales, Brassicales and Malvales), that is its MRCA itself: the anchors it is mixed with. Returns labels, sorted.
+ */
+export function sisterAnchors(gIndex, context, mine) {
+  const own = new Set(mine);
+  const nodes = [...own].map((label) => gIndex.byLabel.get(label)).filter(Boolean);
+  if (!nodes.length) return [];
+  let top = nodes[0];
+  for (const node of nodes) top = gIndex.lca(top, node);
+  const others = [...new Set(context)].filter((label) => !own.has(label) && gIndex.byLabel.has(label));
+  for (let current = top; current; current = gIndex.parent.get(current)) {
+    const below = others.filter((label) => gIndex.isAncestor(current, gIndex.byLabel.get(label)));
+    if (below.length) return below.sort(compareCodeUnits);
+  }
+  return [];
 }

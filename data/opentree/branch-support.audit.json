@@ -2,11 +2,11 @@
   "schemaVersion": 2,
   "kind": "phylla-branch-support-audit",
   "generator": "scripts/review-branch-support.mjs",
-  "algorithmVersion": "phylla-branch-support-7",
+  "algorithmVersion": "phylla-branch-support-8",
   "policy": {
-    "id": "unit-majority-6+coverage-4",
+    "id": "unit-majority-7+coverage-5",
     "tier2": "on",
-    "sha256": "cdd05e83e03fbd3c9af7670eb2bcad2a61c04f16c926005edce4e5cdd1af74ad"
+    "sha256": "391c4378c5b6f0072e892975fc3749013456f096f4c528be940a493aaffcc83b"
   },
   "provider": {
     "name": "Open Tree of Life",
@@ -33,7 +33,7 @@
     "syntheticTreeMetadataHash": "14266aa18503c408442c7cc8cdc62b4844c69df9c7abb5dcf4d6a49a0f1d6c73",
     "taxonomyMetadataHash": "84168258f67cee6531d79421e65f9ca35f9f13963ac2d9f8c4aa8f79d290c048"
   },
-  "runtimeContentSha256": "87ec23bcb122df093dd63c492b3daff20694e573072de7f69fbbbdd7e65754d0",
+  "runtimeContentSha256": "ef8f415862dbdbbb85a77f8b1f1c53050cfdae5c9af9f5d19d05b1edf650824f",
   "warnings": [],
   "mappings": [
     {
@@ -8093,22 +8093,42 @@
             "unplacedMembers": [],
             "stroke": "solid",
             "shape": "fork",
-            "nestedVia": [
+            "moved": [
               {
+                "taxon": "legacy-0016",
                 "member": "legacy-0015",
-                "siblings": [
+                "synthSister": [
+                  "legacy-0020",
+                  "legacy-0023",
                   "legacy-0031"
                 ],
-                "with": [],
-                "outside": [
-                  "legacy-0016"
+                "sisterAnchors": [
+                  "ott47945",
+                  "ott5435764",
+                  "ott5435765",
+                  "ott582859",
+                  "ott620757",
+                  "ott620760",
+                  "ott641404",
+                  "ott786678",
+                  "ott807158",
+                  "ott836788",
+                  "ott949938",
+                  "ott949942"
+                ]
+              }
+            ],
+            "moves": [
+              {
+                "kind": "nesting",
+                "size": 1,
+                "sets": [
+                  [
+                    "legacy-0016"
+                  ]
                 ],
-                "withAnchors": [],
-                "outsideAnchors": [
-                  "ott4736806",
-                  "ott693251",
-                  "ott994067",
-                  "ott994551"
+                "chosen": [
+                  "legacy-0016"
                 ]
               }
             ],
@@ -21423,49 +21443,29 @@
         ],
         "status": "contested",
         "reasons": [
-          "members_nested"
+          "members_nested",
+          "arms_mixed"
         ],
         "nestedMembers": [
           "legacy-0080"
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "solid",
+        "stroke": "dashed",
         "shape": "fork",
-        "nestedVia": [
+        "moves": [
           {
-            "member": "legacy-0080",
-            "siblings": [
-              "legacy-0079"
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0081"
+              ],
+              [
+                "legacy-0112"
+              ]
             ],
-            "with": [],
-            "outside": [
-              "legacy-0112"
-            ],
-            "withAnchors": [],
-            "outsideAnchors": [
-              "mrcaott252ott502",
-              "ott135764",
-              "ott207473",
-              "ott215797",
-              "ott258482",
-              "ott258484",
-              "ott258492",
-              "ott402582",
-              "ott415723",
-              "ott452638",
-              "ott508090",
-              "ott526437",
-              "ott593449",
-              "ott627015",
-              "ott627035",
-              "ott641467",
-              "ott679528",
-              "ott709894",
-              "ott789008",
-              "ott877745",
-              "ott964630"
-            ]
+            "chosen": null
           }
         ],
         "evidence": {
@@ -28391,20 +28391,30 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0153",
             "member": "legacy-0152",
-            "siblings": [
+            "synthSister": [
               "legacy-0151"
             ],
-            "with": [
+            "sisterAnchors": [
+              "ott34591"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0153"
+              ]
+            ],
+            "chosen": [
               "legacy-0153"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "ott861896"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ],
         "evidence": {
@@ -31226,20 +31236,30 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0157",
             "member": "legacy-0156",
-            "siblings": [
+            "synthSister": [
               "legacy-0155"
             ],
-            "with": [
+            "sisterAnchors": [
+              "ott134738"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0157"
+              ]
+            ],
+            "chosen": [
               "legacy-0157"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "ott924695"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ]
       }
@@ -32650,26 +32670,220 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "rake",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0286",
             "member": "legacy-0283",
-            "siblings": [
+            "synthSister": [
               "legacy-0158"
             ],
-            "with": [
+            "sisterAnchors": [
+              "mrcaott10421ott366133",
+              "mrcaott12006ott31954",
+              "mrcaott130746ott838850",
+              "mrcaott1448ott10421",
+              "mrcaott1448ott208011",
+              "mrcaott1448ott21713",
+              "mrcaott17280ott152624",
+              "mrcaott18466ott148077",
+              "mrcaott21755ott56908",
+              "mrcaott22991ott39118",
+              "mrcaott2511ott253321",
+              "mrcaott27769ott337509",
+              "mrcaott2ott10190",
+              "mrcaott30220ott181666",
+              "mrcaott31106ott59337",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott345ott55887",
+              "mrcaott371ott34788",
+              "mrcaott389927ott915456",
+              "mrcaott39118ott472756",
+              "mrcaott46579ott66017",
+              "mrcaott5545ott682920",
+              "mrcaott607ott29127",
+              "mrcaott65309ott534750",
+              "mrcaott96ott84975",
+              "ott1006246",
+              "ott1036598",
+              "ott1069308",
+              "ott1069309",
+              "ott1072884",
+              "ott1079477",
+              "ott109494",
+              "ott138717",
+              "ott156929",
+              "ott195124",
+              "ott208027",
+              "ott208031",
+              "ott229284",
+              "ott259066",
+              "ott267705",
+              "ott267709",
+              "ott279960",
+              "ott309271",
+              "ott333885",
+              "ott359905",
+              "ott372826",
+              "ott372828",
+              "ott372830",
+              "ott379272",
+              "ott379277",
+              "ott388185",
+              "ott3902985",
+              "ott39536",
+              "ott39541",
+              "ott424336",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott438186",
+              "ott509332",
+              "ott520955",
+              "ott5232368",
+              "ott554266",
+              "ott560323",
+              "ott6043074",
+              "ott618036",
+              "ott648890",
+              "ott648898",
+              "ott656864",
+              "ott658505",
+              "ott659137",
+              "ott7055044",
+              "ott708672",
+              "ott715348",
+              "ott73480",
+              "ott756493",
+              "ott756728",
+              "ott7992",
+              "ott827033",
+              "ott833632",
+              "ott833642",
+              "ott841511",
+              "ott854480",
+              "ott8844",
+              "ott956360",
+              "ott956787",
+              "ott972654"
+            ]
+          },
+          {
+            "taxon": "legacy-0288",
+            "member": "legacy-0283",
+            "synthSister": [
+              "legacy-0158",
+              "legacy-0286"
+            ],
+            "sisterAnchors": [
+              "mrcaott10421ott366133",
+              "mrcaott12006ott31954",
+              "mrcaott130746ott838850",
+              "mrcaott1448ott10421",
+              "mrcaott1448ott208011",
+              "mrcaott1448ott21713",
+              "mrcaott17280ott152624",
+              "mrcaott18466ott148077",
+              "mrcaott21755ott56908",
+              "mrcaott22991ott39118",
+              "mrcaott2511ott253321",
+              "mrcaott27769ott337509",
+              "mrcaott2ott10190",
+              "mrcaott30220ott181666",
+              "mrcaott31106ott59337",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott345ott55887",
+              "mrcaott371ott34788",
+              "mrcaott389927ott915456",
+              "mrcaott39118ott472756",
+              "mrcaott46579ott66017",
+              "mrcaott5545ott682920",
+              "mrcaott607ott29127",
+              "mrcaott65309ott534750",
+              "mrcaott96ott84975",
+              "ott1006246",
+              "ott1036598",
+              "ott1069308",
+              "ott1069309",
+              "ott1072884",
+              "ott1079477",
+              "ott109494",
+              "ott138717",
+              "ott156929",
+              "ott195124",
+              "ott208027",
+              "ott208031",
+              "ott229284",
+              "ott259066",
+              "ott267705",
+              "ott267709",
+              "ott279960",
+              "ott309271",
+              "ott333885",
+              "ott359905",
+              "ott372826",
+              "ott372828",
+              "ott372830",
+              "ott379272",
+              "ott379277",
+              "ott388185",
+              "ott3902985",
+              "ott39536",
+              "ott39541",
+              "ott424336",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott438186",
+              "ott509332",
+              "ott520955",
+              "ott5232368",
+              "ott554266",
+              "ott560323",
+              "ott6043074",
+              "ott618036",
+              "ott648888",
+              "ott648890",
+              "ott648898",
+              "ott656864",
+              "ott658505",
+              "ott659137",
+              "ott7055044",
+              "ott708672",
+              "ott715348",
+              "ott73480",
+              "ott756493",
+              "ott756728",
+              "ott7992",
+              "ott827033",
+              "ott833632",
+              "ott833642",
+              "ott841511",
+              "ott854480",
+              "ott8844",
+              "ott956360",
+              "ott956787",
+              "ott972654"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 2,
+            "sets": [
+              [
+                "legacy-0286",
+                "legacy-0288"
+              ]
+            ],
+            "chosen": [
               "legacy-0286",
               "legacy-0288"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "ott216628",
-              "ott227063",
-              "ott345477",
-              "ott584111",
-              "ott648888",
-              "ott7591826"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ],
         "dissolved": [
@@ -33637,20 +33851,117 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0169",
             "member": "legacy-0168",
-            "siblings": [
-              "legacy-0159"
+            "synthSister": [
+              "legacy-0159",
+              "legacy-0175",
+              "legacy-0246"
             ],
-            "with": [],
-            "outside": [
+            "sisterAnchors": [
+              "mrcaott10421ott366133",
+              "mrcaott12006ott31954",
+              "mrcaott130746ott838850",
+              "mrcaott1448ott10421",
+              "mrcaott1448ott208011",
+              "mrcaott1448ott21713",
+              "mrcaott17280ott152624",
+              "mrcaott18466ott148077",
+              "mrcaott21755ott56908",
+              "mrcaott22991ott39118",
+              "mrcaott2511ott253321",
+              "mrcaott27769ott337509",
+              "mrcaott2ott10190",
+              "mrcaott30220ott181666",
+              "mrcaott31106ott59337",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott345ott55887",
+              "mrcaott371ott34788",
+              "mrcaott389927ott915456",
+              "mrcaott39118ott472756",
+              "mrcaott46579ott66017",
+              "mrcaott5545ott682920",
+              "mrcaott607ott29127",
+              "mrcaott65309ott534750",
+              "mrcaott96ott84975",
+              "ott1006246",
+              "ott1036598",
+              "ott1069309",
+              "ott1072884",
+              "ott1079477",
+              "ott109494",
+              "ott138717",
+              "ott156929",
+              "ott195124",
+              "ott208027",
+              "ott208031",
+              "ott229284",
+              "ott259066",
+              "ott267705",
+              "ott267709",
+              "ott279960",
+              "ott309271",
+              "ott333885",
+              "ott359905",
+              "ott372826",
+              "ott372828",
+              "ott372830",
+              "ott379272",
+              "ott379277",
+              "ott388185",
+              "ott3902985",
+              "ott39536",
+              "ott39541",
+              "ott424336",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott438186",
+              "ott509332",
+              "ott520955",
+              "ott5232368",
+              "ott554266",
+              "ott560323",
+              "ott6043074",
+              "ott618036",
+              "ott648890",
+              "ott648898",
+              "ott656864",
+              "ott658505",
+              "ott659137",
+              "ott7055044",
+              "ott708672",
+              "ott715348",
+              "ott73480",
+              "ott756493",
+              "ott7992",
+              "ott827033",
+              "ott833632",
+              "ott833642",
+              "ott841511",
+              "ott854480",
+              "ott8844",
+              "ott956360",
+              "ott956787",
+              "ott972654"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0169"
+              ]
+            ],
+            "chosen": [
               "legacy-0169"
-            ],
-            "withAnchors": [],
-            "outsideAnchors": [
-              "ott1069308",
-              "ott756728"
             ]
           }
         ]
@@ -35608,7 +35919,8 @@
         ],
         "status": "contested",
         "reasons": [
-          "members_nested"
+          "members_nested",
+          "arms_mixed"
         ],
         "nestedMembers": [
           "legacy-0175",
@@ -35616,57 +35928,14 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "solid",
+        "stroke": "dashed",
         "shape": "fork",
-        "nestedVia": [
+        "moves": [
           {
-            "member": "legacy-0175",
-            "siblings": [
-              "legacy-0246"
-            ],
-            "with": [
-              "legacy-0176",
-              "legacy-0178"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "mrcaott2ott10190",
-              "mrcaott345ott55887",
-              "ott1069309",
-              "ott109494",
-              "ott372826",
-              "ott372830",
-              "ott520955",
-              "ott715348",
-              "ott756493",
-              "ott841511"
-            ],
-            "outsideAnchors": []
-          },
-          {
-            "member": "legacy-0246",
-            "siblings": [
-              "legacy-0175"
-            ],
-            "with": [
-              "legacy-0252",
-              "legacy-0256",
-              "legacy-0262"
-            ],
-            "outside": [
-              "legacy-0247",
-              "legacy-0254"
-            ],
-            "withAnchors": [
-              "ott195124",
-              "ott648898",
-              "ott73480"
-            ],
-            "outsideAnchors": [
-              "mrcaott607ott29127",
-              "ott372828",
-              "ott656864"
-            ]
+            "kind": "nesting",
+            "size": null,
+            "sets": [],
+            "chosen": null
           }
         ],
         "evidence": {
@@ -36853,13 +37122,109 @@
             "childId": "legacy-0190"
           }
         ],
-        "status": "contradicted",
+        "status": "contested",
         "reasons": [],
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
-        "shape": "fork"
+        "stroke": "solid",
+        "shape": "fork",
+        "moved": [
+          {
+            "taxon": "legacy-0178",
+            "member": "legacy-0178",
+            "synthSister": [
+              "legacy-0258",
+              "legacy-0262",
+              "legacy-0264",
+              "legacy-0272"
+            ],
+            "sisterAnchors": [
+              "mrcaott21755ott56908",
+              "mrcaott30220ott181666",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott5545ott682920",
+              "mrcaott96ott84975",
+              "ott229284",
+              "ott279960",
+              "ott309271",
+              "ott388185",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott659137",
+              "ott73480",
+              "ott833632",
+              "ott833642",
+              "ott854480",
+              "ott8844"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "mixing",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0178"
+              ]
+            ],
+            "chosen": [
+              "legacy-0178"
+            ]
+          }
+        ],
+        "evidence": {
+          "synthNodeIds": [
+            "mrcaott2ott371"
+          ],
+          "supportingTrees": [
+            "ot_1489@tree1",
+            "ot_2291@tree7",
+            "ot_2304@tree2",
+            "ot_2304@tree4",
+            "ot_311@tree1",
+            "ot_502@tree1",
+            "ot_535@tree1",
+            "pg_2539@tree6294",
+            "pg_2712@tree6296"
+          ],
+          "unsampledUnits": [],
+          "contestingTrees": [
+            {
+              "tree": "ot_2116@tree1",
+              "witness": "node155",
+              "inside": [
+                "legacy-0176",
+                "legacy-0190"
+              ],
+              "excluded": [
+                "legacy-0178"
+              ],
+              "tier2": "done"
+            }
+          ],
+          "supportingStudies": [
+            "ot_1489",
+            "ot_2291",
+            "ot_2304",
+            "ot_311",
+            "ot_502",
+            "ot_535",
+            "pg_2539",
+            "pg_2712"
+          ],
+          "contestingStudies": [
+            "ot_2116"
+          ],
+          "mixedStudies": [],
+          "candidateTrees": 20,
+          "uninformativeTrees": 9,
+          "silentTrees": 1
+        }
       }
     },
     "legacy-0178": {
@@ -37015,32 +37380,29 @@
         ],
         "status": "given",
         "reasons": [
-          "members_nested"
+          "members_nested",
+          "arms_mixed"
         ],
         "nestedMembers": [
           "legacy-0180"
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "solid",
+        "stroke": "dashed",
         "shape": "fork",
-        "nestedVia": [
+        "moves": [
           {
-            "member": "legacy-0180",
-            "siblings": [
-              "legacy-0179"
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0181"
+              ],
+              [
+                "legacy-0185"
+              ]
             ],
-            "with": [
-              "legacy-0185"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "mrcaott345ott55887",
-              "ott109494",
-              "ott520955",
-              "ott756493"
-            ],
-            "outsideAnchors": []
+            "chosen": null
           }
         ]
       }
@@ -37688,25 +38050,42 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0239",
             "member": "legacy-0202",
-            "siblings": [
+            "synthSister": [
               "legacy-0191"
             ],
-            "with": [
+            "sisterAnchors": [
+              "mrcaott12006ott31954",
+              "mrcaott17280ott152624",
+              "ott1036598",
+              "ott359905",
+              "ott39536",
+              "ott39541",
+              "ott554266",
+              "ott560323",
+              "ott956360"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0230"
+              ],
+              [
+                "legacy-0239"
+              ]
+            ],
+            "chosen": [
               "legacy-0239"
             ],
-            "outside": [],
-            "withAnchors": [
-              "mrcaott46579ott66017",
-              "ott1072884",
-              "ott138717",
-              "ott267709",
-              "ott424336",
-              "ott438186"
-            ],
-            "outsideAnchors": []
+            "rule": "kept_together"
           }
         ]
       }
@@ -38453,25 +38832,63 @@
         "unplacedMembers": [],
         "stroke": "dashed",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0239",
             "member": "legacy-0230",
-            "siblings": [
-              "legacy-0203"
+            "synthSister": [
+              "legacy-0203",
+              "legacy-0231"
             ],
-            "with": [],
-            "outside": [
+            "sisterAnchors": [
+              "mrcaott10421ott366133",
+              "mrcaott130746ott838850",
+              "mrcaott1448ott10421",
+              "mrcaott1448ott208011",
+              "mrcaott1448ott21713",
+              "mrcaott18466ott148077",
+              "mrcaott22991ott39118",
+              "mrcaott2511ott253321",
+              "mrcaott27769ott337509",
+              "mrcaott31106ott59337",
+              "mrcaott371ott34788",
+              "mrcaott39118ott472756",
+              "mrcaott65309ott534750",
+              "ott1006246",
+              "ott1079477",
+              "ott156929",
+              "ott208027",
+              "ott208031",
+              "ott259066",
+              "ott267705",
+              "ott333885",
+              "ott379272",
+              "ott379277",
+              "ott3902985",
+              "ott618036",
+              "ott658505",
+              "ott7055044",
+              "ott827033",
+              "ott972654"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0231"
+              ],
+              [
+                "legacy-0239"
+              ]
+            ],
+            "chosen": [
               "legacy-0239"
             ],
-            "withAnchors": [],
-            "outsideAnchors": [
-              "mrcaott46579ott66017",
-              "ott1072884",
-              "ott138717",
-              "ott267709",
-              "ott424336",
-              "ott438186"
-            ]
+            "rule": "moves_elsewhere"
           }
         ]
       }
@@ -40573,20 +40990,31 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0254",
             "member": "legacy-0251",
-            "siblings": [
+            "synthSister": [
               "legacy-0247"
             ],
-            "with": [
+            "sisterAnchors": [
+              "mrcaott607ott29127",
+              "ott372828"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0254"
+              ]
+            ],
+            "chosen": [
               "legacy-0254"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "ott656864"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ]
       }
@@ -40871,19 +41299,55 @@
         "unplacedMembers": [],
         "stroke": "dashed",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0254",
             "member": "legacy-0253",
-            "siblings": [
-              "legacy-0252"
+            "synthSister": [
+              "legacy-0252",
+              "legacy-0256",
+              "legacy-0258",
+              "legacy-0262",
+              "legacy-0264",
+              "legacy-0272"
             ],
-            "with": [],
-            "outside": [
+            "sisterAnchors": [
+              "mrcaott21755ott56908",
+              "mrcaott30220ott181666",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott5545ott682920",
+              "mrcaott96ott84975",
+              "ott195124",
+              "ott229284",
+              "ott279960",
+              "ott309271",
+              "ott388185",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott648898",
+              "ott659137",
+              "ott73480",
+              "ott833632",
+              "ott833642",
+              "ott854480",
+              "ott8844"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0254"
+              ]
+            ],
+            "chosen": [
               "legacy-0254"
-            ],
-            "withAnchors": [],
-            "outsideAnchors": [
-              "ott656864"
             ]
           }
         ]
@@ -41428,13 +41892,132 @@
             "childId": "legacy-0257"
           }
         ],
-        "status": "contradicted",
+        "status": "contested",
         "reasons": [],
         "nestedMembers": [],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
-        "shape": "fork"
+        "stroke": "solid",
+        "shape": "fork",
+        "moved": [
+          {
+            "taxon": "legacy-0178",
+            "synthSister": [
+              "legacy-0258",
+              "legacy-0262",
+              "legacy-0264",
+              "legacy-0272"
+            ],
+            "sisterAnchors": [
+              "mrcaott21755ott56908",
+              "mrcaott30220ott181666",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott5545ott682920",
+              "mrcaott96ott84975",
+              "ott229284",
+              "ott279960",
+              "ott309271",
+              "ott388185",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott659137",
+              "ott73480",
+              "ott833632",
+              "ott833642",
+              "ott854480",
+              "ott8844"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "mixing",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0178"
+              ]
+            ],
+            "chosen": [
+              "legacy-0178"
+            ]
+          }
+        ],
+        "evidence": {
+          "synthNodeIds": [
+            "mrcaott2ott50744",
+            "mrcaott2ott371"
+          ],
+          "supportingTrees": [
+            "ot_1489@tree1",
+            "ot_1489@tree2",
+            "ot_1489@tree4",
+            "ot_1624@Tr85668",
+            "ot_2291@tree7",
+            "ot_2304@tree2",
+            "ot_2304@tree4",
+            "ot_502@tree1",
+            "ot_535@tree1",
+            "ot_859@tree1",
+            "pg_2539@tree6294",
+            "pg_2712@tree6296",
+            "pg_2820@tree6566"
+          ],
+          "unsampledUnits": [],
+          "contestingTrees": [
+            {
+              "tree": "ot_1417@Tr94055",
+              "witness": "Tn13857325",
+              "inside": [
+                "legacy-0252",
+                "legacy-0258",
+                "legacy-0264"
+              ],
+              "excluded": [
+                "legacy-0272"
+              ],
+              "tier2": "done"
+            },
+            {
+              "tree": "ot_311@tree1",
+              "witness": "node22033",
+              "inside": [
+                "legacy-0252",
+                "legacy-0258",
+                "legacy-0262",
+                "legacy-0264",
+                "legacy-0272"
+              ],
+              "excluded": [
+                "legacy-0256"
+              ],
+              "tier2": "done"
+            }
+          ],
+          "supportingStudies": [
+            "ot_1489",
+            "ot_1624",
+            "ot_2291",
+            "ot_2304",
+            "ot_502",
+            "ot_535",
+            "ot_859",
+            "pg_2539",
+            "pg_2712",
+            "pg_2820"
+          ],
+          "contestingStudies": [
+            "ot_1417",
+            "ot_311"
+          ],
+          "mixedStudies": [],
+          "candidateTrees": 20,
+          "uninformativeTrees": 5,
+          "silentTrees": 0
+        }
       }
     },
     "legacy-0257": {
@@ -41690,7 +42273,7 @@
             "childId": "legacy-0261"
           }
         ],
-        "status": "contradicted",
+        "status": "contested",
         "reasons": [
           "members_nested"
         ],
@@ -41699,24 +42282,128 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0262",
             "member": "legacy-0261",
-            "siblings": [
-              "legacy-0258"
+            "synthSister": [
+              "legacy-0258",
+              "legacy-0264",
+              "legacy-0272"
             ],
-            "with": [],
-            "outside": [
-              "legacy-0262"
-            ],
-            "withAnchors": [],
-            "outsideAnchors": [
-              "ott73480"
+            "sisterAnchors": [
+              "mrcaott21755ott56908",
+              "mrcaott30220ott181666",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott5545ott682920",
+              "mrcaott96ott84975",
+              "ott229284",
+              "ott279960",
+              "ott309271",
+              "ott388185",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott659137",
+              "ott833632",
+              "ott833642",
+              "ott854480",
+              "ott8844"
             ]
           }
-        ]
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0262"
+              ]
+            ],
+            "chosen": [
+              "legacy-0262"
+            ]
+          },
+          {
+            "kind": "mixing",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0262"
+              ],
+              [
+                "legacy-0181"
+              ]
+            ],
+            "chosen": [
+              "legacy-0262"
+            ],
+            "rule": "moves_elsewhere"
+          }
+        ],
+        "evidence": {
+          "synthNodeIds": [
+            "mrcaott2ott29446",
+            "mrcaott2ott345"
+          ],
+          "supportingTrees": [
+            "ot_1489@tree1",
+            "ot_1489@tree2",
+            "ot_1489@tree4",
+            "ot_1624@Tr85668",
+            "ot_2291@tree7",
+            "ot_2304@tree2",
+            "ot_2304@tree4",
+            "ot_311@tree1",
+            "ot_502@tree1",
+            "ot_535@tree1",
+            "ot_859@tree1",
+            "pg_2539@tree6294",
+            "pg_2712@tree6296",
+            "pg_2820@tree6566"
+          ],
+          "unsampledUnits": [],
+          "contestingTrees": [
+            {
+              "tree": "ot_1417@Tr94055",
+              "witness": "Tn13857325",
+              "inside": [
+                "legacy-0252",
+                "legacy-0258",
+                "legacy-0264"
+              ],
+              "excluded": [
+                "legacy-0272"
+              ],
+              "tier2": "done"
+            }
+          ],
+          "supportingStudies": [
+            "ot_1489",
+            "ot_1624",
+            "ot_2291",
+            "ot_2304",
+            "ot_311",
+            "ot_502",
+            "ot_535",
+            "ot_859",
+            "pg_2539",
+            "pg_2712",
+            "pg_2820"
+          ],
+          "contestingStudies": [
+            "ot_1417"
+          ],
+          "mixedStudies": [],
+          "candidateTrees": 20,
+          "uninformativeTrees": 5,
+          "silentTrees": 0
+        }
       }
     },
     "legacy-0261": {
@@ -43490,25 +44177,45 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0286",
             "member": "legacy-0285",
-            "siblings": [
-              "legacy-0284"
-            ],
-            "with": [],
-            "outside": [
-              "legacy-0286",
+            "synthSister": [
               "legacy-0288"
             ],
-            "withAnchors": [],
-            "outsideAnchors": [
+            "sisterAnchors": [
               "ott216628",
               "ott227063",
               "ott345477",
               "ott584111",
-              "ott648888",
               "ott7591826"
+            ]
+          },
+          {
+            "taxon": "legacy-0288",
+            "member": "legacy-0285",
+            "synthSister": [
+              "legacy-0286"
+            ],
+            "sisterAnchors": [
+              "ott648888"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 2,
+            "sets": [
+              [
+                "legacy-0286",
+                "legacy-0288"
+              ]
+            ],
+            "chosen": [
+              "legacy-0286",
+              "legacy-0288"
             ]
           }
         ]
@@ -44091,24 +44798,30 @@
         "unplacedMembers": [],
         "stroke": "dashed",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0288",
             "member": "legacy-0287",
-            "siblings": [
+            "synthSister": [
               "legacy-0286"
             ],
-            "with": [
+            "sisterAnchors": [
+              "ott648888"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0288"
+              ]
+            ],
+            "chosen": [
               "legacy-0288"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "ott216628",
-              "ott227063",
-              "ott345477",
-              "ott584111",
-              "ott7591826"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ]
       }
@@ -45215,31 +45928,30 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0299",
             "member": "legacy-0298",
-            "siblings": [
+            "synthSister": [
               "legacy-0297"
             ],
-            "with": [
+            "sisterAnchors": [
+              "mrcaott16734ott55325"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0299"
+              ]
+            ],
+            "chosen": [
               "legacy-0299"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "mrcaott650ott809740",
-              "ott1058508",
-              "ott1058509",
-              "ott279976",
-              "ott279981",
-              "ott352883",
-              "ott393337",
-              "ott422025",
-              "ott47346",
-              "ott477897",
-              "ott55448",
-              "ott635482"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ]
       }
@@ -46682,36 +47394,57 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0316",
             "member": "legacy-0314",
-            "siblings": [
-              "legacy-0349"
+            "synthSister": [
+              "legacy-0352",
+              "legacy-0358",
+              "legacy-0359",
+              "legacy-0360",
+              "legacy-0365",
+              "legacy-0366"
             ],
-            "with": [
-              "legacy-0316",
-              "legacy-0317"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "ott5302164",
-              "ott596111"
-            ],
-            "outsideAnchors": []
+            "sisterAnchors": [
+              "mrcaott362923ott928396",
+              "ott1042120",
+              "ott191072",
+              "ott372831",
+              "ott372834",
+              "ott372836",
+              "ott372841",
+              "ott659705",
+              "ott692350",
+              "ott842366",
+              "ott849194"
+            ]
           },
           {
+            "taxon": "legacy-0350",
             "member": "legacy-0349",
-            "siblings": [
-              "legacy-0314"
+            "synthSister": [
+              "legacy-0317"
             ],
-            "with": [
+            "sisterAnchors": [
+              "ott596111"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 2,
+            "sets": [
+              [
+                "legacy-0316",
+                "legacy-0350"
+              ]
+            ],
+            "chosen": [
+              "legacy-0316",
               "legacy-0350"
-            ],
-            "outside": [],
-            "withAnchors": [
-              "mrcaott68444ott287751"
-            ],
-            "outsideAnchors": []
+            ]
           }
         ],
         "evidence": {
@@ -47856,15 +48589,41 @@
                 "childId": "legacy-0317"
               }
             ],
-            "status": "contradicted",
+            "status": "contested",
             "reasons": [],
             "nestedMembers": [],
             "unresolvedMembers": [],
             "unplacedMembers": [],
             "stroke": "dashed",
             "shape": "fork",
-            "mixedWith": [
-              "legacy-0350"
+            "moved": [
+              {
+                "taxon": "legacy-0350",
+                "synthSister": [
+                  "legacy-0317"
+                ],
+                "sisterAnchors": [
+                  "ott596111"
+                ]
+              }
+            ],
+            "moves": [
+              {
+                "kind": "mixing",
+                "size": 1,
+                "sets": [
+                  [
+                    "legacy-0317"
+                  ],
+                  [
+                    "legacy-0350"
+                  ]
+                ],
+                "chosen": [
+                  "legacy-0350"
+                ],
+                "rule": "moves_elsewhere"
+              }
             ],
             "outsideParent": {
               "mrca": "mrcaott248ott68444",
@@ -48870,19 +49629,42 @@
         "unplacedMembers": [],
         "stroke": "solid",
         "shape": "fork",
-        "nestedVia": [
+        "moved": [
           {
+            "taxon": "legacy-0359",
             "member": "legacy-0357",
-            "siblings": [
-              "legacy-0352"
+            "synthSister": [
+              "legacy-0352",
+              "legacy-0358",
+              "legacy-0360",
+              "legacy-0365",
+              "legacy-0366"
             ],
-            "with": [],
-            "outside": [
+            "sisterAnchors": [
+              "mrcaott362923ott928396",
+              "ott1042120",
+              "ott372831",
+              "ott372834",
+              "ott372836",
+              "ott372841",
+              "ott659705",
+              "ott692350",
+              "ott842366",
+              "ott849194"
+            ]
+          }
+        ],
+        "moves": [
+          {
+            "kind": "nesting",
+            "size": 1,
+            "sets": [
+              [
+                "legacy-0359"
+              ]
+            ],
+            "chosen": [
               "legacy-0359"
-            ],
-            "withAnchors": [],
-            "outsideAnchors": [
-              "ott191072"
             ]
           }
         ],
@@ -50484,14 +51266,7 @@
         "legacy-0178",
         "legacy-0190"
       ],
-      "status": "contradicted",
-      "mixedWith": [
-        "legacy-0256",
-        "legacy-0258",
-        "legacy-0262",
-        "legacy-0264",
-        "legacy-0272"
-      ],
+      "status": "contested",
       "outsideContext": {
         "mrca": "mrcaott2ott371",
         "anchors": [
@@ -50570,6 +51345,65 @@
           "uninformativeTrees": 9,
           "silentTrees": 1
         }
+      },
+      "moves": {
+        "size": 1,
+        "sets": [
+          [
+            "legacy-0178"
+          ]
+        ],
+        "chosen": [
+          "legacy-0178"
+        ]
+      },
+      "evidence": {
+        "synthNodeIds": [
+          "mrcaott2ott371"
+        ],
+        "supportingTrees": [
+          "ot_1489@tree1",
+          "ot_2291@tree7",
+          "ot_2304@tree2",
+          "ot_2304@tree4",
+          "ot_311@tree1",
+          "ot_502@tree1",
+          "ot_535@tree1",
+          "pg_2539@tree6294",
+          "pg_2712@tree6296"
+        ],
+        "unsampledUnits": [],
+        "contestingTrees": [
+          {
+            "tree": "ot_2116@tree1",
+            "witness": "node155",
+            "inside": [
+              "legacy-0176",
+              "legacy-0190"
+            ],
+            "excluded": [
+              "legacy-0178"
+            ],
+            "tier2": "done"
+          }
+        ],
+        "supportingStudies": [
+          "ot_1489",
+          "ot_2291",
+          "ot_2304",
+          "ot_311",
+          "ot_502",
+          "ot_535",
+          "pg_2539",
+          "pg_2712"
+        ],
+        "contestingStudies": [
+          "ot_2116"
+        ],
+        "mixedStudies": [],
+        "candidateTrees": 20,
+        "uninformativeTrees": 9,
+        "silentTrees": 1
       }
     },
     "legacy-0180": {
@@ -50926,10 +51760,7 @@
         "legacy-0264",
         "legacy-0272"
       ],
-      "status": "contradicted",
-      "mixedWith": [
-        "legacy-0178"
-      ],
+      "status": "contested",
       "outsideContext": {
         "mrca": "mrcaott2ott50744",
         "anchors": [
@@ -51020,6 +51851,89 @@
           "uninformativeTrees": 5,
           "silentTrees": 0
         }
+      },
+      "moves": {
+        "size": 1,
+        "sets": [
+          [
+            "legacy-0178"
+          ]
+        ],
+        "chosen": [
+          "legacy-0178"
+        ]
+      },
+      "evidence": {
+        "synthNodeIds": [
+          "mrcaott2ott50744",
+          "mrcaott2ott371"
+        ],
+        "supportingTrees": [
+          "ot_1489@tree1",
+          "ot_1489@tree2",
+          "ot_1489@tree4",
+          "ot_1624@Tr85668",
+          "ot_2291@tree7",
+          "ot_2304@tree2",
+          "ot_2304@tree4",
+          "ot_502@tree1",
+          "ot_535@tree1",
+          "ot_859@tree1",
+          "pg_2539@tree6294",
+          "pg_2712@tree6296",
+          "pg_2820@tree6566"
+        ],
+        "unsampledUnits": [],
+        "contestingTrees": [
+          {
+            "tree": "ot_1417@Tr94055",
+            "witness": "Tn13857325",
+            "inside": [
+              "legacy-0252",
+              "legacy-0258",
+              "legacy-0264"
+            ],
+            "excluded": [
+              "legacy-0272"
+            ],
+            "tier2": "done"
+          },
+          {
+            "tree": "ot_311@tree1",
+            "witness": "node22033",
+            "inside": [
+              "legacy-0252",
+              "legacy-0258",
+              "legacy-0262",
+              "legacy-0264",
+              "legacy-0272"
+            ],
+            "excluded": [
+              "legacy-0256"
+            ],
+            "tier2": "done"
+          }
+        ],
+        "supportingStudies": [
+          "ot_1489",
+          "ot_1624",
+          "ot_2291",
+          "ot_2304",
+          "ot_502",
+          "ot_535",
+          "ot_859",
+          "pg_2539",
+          "pg_2712",
+          "pg_2820"
+        ],
+        "contestingStudies": [
+          "ot_1417",
+          "ot_311"
+        ],
+        "mixedStudies": [],
+        "candidateTrees": 20,
+        "uninformativeTrees": 5,
+        "silentTrees": 0
       }
     },
     "legacy-0257": {
@@ -51041,10 +51955,7 @@
         "legacy-0264",
         "legacy-0272"
       ],
-      "status": "contradicted",
-      "mixedWith": [
-        "legacy-0181"
-      ],
+      "status": "contested",
       "outsideContext": {
         "mrca": "mrcaott2ott29446",
         "anchors": [
@@ -51116,6 +52027,79 @@
           "uninformativeTrees": 5,
           "silentTrees": 0
         }
+      },
+      "moves": {
+        "size": 1,
+        "sets": [
+          [
+            "legacy-0262"
+          ],
+          [
+            "legacy-0181"
+          ]
+        ],
+        "chosen": [
+          "legacy-0262"
+        ],
+        "rule": "moves_elsewhere"
+      },
+      "evidence": {
+        "synthNodeIds": [
+          "mrcaott2ott29446",
+          "mrcaott2ott345"
+        ],
+        "supportingTrees": [
+          "ot_1489@tree1",
+          "ot_1489@tree2",
+          "ot_1489@tree4",
+          "ot_1624@Tr85668",
+          "ot_2291@tree7",
+          "ot_2304@tree2",
+          "ot_2304@tree4",
+          "ot_311@tree1",
+          "ot_502@tree1",
+          "ot_535@tree1",
+          "ot_859@tree1",
+          "pg_2539@tree6294",
+          "pg_2712@tree6296",
+          "pg_2820@tree6566"
+        ],
+        "unsampledUnits": [],
+        "contestingTrees": [
+          {
+            "tree": "ot_1417@Tr94055",
+            "witness": "Tn13857325",
+            "inside": [
+              "legacy-0252",
+              "legacy-0258",
+              "legacy-0264"
+            ],
+            "excluded": [
+              "legacy-0272"
+            ],
+            "tier2": "done"
+          }
+        ],
+        "supportingStudies": [
+          "ot_1489",
+          "ot_1624",
+          "ot_2291",
+          "ot_2304",
+          "ot_311",
+          "ot_502",
+          "ot_535",
+          "ot_859",
+          "pg_2539",
+          "pg_2712",
+          "pg_2820"
+        ],
+        "contestingStudies": [
+          "ot_1417"
+        ],
+        "mixedStudies": [],
+        "candidateTrees": 20,
+        "uninformativeTrees": 5,
+        "silentTrees": 0
       }
     },
     "legacy-0261": {
@@ -78580,10 +79564,10 @@
       "status": "complete",
       "represented": 2,
       "total": 2,
-      "childRank": "no rank",
+      "childRank": "order",
       "ranks": {
-        "no rank": 1,
-        "order": 1
+        "order": 1,
+        "no rank": 1
       },
       "evidence": {
         "ott": {
@@ -79233,7 +80217,6 @@
         "Cayratieae",
         "Cisseae",
         "Ampelopsideae",
-        "Leeoideae",
         "Parthenocisseae"
       ],
       "evidence": {
@@ -79974,17 +80957,14 @@
       "status": "partial",
       "represented": 1,
       "total": 6,
-      "childRank": "genus",
+      "childRank": "subfamily",
       "ranks": {
-        "genus": 3,
-        "subfamily": 3
+        "subfamily": 3,
+        "genus": 3
       },
       "missingExamples": [
         "Acalyphoideae",
-        "Crotonoideae",
-        "Argythamnia",
-        "Cladogelonium",
-        "Senefeldera"
+        "Crotonoideae"
       ],
       "evidence": {
         "ott": {
@@ -80164,18 +81144,18 @@
     "legacy-0188": {
       "status": "partial",
       "represented": 1,
-      "total": 1189,
+      "total": 1233,
       "childRank": "species",
       "ranks": {
-        "species": 1185,
-        "subgenus": 4
+        "species": 1213,
+        "section": 14,
+        "subgenus": 3,
+        "subsection": 3
       },
       "missingExamples": [
         "Athymalus",
         "Esula",
-        "Euphorbia subgenus Euphorbia",
-        "Euphorbia acaulis",
-        "Euphorbia aggregata"
+        "Euphorbia subgenus Euphorbia"
       ],
       "countsReliable": false,
       "evidence": {
@@ -80184,17 +81164,33 @@
           "name": "Euphorbia",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 5147152,
+            "name": "Euphorbia sect. Poinsettia",
+            "rank": "section"
+          },
+          {
+            "ottId": 5147156,
+            "name": "Euphorbia subsect. Stormieae",
+            "rank": "subsection"
+          },
+          {
+            "ottId": 7635046,
+            "name": "Chamaesyce",
+            "rank": "subgenus"
+          }
+        ],
         "excludedUnits": {
           "extinct": 1,
           "hidden": 102,
           "hybrid": 2,
           "not_otu": 1,
-          "placeholder_name": 94,
+          "placeholder_name": 99,
           "was_container": 1
         },
-        "missing": 1188,
-        "unverifiedMissing": 1095,
+        "missing": 1232,
+        "unverifiedMissing": 1106,
         "largestMissing": [
           {
             "ottId": 6100835,
@@ -80219,6 +81215,16 @@
             ]
           },
           {
+            "ottId": 5147150,
+            "name": "Euphorbia sect. Alectoroctonum",
+            "rank": "section",
+            "numTips": 2228,
+            "synthState": "broken",
+            "sources": [
+              "ncbi"
+            ]
+          },
+          {
             "ottId": 5147106,
             "name": "Euphorbia subgenus Euphorbia",
             "rank": "subgenus",
@@ -80229,23 +81235,12 @@
             ]
           },
           {
-            "ottId": 710274,
-            "name": "Euphorbia acaulis",
-            "rank": "species",
-            "numTips": 1,
-            "synthState": null,
+            "ottId": 5147146,
+            "name": "Euphorbia sect. Anisophyllum",
+            "rank": "section",
+            "numTips": 553,
+            "synthState": "broken",
             "sources": [
-              "ncbi"
-            ]
-          },
-          {
-            "ottId": 716354,
-            "name": "Euphorbia aggregata",
-            "rank": "species",
-            "numTips": 1,
-            "synthState": null,
-            "sources": [
-              "irmng",
               "ncbi"
             ]
           }
@@ -80254,8 +81249,8 @@
           "legacy-0189": {
             "units": [
               {
-                "ottId": 7635046,
-                "name": "Chamaesyce"
+                "ottId": 756493,
+                "name": "Euphorbia pulcherrima"
               }
             ]
           }
@@ -80368,7 +81363,7 @@
         "Detarioideae",
         "Cercidoideae",
         "Dialioideae",
-        "Acrocarpus"
+        "Duparquetioideae"
       ],
       "evidence": {
         "ott": {
@@ -81123,15 +82118,14 @@
       "status": "partial",
       "represented": 3,
       "total": 6,
-      "childRank": "genus",
+      "childRank": "tribe",
       "ranks": {
-        "genus": 3,
-        "tribe": 3
+        "tribe": 3,
+        "genus": 3
       },
       "missingExamples": [
         "Colurieae",
-        "Sanguisorbeae",
-        "Filipendula"
+        "Sanguisorbeae"
       ],
       "evidence": {
         "ott": {
@@ -84002,18 +84996,16 @@
     "legacy-0259": {
       "status": "partial",
       "represented": 1,
-      "total": 109,
+      "total": 116,
       "childRank": "genus",
       "ranks": {
-        "genus": 105,
-        "subfamily": 4
+        "genus": 113,
+        "subfamily": 3
       },
       "missingExamples": [
-        "Cedrelopsis",
         "Cneoroideae",
         "Amyridoideae",
-        "Rutoideae",
-        "Philotheca"
+        "Rutoideae"
       ],
       "evidence": {
         "ott": {
@@ -84021,20 +85013,39 @@
           "name": "Rutaceae",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 5740852,
+            "name": "Aurantioideae",
+            "rank": "subfamily"
+          }
+        ],
         "excludedUnits": {
-          "barren": 109,
+          "barren": 111,
           "extinct": 3,
           "hidden": 1,
+          "hybrid_name": 1,
           "no_ncbi_source": 26,
           "not_otu": 1,
           "placeholder_name": 16,
           "suppressed_from_synth": 7,
           "was_container": 1
         },
-        "missing": 108,
+        "missing": 115,
         "unverifiedMissing": 0,
         "largestMissing": [
+          {
+            "ottId": 439941,
+            "name": "Glycosmis",
+            "rank": "genus",
+            "numTips": 5416,
+            "synthState": "broken",
+            "sources": [
+              "gbif",
+              "irmng",
+              "ncbi"
+            ]
+          },
           {
             "ottId": 582621,
             "name": "Cedrelopsis",
@@ -84076,26 +85087,14 @@
             "sources": [
               "ncbi"
             ]
-          },
-          {
-            "ottId": 398475,
-            "name": "Philotheca",
-            "rank": "genus",
-            "numTips": 1831,
-            "synthState": "broken",
-            "sources": [
-              "gbif",
-              "irmng",
-              "ncbi"
-            ]
           }
         ],
         "children": {
           "legacy-0260": {
             "units": [
               {
-                "ottId": 5740852,
-                "name": "Aurantioideae"
+                "ottId": 929678,
+                "name": "Citrus"
               }
             ]
           }
@@ -84729,7 +85728,7 @@
         "Helicteroideae",
         "Sterculioideae",
         "Tilioideae",
-        "Mortoniodendron"
+        "Grewioideae"
       ],
       "evidence": {
         "ott": {
@@ -85375,12 +86374,8 @@
     "legacy-0288": {
       "status": "partial",
       "represented": 1,
-      "total": 33,
+      "total": 40,
       "childRank": "family",
-      "ranks": {
-        "family": 32,
-        "suborder": 1
-      },
       "missingExamples": [
         "Caryophyllaceae",
         "Amaranthaceae",
@@ -85394,7 +86389,13 @@
           "name": "Caryophyllales",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 33109,
+            "name": "Cactineae",
+            "rank": "suborder"
+          }
+        ],
         "excludedUnits": {
           "apg_sunk": 1,
           "barren": 3,
@@ -85403,7 +86404,7 @@
           "placeholder_name": 2,
           "was_container": 1
         },
-        "missing": 32,
+        "missing": 39,
         "unverifiedMissing": 0,
         "largestMissing": [
           {
@@ -85476,8 +86477,8 @@
           "legacy-0289": {
             "units": [
               {
-                "ottId": 33109,
-                "name": "Cactineae"
+                "ottId": 584111,
+                "name": "Cactaceae"
               }
             ]
           }
@@ -85857,8 +86858,8 @@
       "childRank": "order",
       "ranks": {
         "order": 2,
-        "no rank": 1,
-        "superorder": 1
+        "superorder": 1,
+        "no rank": 1
       },
       "evidence": {
         "ott": {
@@ -87484,10 +88485,10 @@
       },
       "missingExamples": [
         "Lamioideae",
-        "Premna",
-        "Gmelina",
         "Teucrioideae",
-        "Viticoideae"
+        "Viticoideae",
+        "Scutellarioideae",
+        "Prostantheroideae"
       ],
       "evidence": {
         "ott": {
@@ -87746,11 +88747,11 @@
     "legacy-0331": {
       "status": "partial",
       "represented": 1,
-      "total": 920,
+      "total": 921,
       "childRank": "species",
       "ranks": {
-        "species": 914,
-        "subgenus": 6
+        "species": 916,
+        "subgenus": 5
       },
       "missingExamples": [
         "Calosphace",
@@ -87766,7 +88767,13 @@
           "name": "Salvia",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 314692,
+            "name": "Rosmarinus",
+            "rank": "subgenus"
+          }
+        ],
         "excludedUnits": {
           "hidden": 1,
           "hybrid": 7,
@@ -87774,8 +88781,8 @@
           "placeholder_name": 15,
           "was_container": 1
         },
-        "missing": 919,
-        "unverifiedMissing": 537,
+        "missing": 920,
+        "unverifiedMissing": 538,
         "largestMissing": [
           {
             "ottId": 5336047,
@@ -87841,8 +88848,8 @@
           "legacy-0332": {
             "units": [
               {
-                "ottId": 314692,
-                "name": "Rosmarinus"
+                "ottId": 778824,
+                "name": "Salvia rosmarinus"
               }
             ]
           }
@@ -88221,8 +89228,8 @@
         "Cestroideae",
         "Petunioideae",
         "Schwenckioideae",
-        "Sclerophylax",
-        "Schizanthoideae"
+        "Schizanthoideae",
+        "Goetzeoideae"
       ],
       "evidence": {
         "ott": {
@@ -88456,12 +89463,8 @@
     "legacy-0341": {
       "status": "partial",
       "represented": 3,
-      "total": 1626,
+      "total": 1640,
       "childRank": "species",
-      "ranks": {
-        "species": 1625,
-        "subgenus": 1
-      },
       "missingExamples": [
         "Solanum abancayense",
         "Solanum absconditum",
@@ -88476,14 +89479,20 @@
           "name": "Solanum",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 79618,
+            "name": "Lycopersicon",
+            "rank": "subgenus"
+          }
+        ],
         "excludedUnits": {
           "hidden": 2,
-          "hybrid": 23,
+          "hybrid": 30,
           "not_otu": 1,
-          "placeholder_name": 61
+          "placeholder_name": 69
         },
-        "missing": 1623,
+        "missing": 1637,
         "unverifiedMissing": 888,
         "largestMissing": [
           {
@@ -88546,8 +89555,8 @@
           "legacy-0342": {
             "units": [
               {
-                "ottId": 79618,
-                "name": "Lycopersicon"
+                "ottId": 378964,
+                "name": "Solanum lycopersicum"
               }
             ]
           },
@@ -89201,16 +90210,14 @@
     "legacy-0360": {
       "status": "partial",
       "represented": 1,
-      "total": 4,
+      "total": 7,
       "childRank": "family",
-      "ranks": {
-        "family": 3,
-        "suborder": 1
-      },
       "missingExamples": [
+        "Araliaceae",
+        "Pittosporaceae",
+        "Myodocarpaceae",
         "Torricelliaceae",
-        "Griseliniaceae",
-        "Pennantiaceae"
+        "Griseliniaceae"
       ],
       "evidence": {
         "ott": {
@@ -89218,14 +90225,57 @@
           "name": "Apiales",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 1091578,
+            "name": "Apiineae",
+            "rank": "suborder"
+          }
+        ],
         "excludedUnits": {
           "environmental": 6,
           "was_container": 1
         },
-        "missing": 3,
+        "missing": 6,
         "unverifiedMissing": 0,
         "largestMissing": [
+          {
+            "ottId": 524079,
+            "name": "Araliaceae",
+            "rank": "family",
+            "numTips": 1931,
+            "synthState": "in_synth",
+            "sources": [
+              "gbif",
+              "irmng",
+              "ncbi",
+              "worms"
+            ]
+          },
+          {
+            "ottId": 467762,
+            "name": "Pittosporaceae",
+            "rank": "family",
+            "numTips": 308,
+            "synthState": "in_synth",
+            "sources": [
+              "gbif",
+              "irmng",
+              "ncbi"
+            ]
+          },
+          {
+            "ottId": 620259,
+            "name": "Myodocarpaceae",
+            "rank": "family",
+            "numTips": 18,
+            "synthState": "in_synth",
+            "sources": [
+              "gbif",
+              "irmng",
+              "ncbi"
+            ]
+          },
           {
             "ottId": 548701,
             "name": "Torricelliaceae",
@@ -89249,26 +90299,14 @@
               "irmng",
               "ncbi"
             ]
-          },
-          {
-            "ottId": 532133,
-            "name": "Pennantiaceae",
-            "rank": "family",
-            "numTips": 4,
-            "synthState": "in_synth",
-            "sources": [
-              "gbif",
-              "irmng",
-              "ncbi"
-            ]
           }
         ],
         "children": {
           "legacy-0361": {
             "units": [
               {
-                "ottId": 1091578,
-                "name": "Apiineae"
+                "ottId": 372831,
+                "name": "Apiaceae"
               }
             ]
           }
@@ -89287,8 +90325,7 @@
       "missingExamples": [
         "Mackinlayoideae",
         "Saniculoideae",
-        "Azorelloideae",
-        "Hermas"
+        "Azorelloideae"
       ],
       "evidence": {
         "ott": {
@@ -89385,9 +90422,7 @@
       "missingExamples": [
         "Ferulinae",
         "Scandicinae",
-        "Torilidinae",
-        "Glaucosciadium",
-        "Artedia"
+        "Torilidinae"
       ],
       "evidence": {
         "ott": {
@@ -89483,18 +90518,16 @@
     "legacy-0363": {
       "status": "partial",
       "represented": 1,
-      "total": 19,
+      "total": 35,
       "childRank": "species",
       "ranks": {
-        "species": 15,
-        "section": 4
+        "species": 32,
+        "section": 3
       },
       "missingExamples": [
         "Daucus sect. Anisactis",
         "Daucus sect. Agrocharis",
-        "Daucus sect. Melanoselinum",
-        "Daucus aureus",
-        "Daucus crinitus"
+        "Daucus sect. Melanoselinum"
       ],
       "countsReliable": false,
       "evidence": {
@@ -89503,13 +90536,19 @@
           "name": "Daucus",
           "via": "mapping"
         },
-        "expanded": [],
+        "expanded": [
+          {
+            "ottId": 6054299,
+            "name": "Daucus sect. Daucus",
+            "rank": "section"
+          }
+        ],
         "excludedUnits": {
           "not_otu": 1,
           "placeholder_name": 2,
           "was_container": 1
         },
-        "missing": 18,
+        "missing": 34,
         "unverifiedMissing": 11,
         "largestMissing": [
           {
@@ -89543,8 +90582,8 @@
             ]
           },
           {
-            "ottId": 248983,
-            "name": "Daucus aureus",
+            "ottId": 984117,
+            "name": "Daucus annuus",
             "rank": "species",
             "numTips": 1,
             "synthState": null,
@@ -89554,8 +90593,8 @@
             ]
           },
           {
-            "ottId": 248981,
-            "name": "Daucus crinitus",
+            "ottId": 248983,
+            "name": "Daucus aureus",
             "rank": "species",
             "numTips": 1,
             "synthState": null,
@@ -89569,8 +90608,8 @@
           "legacy-0364": {
             "units": [
               {
-                "ottId": 6054299,
-                "name": "Daucus sect. Daucus"
+                "ottId": 372836,
+                "name": "Daucus carota"
               }
             ]
           }
@@ -89841,7 +90880,7 @@
       "requests": 4,
       "network": 4,
       "bytes": 1582,
-      "latencyMs": 2284
+      "latencyMs": 2304
     },
     "cleaned_phylo": {
       "requests": 55,
@@ -89874,10 +90913,10 @@
       "latencyMs": 0
     },
     "node_info": {
-      "requests": 1075,
-      "network": 14,
-      "bytes": 24801141,
-      "latencyMs": 12069
+      "requests": 1076,
+      "network": 20,
+      "bytes": 24833659,
+      "latencyMs": 7795
     },
     "phylo_snapshot": {
       "requests": 24,
@@ -89886,10 +90925,10 @@
       "latencyMs": 0
     },
     "taxon_info": {
-      "requests": 1058,
-      "network": 0,
-      "bytes": 37799909,
-      "latencyMs": 0
+      "requests": 1067,
+      "network": 9,
+      "bytes": 37929338,
+      "latencyMs": 3266
     },
     "tnrs": {
       "requests": 2,

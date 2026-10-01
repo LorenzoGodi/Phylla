@@ -25,6 +25,7 @@ import {
 } from './lib/branch-support-output.mjs';
 import { canonicalJson } from './lib/canonical-json.mjs';
 import { PipelineError, ReleaseMismatchError, createDevCache } from './lib/http.mjs';
+import { displayName } from './lib/local-tree.mjs';
 import { createClient, createRecorder } from './lib/opentree-client.mjs';
 import { API_BASE, filesBase } from './lib/policy.mjs';
 import { runPipeline } from './lib/stages.mjs';
@@ -252,7 +253,7 @@ export async function main(input = {}) {
 
     const previous = existsSync(paths.runtime) ? readJson(paths.runtime) : null;
     const diff = diffOutputs(previous, runtime, result.tree);
-    log(summaryOf(runtime, client, Date.now() - started));
+    log(summaryOf(runtime, client, Date.now() - started, { audit, tree: result.tree }));
 
     if (options.check) {
       const committedAudit = existsSync(paths.audit) ? readJson(paths.audit) : null;
@@ -305,7 +306,7 @@ function sortStats(stats) {
   );
 }
 
-function summaryOf(runtime, client, elapsedMs) {
+function summaryOf(runtime, client, elapsedMs, { audit, tree }) {
   const { counts } = runtime;
   const list = (object) =>
     Object.entries(object)
@@ -317,7 +318,10 @@ function summaryOf(runtime, client, elapsedMs) {
   // the rejected ones they absorbed), and the inner junctions with taxa from outside their parent inside them.
   const mixed = {};
   let innerOutside = 0;
+  // F1: forks whose arms no few taxa that move explain (dashed for it).
+  let armsMixed = 0;
   const visit = (junction) => {
+    if (junction.reasons.includes('arms_mixed')) armsMixed++;
     for (const study of junction.evidence?.mixedStudies ?? []) mixed[study] = (mixed[study] ?? 0) + 1;
     for (const grouping of junction.dissolved ?? [])
       for (const study of grouping.mixedStudies ?? []) mixed[study] = (mixed[study] ?? 0) + 1;
@@ -331,7 +335,7 @@ function summaryOf(runtime, client, elapsedMs) {
     `Riepilogo (${runtime.provider.synthId} / ${runtime.provider.taxonomyVersion}, ${client.mode}):`,
     `  genitori ${counts.parents}, cladi ${counts.clades}`,
     `  snodi ${counts.junctions.total}: continui ${counts.junctions.solid}, tratteggiati ${counts.junctions.dashed}, pettini ${counts.junctions.rakes} (raggruppamenti respinti e dissolti ${counts.junctions.dissolved})`,
-    `  posizioni incerte: ${Object.keys(runtime.uncertainPlacements).length} taxa`,
+    `  posizioni incerte: ${Object.keys(runtime.uncertainPlacements).length} taxa che si spostano; ${armsMixed} biforcazioni con bracci mescolati`,
     `  snodi interni: ${list(counts.innerJunctionStatuses)} (${innerOutside} con taxa esterni al genitore)`,
     `  cladi anonimi: ${list(counts.cladeStatuses)} (${outside} con taxa esterni al contesto)`,
     `  studi in entrambi i sensi: ${Object.keys(mixed).length ? list(mixed) : 'nessuno'}`,
@@ -340,8 +344,43 @@ function summaryOf(runtime, client, elapsedMs) {
     `  conti di specie non affidabili ${coverage.filter((entry) => entry.countsReliable === false).length}, ` +
       `nulla di rappresentato perché i figli stanno altrove ${coverage.filter((entry) => entry.representedElsewhere).length}, ` +
       `figli riuniti da OTT in un'unità ${coverage.filter((entry) => entry.mergedChildIds).length}`,
+    ...tiesOf(audit, tree),
     `  richieste ${requests} (di rete ${network}), ${(elapsedMs / 1000).toFixed(1)} s`
   ].join('\n');
+}
+
+/** Why `chooseMoves` settled a tie, as the summary says it. */
+const TIE_RULES = {
+  kept_together: 'il sintetico tiene insieme i suoi taxa',
+  moves_elsewhere: 'i suoi taxa si spostano già altrove'
+};
+
+/**
+ * F1: the ties between equally small sets of taxa that move, for the lead: one line per conflict, with every set, and
+ * the one a rule chose and why, or none. From the audit's junctions (an anonymous clade's outsiders are its root's).
+ */
+function tiesOf(audit, tree) {
+  const names = (ids) => ids.map((id) => displayName(tree, id)).join(' + ');
+  const lines = [];
+  let settled = 0;
+  const visit = (parentId, junction) => {
+    for (const moves of junction.moves ?? []) {
+      if (moves.sets.length < 2) continue;
+      if (moves.chosen) settled++;
+      const outcome = moves.chosen ? `${names(moves.chosen)}, perché ${TIE_RULES[moves.rule]}` : 'nessuno: tratteggio';
+      const kind = moves.kind === 'nesting' ? 'annidamento' : 'taxa esterni';
+      lines.push(
+        `    ${displayName(tree, parentId)}/${junction.id} (${kind}): ${moves.sets.map(names).join(' | ')} → ${outcome}`
+      );
+    }
+    for (const arm of junction.arms) if (!arm.childId) visit(parentId, arm);
+  };
+  for (const [parentId, record] of Object.entries(audit.parents)) visit(parentId, record.root);
+  if (!lines.length) return ['  pareggi tra taxa che si spostano: nessuno'];
+  return [
+    `  pareggi tra taxa che si spostano: ${settled} decisi da una regola, ${lines.length - settled} senza scelta`,
+    ...lines
+  ];
 }
 
 const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

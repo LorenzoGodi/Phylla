@@ -279,6 +279,39 @@ describe('copertura di un genitore', () => {
     expect(result.detail.children.x.units.map((unit) => unit.name)).toEqual(['Famc', 'Famd']);
   });
 
+  it('un figlio OTT di rango sopra il taxon di un figlio locale del rango prevalente è sostituito dai suoi figli', () => {
+    // Fama mapped to Famc, inside Subordo (a suborder over a family, as Apiineae over Apiaceae); #x without taxa.
+    const mapped = { fama: 13, famc: null, famd: null };
+    const ott = (id) => (id in mapped ? mapped[id] : ottOf(id));
+    const result = measure('ordo', { ott });
+    expect(result.detail.expanded).toEqual([{ ottId: 15, name: 'Subordo', rank: 'suborder' }]);
+    // Five families, not three and a suborder.
+    expect(result.record).toMatchObject({ status: 'partial', represented: 2, total: 5, childRank: 'family' });
+    expect(result.record.ranks).toBeUndefined();
+    // With as many suborders as families there is no prevalent rank: nothing stands between.
+    const tie = withTaxa({ 16: { ...taxa[16], rank: 'suborder' } }, () => measure('ordo', { ott }));
+    expect(tie.detail.expanded).toEqual([]);
+    expect(tie.record).toMatchObject({ represented: 2, total: 4, ranks: { suborder: 2, family: 2 } });
+  });
+
+  it('a ranghi misti, gli esempi sono del rango a cui OTT divide il genitore', () => {
+    // Fame is a genus left in Ordo beside the families (incertae sedis): counted, but not an example; Famf is.
+    const famf = { name: 'Famf', rank: 'family', parent: 10 };
+    const result = withTaxa({ 16: { ...taxa[16], rank: 'genus' }, 18: famf }, () => measure('ordo'));
+    expect(result.record).toEqual({
+      status: 'partial',
+      represented: 3,
+      total: 5,
+      childRank: 'family',
+      ranks: { family: 3, genus: 1, suborder: 1 },
+      missingExamples: ['Famf'],
+      outsideChildIds: ['genus'],
+      outsideIn: { genus: 'Superclado' }
+    });
+    // The audit keeps the largest missing units, whatever their rank.
+    expect(result.detail.missingExamples.map((unit) => unit.name)).toEqual(['Famf', 'Fame']);
+  });
+
   it('un gruppo che la tela disegna resta intero; uno vuoto nel sintetico non conta', () => {
     const drawn = measure('ordo', { ott: (id) => ({ fama: 13, famb: 14, famc: 15 })[id] ?? ottOf(id) });
     expect(drawn.detail.expanded).toEqual([]);

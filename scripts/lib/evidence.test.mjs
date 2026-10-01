@@ -312,7 +312,7 @@ describe('studi con risultati in entrambi i sensi', () => {
     });
     expect(evidence.contestingTrees.map((entry) => entry.tree)).toEqual(['c1@tree1', 'm@tree2']);
     // One against one once the mixed study is left out: dashed (it was two against two before as well).
-    expect(strokeOf('contested', [], evidence)).toBe('dashed');
+    expect(strokeOf('contested', evidence)).toBe('dashed');
   });
 
   it('i suoi alberi a favore non bastano a campionare un figlio', () => {
@@ -323,7 +323,7 @@ describe('studi con risultati in entrambi i sensi', () => {
     );
     expect(evidence).toMatchObject({ supportingStudies: ['s1', 's2'], contestingStudies: [], mixedStudies: ['m'] });
     expect(evidence.unsampledUnits).toEqual(['C']);
-    expect(strokeOf('contested', [], evidence)).toBe('dashed');
+    expect(strokeOf('contested', evidence)).toBe('dashed');
     // Without the mixed study's dissent the same trees would sample C.
     expect(evidenceOf(claim([supports('m@tree4'), supports('s1@tree1', [])])).unsampledUnits).toEqual([]);
   });

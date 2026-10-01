@@ -1,14 +1,17 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest';
+import { compareCodeUnits } from './canonical-json.mjs';
 import { indexTree, parseNewick, toNewick } from './newick.mjs';
 import {
   analyzeUnits,
   assertLaminar,
   buildSplitTree,
-  crossingAnchors,
+  chooseMoves,
   junctionId,
+  minimalMoves,
   outsideAnchors,
-  restrict
+  restrict,
+  sisterAnchors
 } from './split-analysis.mjs';
 import { disableNetwork, fixture } from './test-support.mjs';
 
@@ -251,51 +254,182 @@ describe('analisi dei figli', () => {
   });
 });
 
-describe('quali membri attraversano e quali taxa esterni stanno dentro un clade', () => {
-  const analyzed = (newick, units) => analyzeUnits(indexTree(parseNewick(newick)), units);
+describe('quali taxa si spostano e quali taxa esterni stanno dentro un clade', () => {
+  /** Minimal moves on a newick, candidates as `[id, labels, depth, group]`. */
+  const moves = (newick, groups, candidates, options = {}) =>
+    minimalMoves(indexTree(parseNewick(newick)), {
+      groups,
+      candidates: candidates.map(([id, labels, depth, group]) => ({ id, labels, depth, group })),
+      ...options
+    });
 
-  it('Gimnosperme: Pinales sta fuori da Gnetopsida e dalle altre conifere', () => {
+  it('Gimnosperme: si sposta Pinales, accanto alle altre conifere e a Gnetopsida', () => {
     const { item, analysis } = analyze('Gimnosperme');
     const [, , pinopsida, gnetopsida] = item.U;
-    const crossing = crossingAnchors(analysis, pinopsida);
-    expect(crossing.siblings).toEqual([gnetopsida]);
-    expect(crossing.with).toEqual([]);
-    // Pinales and the taxa below it, which the synth puts beside (Gnetales, cupressophytes).
-    expect(crossing.outside).toContain('ott4736806');
     const pinales = gIndex.byLabel.get('ott4736806');
-    for (const label of crossing.outside) {
+    const effective = (id) => analysis.effective.get(id);
+    const inPinales = effective(pinopsida).filter((label) => {
       const node = gIndex.byLabel.get(label);
-      expect(node === pinales || gIndex.isAncestor(pinales, node), label).toBe(true);
-    }
+      return node === pinales || gIndex.isAncestor(pinales, node);
+    });
+    const others = effective(pinopsida).filter((label) => !inPinales.includes(label));
+    const found = minimalMoves(gIndex, {
+      groups: [effective(pinopsida), effective(gnetopsida)],
+      candidates: [
+        { id: 'Pinales', labels: inPinales, depth: 1, group: 0 },
+        { id: 'altre conifere', labels: others, depth: 1, group: 0 },
+        { id: 'Gnetopsida', labels: effective(gnetopsida), depth: 0, group: 1 }
+      ]
+    });
+    expect(found).toEqual({ size: 1, sets: [['Pinales']], scattered: [] });
+    // Its sister group: the other conifers and the gnetophytes.
+    const context = [...effective(pinopsida), ...effective(gnetopsida)];
+    expect(sisterAnchors(gIndex, context, inPinales)).toEqual(
+      [...others, ...effective(gnetopsida)].sort(compareCodeUnits)
+    );
   });
 
   it('un membro che si raggruppa con il fratello (Dilleniales con Gunnerales)', () => {
-    const analysis = analyzed('((g,d)gd,(p1,p2)pp)r;', [
-      { id: 'Gunnerales', anchors: ['g'] },
-      { id: 'Pentapetalae', anchors: ['d', 'p1', 'p2'] }
-    ]);
-    expect(analysis.integrity.get('Pentapetalae').kind).toBe('entangled_nested');
-    expect(crossingAnchors(analysis, 'Pentapetalae')).toEqual({ siblings: ['Gunnerales'], with: ['d'], outside: [] });
+    const newick = '((g,d)gd,(p1,p2)pp)r;';
+    const found = moves(
+      newick,
+      [['g'], ['d', 'p1', 'p2']],
+      [
+        ['Gunnerales', ['g'], 0, 0],
+        ['Pentapetalae', ['d', 'p1', 'p2'], 0, 1],
+        ['Dilleniales', ['d'], 1, 1],
+        ['superrosidi', ['p1'], 1, 1],
+        ['superasteridi', ['p2'], 1, 1]
+      ]
+    );
+    // Removing a whole arm is no move: the arm would be empty.
+    expect(found).toEqual({ size: 1, sets: [['Dilleniales']], scattered: [] });
+    expect(sisterAnchors(indexTree(parseNewick(newick)), ['g', 'd', 'p1', 'p2'], ['d'])).toEqual(['g']);
   });
 
   it('un membro che resta fuori dal fratello e dal resto (Vitales accanto a Saxifragales e alle rosidi)', () => {
-    const analysis = analyzed('(v,(s,(r1,r2)rr)srr)r;', [
-      { id: 'Saxifragales', anchors: ['s'] },
-      { id: 'rosidi', anchors: ['v', 'r1', 'r2'] }
-    ]);
-    expect(crossingAnchors(analysis, 'rosidi')).toEqual({ siblings: ['Saxifragales'], with: [], outside: ['v'] });
+    const newick = '(v,(s,(r1,r2,r3,r4)rr)srr)r;';
+    const rosids = ['r1', 'r2', 'r3', 'r4'];
+    const found = moves(
+      newick,
+      [['s'], ['v', ...rosids]],
+      [
+        ['Vitales', ['v'], 1, 1],
+        ['eurosidi', rosids, 1, 1]
+      ]
+    );
+    // The eurosids would leave Vitales apart too, but they are four fifths of the rosids: the group, not a taxon of it.
+    expect(found).toEqual({ size: 1, sets: [['Vitales']], scattered: [] });
+    expect(sisterAnchors(indexTree(parseNewick(newick)), ['s', 'v', ...rosids], ['v'])).toEqual([...rosids, 's']);
   });
 
-  it('più membri lungo il percorso (Santalales e Caryophyllales con le superrosidi)', () => {
-    const analysis = analyzed('((((sr1,sr2)SR,san)x1,car)x2,(a1,a2)AS)r;', [
-      { id: 'superrosidi', anchors: ['sr1', 'sr2'] },
-      { id: 'superasteridi', anchors: ['san', 'car', 'a1', 'a2'] }
-    ]);
-    expect(crossingAnchors(analysis, 'superasteridi')).toEqual({
-      siblings: ['superrosidi'],
-      with: ['car', 'san'],
-      outside: []
+  it('due membri lungo il percorso (Santalales e Caryophyllales); al più due terzi di un braccio si spostano', () => {
+    const newick = '((((sr1,sr2)SR,san)x1,car)x2,(a1,a2)AS)r;';
+    const candidates = [
+      ['Santalales', ['san'], 1, 1],
+      ['#0285', ['car', 'a1', 'a2'], 1, 1],
+      ['Caryophyllales', ['car'], 2, 1],
+      ['asteridi', ['a1', 'a2'], 2, 1]
+    ];
+    const groups = [
+      ['sr1', 'sr2'],
+      ['san', 'car', 'a1', 'a2']
+    ];
+    // #0285 alone would leave the superrosids and Berberidopsidales apart, but it is three quarters of the superasterids:
+    // the group itself, not a taxon of it.
+    expect(moves(newick, groups, candidates)).toEqual({
+      size: 2,
+      sets: [['Santalales', 'Caryophyllales']],
+      scattered: []
     });
+    expect(moves(newick, groups, candidates, { maxSize: 1 })).toBeNull();
+    // Caryophyllales sits beside the superrosids and Santalales.
+    expect(sisterAnchors(indexTree(parseNewick(newick)), groups.flat(), ['car'])).toEqual(['san', 'sr1', 'sr2']);
+  });
+
+  it('ogni insieme minimo resta agli atti; il sintetico che tiene insieme un taxon decide, e lo si dice', () => {
+    // The nitrogen-fixing clade: (Fabales, (Rosales, (Cucurbitales, Fagales))) against the synth's ((Rosales,
+    // Cucurbitales), (Fabales, Fagales)). Moving the poster's group of Cucurbitales and Fagales would explain it too,
+    // but the synth splits that group: Fagales moves, by a named rule.
+    const fagales = moves(
+      '(((r1,r2,r3)R,cu)rc,(f,fg)ff)root;',
+      [['f'], ['r1', 'r2', 'r3', 'cu', 'fg']],
+      [
+        ['Rosales', ['r1', 'r2', 'r3'], 1, 1],
+        ['#0230', ['cu', 'fg'], 1, 1],
+        ['Cucurbitales', ['cu'], 2, 1],
+        ['Fagales', ['fg'], 2, 1]
+      ]
+    );
+    expect(fagales).toEqual({ size: 1, sets: [['#0230'], ['Fagales']], scattered: ['#0230'] });
+    expect(chooseMoves(fagales)).toEqual({ chosen: ['Fagales'], rule: 'kept_together' });
+  });
+
+  it('due spostamenti alla pari non decidono, a meno che uno dei taxa si sposti già altrove', () => {
+    // Three taxa, (A, (B, C)) against ((A, B), C): B or C may move. A tie: both on record, none blamed.
+    const tie = moves(
+      '((a,b)ab,c)r;',
+      [['a'], ['b', 'c']],
+      [
+        ['B', ['b'], 1, 1],
+        ['C', ['c'], 1, 1]
+      ]
+    );
+    expect(tie).toEqual({ size: 1, sets: [['B'], ['C']], scattered: [] });
+    expect(chooseMoves(tie)).toEqual({ chosen: null, rule: null });
+    expect(chooseMoves(tie, new Set(['A']))).toEqual({ chosen: null, rule: null });
+    // C already moves at a fork above (Fagales at the nitrogen-fixing clade, for #0202): one move explains both.
+    expect(chooseMoves(tie, new Set(['C']))).toEqual({ chosen: ['C'], rule: 'moves_elsewhere' });
+    expect(chooseMoves(tie, new Set(['B', 'C']))).toEqual({ chosen: null, rule: null });
+    // A single set needs no rule.
+    expect(chooseMoves({ size: 1, sets: [['B']], scattered: ['B'] })).toEqual({ chosen: ['B'], rule: null });
+    expect(chooseMoves({ size: null, sets: [], scattered: [] })).toEqual({ chosen: null, rule: null });
+  });
+
+  it('il numero di ancore non sceglie fra taxa di taglia vicina: decide solo oltre i due terzi di un braccio', () => {
+    // #0078: (Liliales, (Asparagales, commelinids)) against ((Asparagales, Liliales), commelinids). Asparagales has
+    // 23 of the arm's 44 anchors, the commelinids 21: both may move, alike.
+    const asparagales = Array.from({ length: 23 }, (_, index) => `as${index}`);
+    const commelinids = Array.from({ length: 21 }, (_, index) => `co${index}`);
+    const found = moves(
+      `(((${asparagales.join(',')})AS,l)x,(${commelinids.join(',')})CO)r;`,
+      [['l'], [...asparagales, ...commelinids]],
+      [
+        ['Asparagales', asparagales, 1, 1],
+        ['commelinidi', commelinids, 1, 1]
+      ]
+    );
+    expect(found).toEqual({ size: 1, sets: [['Asparagales'], ['commelinidi']], scattered: [] });
+    // Three anchors against one: more than two thirds of the arm would move, which is the arm, not a taxon of it.
+    const lopsided = moves(
+      '(((a1,a2,a3)A,l)x,c)r;',
+      [['l'], ['a1', 'a2', 'a3', 'c']],
+      [
+        ['A', ['a1', 'a2', 'a3'], 1, 1],
+        ['C', ['c'], 1, 1]
+      ]
+    );
+    expect(lopsided).toEqual({ size: 1, sets: [['C']], scattered: [] });
+  });
+
+  it('un clade che il sintetico mescola con taxa esterni: si sposta il clade COM, che il sintetico non tiene insieme', () => {
+    // #0177 = (COM, nitrogen-fixing clade); the synth puts Sapindales and Malvales (from outside) among the COM orders.
+    const newick = '((((o,(s,m)osm)x1,(mp,ce)mc)x2,pi)x3,(n1,n2,n3,n4)N)r;';
+    const found = minimalMoves(indexTree(parseNewick(newick)), {
+      groups: [['o', 'mp', 'ce', 'n1', 'n2', 'n3', 'n4']],
+      foreign: ['s', 'm', 'pi'],
+      candidates: [
+        { id: 'clade COM', labels: ['o', 'mp', 'ce'], depth: 0, group: 0 },
+        { id: 'clade azotofissatore', labels: ['n1', 'n2', 'n3', 'n4'], depth: 0, group: 0 },
+        { id: 'Sapindales', labels: ['s'], depth: 0, group: null },
+        { id: 'Malvales', labels: ['m'], depth: 0, group: null },
+        { id: 'Picramniales', labels: ['pi'], depth: 0, group: null }
+      ]
+    });
+    expect(found).toEqual({ size: 1, sets: [['clade COM']], scattered: ['clade COM'] });
+    // Not a clade of the synth: it is mixed with Sapindales and Malvales.
+    const context = ['o', 'mp', 'ce', 'n1', 'n2', 'n3', 'n4', 's', 'm', 'pi'];
+    expect(sisterAnchors(indexTree(parseNewick(newick)), context, ['o', 'mp', 'ce'])).toEqual(['m', 's']);
   });
 
   it('un taxon esterno al contesto che il sintetico mette dentro il clade lo contraddice', () => {

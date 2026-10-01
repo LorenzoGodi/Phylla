@@ -91,6 +91,12 @@ describe('regola del tratto e della forma', () => {
     expect(strokeOf('contradicted', evidenceOf(9, 0))).toBe('dashed');
   });
 
+  it('un annidamento che nessuno spostamento spiega tratteggia la biforcazione, qualunque sia lo stato', () => {
+    for (const status of ['given', 'supported', 'contested'])
+      expect(strokeOf(status, evidenceOf(8, 1), ['members_nested', 'arms_mixed'])).toBe('dashed');
+    expect(strokeOf('given', undefined, ['members_nested'])).toBe('solid');
+  });
+
   it('un contested a maggioranza resta tratteggiato se chi lo sostiene non campiona un figlio', () => {
     expect(strokeOf('contested', { ...evidenceOf(8, 1), unsampledUnits: [] })).toBe('solid');
     expect(strokeOf('contested', { ...evidenceOf(8, 1), unsampledUnits: ['legacy-0015'] })).toBe('dashed');
@@ -138,7 +144,7 @@ describe('file di runtime', () => {
     expect(Buffer.byteLength(text)).toBeLessThan(120_000);
     // Trees, witnesses, synth nodes, anchors and full references stay in the audit.
     expect(text).not.toMatch(
-      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits|withAnchors|outsideAnchors|outsideContext|withinContext|outsideParent|withinParent|shownElsewhere|sunkIntoCounted|alsoHolding)"/
+      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits|sisterAnchors|moves|outsideContext|withinContext|outsideParent|withinParent|shownElsewhere|sunkIntoCounted|alsoHolding)"/
     );
     expect(Object.keys(runtime)).toEqual([
       'schemaVersion',
@@ -164,7 +170,7 @@ describe('file di runtime', () => {
     const visit = (junction) => {
       junctions++;
       expect(junction.shape).toBe(shapeOf(junction.arms.length));
-      expect(junction.stroke).toBe(strokeOf(junction.status, junction.evidence));
+      expect(junction.stroke).toBe(strokeOf(junction.status, junction.evidence, junction.reasons));
       const { supportingStudies = [], contestingStudies = [] } = junction.evidence ?? {};
       if (junction.status === 'contested' && junction.stroke === 'solid') {
         majority++;
@@ -177,8 +183,11 @@ describe('file di runtime', () => {
     expect(junctions).toBe(105);
     // 13 before the botanical review: #0177 and #0255 are contradicted by taxa from outside their context, and
     // Icacinales beside the core lamiids keeps no supporter that samples it once Zuntini et al. 2024 counts on neither
-    // side. #0078, #0150 and #0174, dashed only for a nested child before, now count too.
-    expect(majority).toBe(13);
+    // side. #0078, #0150 and #0174, dashed only for a nested child before, now count too. F1: #0177, #0255 and #0257,
+    // whose only problem was the COM clade or Oxalidales from outside, which move, count as well; #0174 no longer
+    // does, since no three taxa that move explain how Open Tree mixes the fabids and the malvids, nor #0078, where
+    // Asparagales or the commelinids moving would explain it alike (a tie no rule settles).
+    expect(majority).toBe(14);
   });
 
   it('l’audit accetta la quota di un nucleo al limite della maggioranza stretta e rifiuta 0,5', () => {
@@ -261,34 +270,65 @@ describe('file di runtime', () => {
     ).toMatch(/legacy-0035\/root: uno studio sta sia a favore sia contro/);
     // A mixed study is cited like the others.
     expect(problemsOf(edited((file) => delete file.studies.ot_2304))).toMatch(/ot_2304 manca/);
-    // nestedVia: one entry per nested member, naming taxa below it and siblings among the children.
-    expect(problemsOf(edited((file) => delete file.parents['legacy-0158'].root.nestedVia))).toMatch(
-      /legacy-0158\/root: nestedVia non segue nestedMembers/
+    // F1: a nested child is explained by taxa that move below the arms (Vitales, in the rosids, beside Saxifragales),
+    // or the split is uncertain (`arms_mixed`), never both or neither.
+    const superrosids = (file) => file.parents['legacy-0158'].root;
+    expect(problemsOf(edited((file) => delete superrosids(file).moved))).toMatch(
+      /legacy-0158\/root: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi/
     );
-    expect(
-      problemsOf(edited((file) => (file.parents['legacy-0158'].root.nestedVia[0].outside = ['legacy-0159'])))
-    ).toMatch(/nomina taxa che non gli appartengono/);
-    expect(
-      problemsOf(edited((file) => (file.parents['legacy-0158'].root.nestedVia[0].siblings = ['legacy-0001'])))
-    ).toMatch(/fratelli che non sono figli/);
+    expect(problemsOf(edited((file) => superrosids(file).reasons.push('arms_mixed')))).toMatch(
+      /legacy-0158\/root: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi/
+    );
+    expect(problemsOf(edited((file) => (superrosids(file).moved[0].member = 'legacy-0159')))).toMatch(
+      /legacy-0158\/root: legacy-0169 non sta in legacy-0159, figlio dello snodo/
+    );
+    expect(problemsOf(edited((file) => (superrosids(file).moved[0].synthSister = ['legacy-0169'])))).toMatch(
+      /legacy-0158\/root: synthSister di legacy-0169 errato/
+    );
+    // A taxon from outside the grouping names no member, and lies outside it: the COM clade among the malvids (#0255),
+    // which is one of the arms of #0177.
+    expect(problemsOf(edited((file) => delete file.parents['legacy-0177'].root.moved[0].member))).toMatch(
+      /legacy-0177\/root: legacy-0178 si sposta da fuori ma sta nel genitore/
+    );
+    expect(problemsOf(edited((file) => (file.parents['legacy-0255'].root.moved[0].member = 'legacy-0256')))).toMatch(
+      /legacy-0255\/root: legacy-0178 non sta in legacy-0256/
+    );
+    // `arms_mixed` only beside a nested child, and it dashes the fork (#0174: the fabids and the malvids).
+    expect(problemsOf(edited((file) => file.parents['legacy-0035'].root.reasons.push('arms_mixed')))).toMatch(
+      /legacy-0035\/root: arms_mixed senza figli annidati/
+    );
+    expect(problemsOf(edited((file) => (file.parents['legacy-0174'].root.stroke = 'solid')))).toMatch(
+      /legacy-0174\/root: tratto errato/
+    );
     // A contradicted clade says what Open Tree groups instead or which taxa from outside sit inside it; never both
-    // absent, and never a taxon of its own context.
-    expect(problemsOf(edited((file) => delete file.clades['legacy-0177'].mixedWith))).toMatch(
-      /legacy-0177: synthAlternatives o mixedWith/
+    // absent, and never a taxon of its own context (#0180, in the COM clade).
+    expect(
+      problemsOf(
+        edited((file) => {
+          delete file.clades['legacy-0180'].mixedWith;
+          delete file.clades['legacy-0180'].synthAlternatives;
+        })
+      )
+    ).toMatch(/legacy-0180: synthAlternatives o mixedWith/);
+    expect(problemsOf(edited((file) => (file.clades['legacy-0180'].mixedWith = ['legacy-0179'])))).toMatch(
+      /legacy-0180: mixedWith nomina taxa del contesto/
     );
-    expect(problemsOf(edited((file) => (file.clades['legacy-0177'].mixedWith = ['legacy-0176'])))).toMatch(
-      /legacy-0177: mixedWith nomina taxa del contesto/
-    );
-    // An inner junction is contradicted exactly when taxa from outside its parent sit inside it (Aquifoliales beside
-    // Garryales among the lamiids); the root of an anonymous clade has them in `clades`.
-    expect(problemsOf(edited((file) => delete file.parents['legacy-0314'].root.arms[0].mixedWith))).toMatch(
-      /legacy-0314\/j80185ba4: mixedWith e stato contradicted non coincidono/
-    );
+    // An inner junction is contradicted exactly when taxa from outside its parent sit inside it, which no taxa that
+    // move explain (Garryales with the core lamiids is contested: Aquifoliales, from outside, moves there); the root of
+    // an anonymous clade has them in `clades`.
+    expect(
+      problemsOf(edited((file) => (file.parents['legacy-0314'].root.arms[0].mixedWith = ['legacy-0350'])))
+    ).toMatch(/legacy-0314\/j80185ba4: mixedWith e stato contradicted non coincidono/);
     expect(
       problemsOf(edited((file) => (file.parents['legacy-0314'].root.arms[0].mixedWith = ['legacy-0317'])))
     ).toMatch(/legacy-0314\/j80185ba4: mixedWith nomina taxa del genitore/);
     expect(problemsOf(edited((file) => (file.parents['legacy-0177'].root.mixedWith = ['legacy-0350'])))).toMatch(
       /legacy-0177\/root: mixedWith e stato contradicted non coincidono/
+    );
+    // What every study against a rejected grouping draws instead holds some of its children, not all.
+    const escalloniales = (file) => file.parents['legacy-0357'].root.dissolved[0];
+    expect(problemsOf(edited((file) => (escalloniales(file).alternative = escalloniales(file).arms.flat())))).toMatch(
+      /legacy-0357\/root: j[0-9a-f]{8} con un’alternativa che non ne separa i figli/
     );
     expect(problemsOf(edited((file) => delete file.studies.ot_3073))).toMatch(/ot_3073 manca/);
     // R1: a grouping the studies reject is never drawn, and a dissolved one was rejected; its studies are cited.
@@ -314,14 +354,17 @@ describe('file di runtime', () => {
       problemsOf(edited((file) => lamiids(file).dissolved.push(structuredClone(lamiids(file).dissolved[0]))))
     ).toMatch(/jcd9253d9: jc7c1c1c9 dissolto due volte/);
     expect(problemsOf(edited((file) => delete file.studies.pg_1944))).toMatch(/pg_1944 manca/);
-    // R2: the uncertain placements are the plans' nested members' crossing taxa, and nothing else.
+    // F1: the uncertain placements are the plans' taxa that move, and nothing else.
     expect(problemsOf(edited((file) => delete file.uncertainPlacements['legacy-0316']))).toMatch(
+      /uncertainPlacements non coincide/
+    );
+    expect(problemsOf(edited((file) => (file.uncertainPlacements['legacy-0016'][0].junctionRef = 'root')))).toMatch(
       /uncertainPlacements non coincide/
     );
     expect(
       problemsOf(
         edited((file) => {
-          file.parents['legacy-0158'].root.nestedVia[0].outside = ['legacy-0170'];
+          superrosids(file).moved[0].taxon = 'legacy-0170';
           file.uncertainPlacements = {
             ...file.uncertainPlacements,
             'legacy-0170': file.uncertainPlacements['legacy-0169']
@@ -330,14 +373,6 @@ describe('file di runtime', () => {
         })
       )
     ).not.toMatch(/uncertainPlacements non coincide/);
-    // Each placement names a taxon within its member, and a junction of the plan with that member as an arm (Pinales,
-    // through Pinopsida at Gimnosperme's (Pinopsida, Gnetopsida)).
-    expect(problemsOf(edited((file) => (file.uncertainPlacements['legacy-0016'][0].member = 'legacy-0031')))).toMatch(
-      /uncertainPlacements: legacy-0016 non sta in legacy-0031/
-    );
-    expect(problemsOf(edited((file) => (file.uncertainPlacements['legacy-0016'][0].junctionRef = 'root')))).toMatch(
-      /uncertainPlacements: legacy-0016 rimanda a uno snodo senza legacy-0015/
-    );
     expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].id = 'j00000000')))).toMatch(/id errato/);
     expect(
       problemsOf(edited((file) => (file.parents[pinopsida].children['legacy-0016'].integrity = 'entangled_nested')))
@@ -373,8 +408,8 @@ describe('file di runtime', () => {
     clade.clades['legacy-0035'].evidence.supportingStudies.pop();
     expect(validateAudit(clade, runtime).join('\n')).toMatch(/legacy-0035: evidenze della radice diverse/);
     const verdict = structuredClone(audit);
-    verdict.clades['legacy-0177'].mixedWith.pop();
-    expect(validateAudit(verdict, runtime).join('\n')).toMatch(/il verdetto di legacy-0177 non è quello/);
+    verdict.clades['legacy-0180'].mixedWith.pop();
+    expect(validateAudit(verdict, runtime).join('\n')).toMatch(/il verdetto di legacy-0180 non è quello/);
     const coverage = edited((file) => (file.coverage[pinopsida].reason = 'no_ott_mapping'));
     expect(validateAudit({ ...audit, runtimeContentSha256: coverage.contentSha256 }, coverage).join('\n')).toMatch(
       /copertura di legacy-0015/
@@ -434,9 +469,11 @@ describe('file di runtime', () => {
     // both ways marked ±.
     expect(renderPlan(runtime.parents['legacy-0035'], tree)).toBe('#0035 = (Nymphaeales, #0037)[contested: pg_1242]');
     expect(renderPlan(runtime.parents['legacy-0074'], tree)).toBe('#0074 = (#0075, #0078)[contested: ±ot_2304]');
+    // The COM clade moves (F1): #0177 has the status of its test among the fabids, its stroke too.
     expect(renderPlan(runtime.parents['legacy-0177'], tree)).toBe(
-      '#0177 = (clade COM, clade azotofissatore)~[contradicted]'
+      '#0177 = (clade COM, clade azotofissatore)[contested: ot_2116]'
     );
+    expect(renderPlan(runtime.parents['legacy-0180'], tree)).toBe('#0180 = (Oxalidales, Malpighiales)~[contradicted]');
     const names = [...tree.nodeById.keys()].map((id) => displayName(tree, id));
     const parsed = parsePlan('{Crassula ovata, Crassula undulatifolia?, Crassula arborescens}[given]', names);
     expect(canonicalPlan(parsed)).toBe('{Crassula arborescens, Crassula ovata, Crassula undulatifolia?}[given]');
@@ -541,8 +578,11 @@ describe('invarianti della copertura', () => {
 });
 
 describe('collocazioni incerte', () => {
-  it('ogni taxon che attraversa un annidamento, e il membro annidato stesso quando non ne nomina nessuno', () => {
+  it('ogni taxon che si sposta, in ogni snodo dove si sposta, con il suo gruppo fratello nel sintetico', () => {
     const parents = {
+      q: {
+        root: { id: 'root', arms: [{ childId: 'x' }, { childId: 'y' }], moved: [{ taxon: 'c1', synthSister: ['x'] }] }
+      },
       p: {
         root: {
           id: 'root',
@@ -550,18 +590,25 @@ describe('collocazioni incerte', () => {
             {
               id: 'j1',
               arms: [{ childId: 'a' }, { childId: 'b' }],
-              nestedVia: [{ member: 'a', siblings: ['b'], with: [], outside: [] }]
+              moved: [{ taxon: 'a1', member: 'a', synthSister: ['b'] }]
             },
             { childId: 'c' }
           ],
-          nestedVia: [{ member: 'c', siblings: ['a', 'b'], with: ['c1'], outside: ['c2'] }]
+          moved: [
+            { taxon: 'c1', member: 'c', synthSister: ['a', 'b'] },
+            { taxon: 'c2', member: 'c', synthSister: ['a'] }
+          ]
         }
       }
     };
+    // By taxon; a taxon that moves at several junctions has one placement each, parents in id order.
     expect(uncertainPlacementsOf(parents)).toEqual({
-      a: [{ parentId: 'p', junctionRef: 'j1', kind: 'with', member: 'a', siblings: ['b'] }],
-      c1: [{ parentId: 'p', junctionRef: 'root', kind: 'with', member: 'c', siblings: ['a', 'b'] }],
-      c2: [{ parentId: 'p', junctionRef: 'root', kind: 'outside', member: 'c', siblings: ['a', 'b'] }]
+      a1: [{ parentId: 'p', junctionRef: 'j1', member: 'a', synthSister: ['b'] }],
+      c1: [
+        { parentId: 'p', junctionRef: 'root', member: 'c', synthSister: ['a', 'b'] },
+        { parentId: 'q', junctionRef: 'root', synthSister: ['x'] }
+      ],
+      c2: [{ parentId: 'p', junctionRef: 'root', member: 'c', synthSister: ['a'] }]
     });
   });
 });

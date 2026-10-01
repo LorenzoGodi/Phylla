@@ -31,7 +31,7 @@ import {
 import { seed } from './db';
 import { activePlacements, buildRelations, nextChildOrder, visibleNodeIds, visibleTree } from './domain';
 import { cladogramAnchors, type EdgeAnchors } from './edgePath';
-import { collapsedBranchLine, filteredTaxaLine } from './forkLabels';
+import { collapsedBranchLine, filteredBranchesLine } from './forkLabels';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
@@ -341,6 +341,14 @@ describe('cladogramma planare', () => {
       BRANCH_SUPPORT.uncertainPlacements[idOfName('Pinales')]
     );
     expect(describeBranches(idOfName('Gnetopsida'), seed.nodes, seed.placements).uncertain).toEqual([]);
+    // A taxon that moves into a grouping from outside (Aquifoliales among the lamiids, beside Garryales) is uncertain
+    // there while it stays outside it; moved into the lamiids, it is no longer where Open Tree judged it, at either fork.
+    const aquifoliales = idOfName('Aquifoliales');
+    expect(
+      describeBranches(aquifoliales, seed.nodes, seed.placements).uncertain.map((entry) => entry.parentId)
+    ).toEqual(['legacy-0313', idOfName('euasteridi I (lamiidi)')]);
+    const intoLamiids = withMoves({ Aquifoliales: 'euasteridi I (lamiidi)' });
+    expect(describeBranches(aquifoliales, seed.nodes, intoLamiids).uncertain).toEqual([]);
   });
 
   it('dissolve nel rastrello sopra i raggruppamenti che gli studi respingono', () => {
@@ -662,6 +670,18 @@ describe('cladogramma planare', () => {
       notation: '((A, B), D)',
       junctions: ['j8:supported:solid', 'root:given:solid']
     });
+    // Arms Open Tree mixes beyond a few taxa that move (`arms_mixed`) dash the split while its nested child is drawn;
+    // with that child hidden, the junction follows its evidence again.
+    const mixedArms = plan('root', 'given', [
+      {
+        ...plan('j10', 'supported', [leaf('a'), leaf('b'), leaf('c')], ['c']),
+        reasons: ['members_nested', 'arms_mixed'],
+        stroke: 'dashed'
+      },
+      leaf('d')
+    ]);
+    expect(drawnWith(mixedArms, []).junctions).toEqual(['j10:supported:dashed:rake', 'root:given:solid']);
+    expect(drawnWith(mixedArms, ['c']).junctions).toEqual(['j10:supported:solid', 'root:given:solid']);
     // A rake the view leaves with two arms is a fork.
     const rake = plan('root', 'given', [plan('j7', 'supported', [leaf('a'), leaf('b'), leaf('c')]), leaf('d')]);
     expect(drawnWith(rake, []).junctions).toEqual(['j7:supported:solid:rake', 'root:given:solid']);
@@ -1343,11 +1363,15 @@ describe('diramazioni descritte', () => {
             .map(({ id, status, stroke, shape }) => ({ id, status, stroke, shape }))
             .sort(byId)
         );
-        // A child Open Tree nests in a sibling does not dash its junction, whatever junctions the view merged: a
-        // given or supported grouping stays solid (the arm of the taxon that crosses is the uncertain one).
+        // A child Open Tree nests in a sibling does not dash its junction, whatever junctions the view merged, when a
+        // few taxa that move explain it: a given or supported grouping stays solid (the arm of each taxon that moves
+        // is the uncertain one). When none do (`arms_mixed`), the split itself is dashed.
+        const plan = BRANCH_SUPPORT.parents[parentId];
         for (const junction of forkJunctions(described!.root)) {
-          if (junction.nestedMembers.length && ['given', 'supported'].includes(junction.status))
-            expect(junction.stroke, `${label} · ${junction.id}`).toBe('solid');
+          if (!junction.nestedMembers.length || !['given', 'supported'].includes(junction.status)) continue;
+          const planned = plan && planJunctions(plan.root).find((item) => item.id === junction.armsFrom);
+          const mixed = planned?.reasons.includes('arms_mixed') ?? false;
+          expect(junction.stroke, `${label} · ${junction.id}`).toBe(mixed ? 'dashed' : 'solid');
         }
       }
     }
@@ -1373,9 +1397,10 @@ describe('diramazioni descritte', () => {
     const lone = describeBranches(solanum, loneNodes, shown.slice(0, 1), { allActivePlacements });
     expect(describeFork(solanum, loneNodes, shown.slice(0, 1), { allActivePlacements })).toBeNull();
     expect(lone.hiddenChildCount).toBe(2);
-    // Taxa, not children: the count reaches through the anonymous clades they hang from.
-    expect(filteredTaxaLine(2)).toBe('2\u00a0taxa nascosti dai filtri');
-    expect(filteredTaxaLine(1)).toBe('1\u00a0taxon nascosto dai filtri');
+    // Branches: the hidden children the card would branch to, through the anonymous clades they hang from; not the
+    // taxa below them, which only the collapsed wedge counts.
+    expect(filteredBranchesLine(2)).toBe('2\u00a0rami nascosti dai filtri');
+    expect(filteredBranchesLine(1)).toBe('1\u00a0ramo nascosto dai filtri');
   });
 
   it('trova la giunzione che il canvas disegna sopra ogni taxon, in ogni vista', () => {

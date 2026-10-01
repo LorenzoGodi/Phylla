@@ -5,7 +5,8 @@
 // above species rank, taxa known only to name lists (GBIF, IRMNG, WoRMS). A unit is represented when it holds at
 // least one named node of a local child's subtree. A unit that the poster does not draw (no local node maps to it) is
 // replaced by its own children when it has no rank (Core_Lamiales, the BOP clade: groupings OTT inserts between
-// ranks) or when it holds the nodes of two or more local children (the poster skips that level).
+// ranks), when it holds the nodes of two or more local children (the poster skips that level), or when it ranks above
+// a local child's own taxon of the rank most units have (Apiineae, a suborder, over the family Apiaceae in Apiales).
 import { compareCodeUnits } from './canonical-json.mjs';
 import { isNamed } from './local-tree.mjs';
 import {
@@ -46,6 +47,75 @@ export const PLACEHOLDER_NAME = new RegExp(POLICY.coverage.placeholderName, 'i')
 export const HYBRID_NAME = new RegExp(POLICY.coverage.hybridName);
 
 const UNRANKED_TERMINAL = 'no rank - terminal';
+
+/** OTT's ranks from the highest down, as far as this release uses them; an OTT rank not listed is not compared. */
+const OTT_RANKS = [
+  'domain',
+  'superkingdom',
+  'kingdom',
+  'subkingdom',
+  'infrakingdom',
+  'superphylum',
+  'superdivision',
+  'phylum',
+  'division',
+  'subphylum',
+  'subdivision',
+  'infraphylum',
+  'superclass',
+  'class',
+  'subclass',
+  'infraclass',
+  'superorder',
+  'order',
+  'suborder',
+  'infraorder',
+  'parvorder',
+  'superfamily',
+  'family',
+  'subfamily',
+  'supertribe',
+  'tribe',
+  'subtribe',
+  'genus',
+  'subgenus',
+  'section',
+  'subsection',
+  'series',
+  'subseries',
+  'species group',
+  'species subgroup',
+  'species',
+  'subspecies',
+  'varietas',
+  'variety',
+  'forma'
+];
+const RANK_LEVEL = new Map(OTT_RANKS.map((rank, level) => [rank, level]));
+
+/** Whether OTT rank `a` is above rank `b` (false when either is not a listed rank). */
+export const rankAbove = (a, b) => RANK_LEVEL.has(a) && RANK_LEVEL.has(b) && RANK_LEVEL.get(a) < RANK_LEVEL.get(b);
+
+/**
+ * The rank a parent's units are divided at, among mixed ranks (`rankedCounts` entries): the highest that two units or
+ * more share, since a rank only one unit has is an odd level, and lower ranks beside a higher one are mostly
+ * incertae-sedis leftovers (eleven genera beside the seven subfamilies of Lamiaceae); else the rank most units have.
+ */
+export function principalRank(ranks) {
+  const shared = ranks.filter(([rank, count]) => count >= 2 && RANK_LEVEL.has(rank));
+  if (!shared.length) return ranks[0]?.[0] ?? null;
+  return shared.reduce((best, entry) => (RANK_LEVEL.get(entry[0]) < RANK_LEVEL.get(best[0]) ? entry : best))[0];
+}
+
+/**
+ * The rank most units have, by count; on a tie the highest rank, then the name (F2: the incertae-sedis genera beside
+ * three subfamilies of Euphorbiaceae do not make it a family of genera). `counts`: `Map<rank, number>`. Returns the
+ * ranked entries `[rank, count]`, the dominant one first.
+ */
+export function rankedCounts(counts) {
+  const level = (rank) => RANK_LEVEL.get(rank) ?? OTT_RANKS.length;
+  return [...counts].sort(([a, m], [b, n]) => n - m || level(a) - level(b) || compareCodeUnits(a, b));
+}
 
 export const COVERAGE_STATUSES = Object.freeze(['complete', 'partial', 'not_applicable', 'unknown']);
 export const MISSING_EXAMPLES = 5;
@@ -324,9 +394,26 @@ export function coverageOf(parentId, ctx) {
         holders.set(position.unit, set);
       }
     }
+    // F2: the rank most units have, when strictly more units have it than any other; a unit ranked above the own taxon
+    // of a local child of that rank stands between the parent and the level it counts (Apiineae over Apiaceae).
+    const rankCounts = new Map();
+    for (const unit of units) {
+      const rank = unitInfo.get(unit).rank ?? 'no rank';
+      rankCounts.set(rank, (rankCounts.get(rank) ?? 0) + 1);
+    }
+    const [first, next] = rankedCounts(rankCounts);
+    const level = !first || (next && next[1] === first[1]) ? null : first[0];
+    const above = new Set();
+    for (const childId of childIds) {
+      const own = ctx.ottOf(childId);
+      if (own == null || infoOf(own)?.rank !== level) continue;
+      const position = positionOf(own);
+      if (position.kind === 'unit' && position.unit !== own && rankAbove(unitInfo.get(position.unit).rank, level))
+        above.add(position.unit);
+    }
     const toExpand = [...units]
       .filter((unit) => !drawn.has(unit) && !apgUnits.has(unit))
-      .filter((unit) => unitInfo.get(unit).rank === 'no rank' || (holders.get(unit)?.size ?? 0) >= 2)
+      .filter((unit) => unitInfo.get(unit).rank === 'no rank' || (holders.get(unit)?.size ?? 0) >= 2 || above.has(unit))
       .sort((a, b) => a - b);
     if (!toExpand.length) break;
     const missing = toExpand.filter((unit) => !childrenOf(unit));
@@ -464,7 +551,7 @@ export function coverageOf(parentId, ctx) {
     const rank = unitInfo.get(unit).rank ?? 'no rank';
     rankCounts.set(rank, (rankCounts.get(rank) ?? 0) + 1);
   }
-  const ranks = [...rankCounts].sort(([a, m], [b, n]) => n - m || compareCodeUnits(a, b));
+  const ranks = rankedCounts(rankCounts);
   // The largest missing units first: those above species rank by their synth tips, then single species, those with
   // a source beyond the name lists first; the name breaks ties. For a taxon the synthesis breaks, `node_info` counts
   // the tips of its MRCA, an upper bound: big broken groups (Panicoideae, Rhamnaceae) still come first, at the price
@@ -510,7 +597,11 @@ export function coverageOf(parentId, ctx) {
   record.total = total;
   record.childRank = ranks[0][0];
   if (ranks.length > 1) record.ranks = Object.fromEntries(ranks);
-  if (missing.length) record.missingExamples = missing.slice(0, MISSING_EXAMPLES).map((unit) => unit.name);
+  // F2: of mixed ranks, the examples are units of the parent's principal rank (`principalRank`): no incertae-sedis
+  // genus beside subfamilies. An example never claims the list is whole: the app says "tra i mancanti".
+  const principal = principalRank(ranks);
+  const examples = ranks.length > 1 ? missing.filter((unit) => (unit.rank ?? 'no rank') === principal) : missing;
+  if (examples.length) record.missingExamples = examples.slice(0, MISSING_EXAMPLES).map((unit) => unit.name);
   if (outsideChildIds.length) {
     record.outsideChildIds = outsideChildIds;
     // Where OTT files each of them: the parent of the child's own taxon (Pisum for Lathyrus oleraceus, which OTT

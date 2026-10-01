@@ -40,7 +40,7 @@ import {
 import {
   collapsedBranchLine,
   coverageLines,
-  filteredTaxaLine,
+  filteredBranchesLine,
   lineText,
   nodeNamer,
   placementLines,
@@ -557,7 +557,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
         hiddenTaxa > 0
           ? [collapsedBranchLine(hiddenTaxa)]
           : branches.hiddenChildCount > 0
-            ? [filteredTaxaLine(branches.hiddenChildCount)]
+            ? [filteredBranchesLine(branches.hiddenChildCount)]
             : [],
       // Open Tree's verdict on the grouping above the taxon, and on how many of its members the poster shows.
       placementVerdict: placementLines(branches.above, nameOf, undefined, {

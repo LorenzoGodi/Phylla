@@ -2168,8 +2168,8 @@ test('un gruppo con altri membri fuori dal poster continua la sua barra in tre p
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
   // The Inspector gives the numbers, in Open Tree's taxonomy.
   await expect(page.locator('.inspector .detail-list [data-verdict="coverage"] > span')).toHaveText([
-    'Nel poster 3 delle 9\u00a0famiglie di Rosales',
-    'Mancano, tra gli altri: Rhamnaceae, Ulmaceae, Cannabaceae, Elaeagnaceae e Dirachmaceae'
+    'Nel poster 3 delle 9\u00a0famiglie che la tassonomia di Open Tree attribuisce a Rosales',
+    'Tra i mancanti: Rhamnaceae, Ulmaceae, Cannabaceae, Elaeagnaceae e Dirachmaceae'
   ]);
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
@@ -2276,9 +2276,10 @@ test('un filtro di rango dice quanti taxa lascia fuori, e se non resta nulla lo 
   await expect.poll(() => page.locator('.filter-cue').count()).toBeGreaterThan(40);
   await expect(cueOf('Lauraceae')).toHaveText('+1');
   // A no-break space keeps the count with its noun, as in the Inspector's line. The
-  // count reaches through anonymous clades, so it counts taxa, not children.
-  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1\u00a0taxon nascosto dai filtri');
-  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2\u00a0taxa nascosti dai filtri');
+  // count is of the branches the card would have (its hidden children, through
+  // anonymous clades), not of the taxa below them, which only a collapsed wedge counts.
+  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1\u00a0ramo nascosto dai filtri');
+  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2\u00a0rami nascosti dai filtri');
   await expect(cueOf('magnoliidi')).toHaveText('+3');
   await expect(cueOf('Pinopsida')).toHaveCount(0);
   // From afar the cues are not drawn, so the legend does not key them.
@@ -2323,9 +2324,9 @@ test('un filtro di rango dice quanti taxa lascia fuori, e se non resta nulla lo 
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
   // The Inspector says it in the same words, and the legend keys the cue.
   await expect(page.locator('.inspector .detail-list .fork-status > span')).toHaveText([
-    '1\u00a0taxon nascosto dai filtri'
+    '1\u00a0ramo nascosto dai filtri'
   ]);
-  await expect(legend.locator('.cladogram-legend__filtered')).toHaveText('+NTaxa nascosti dai filtri');
+  await expect(legend.locator('.cladogram-legend__filtered')).toHaveText('+NRami nascosti dai filtri');
   await expect(legend.getByRole('listitem').filter({ hasText: 'Ramo compresso' })).toHaveCount(0);
   await page.waitForTimeout(800);
   expect(await cuePlacement()).toEqual([]);
@@ -2811,12 +2812,11 @@ test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli alt
   const relation = details.locator('[data-verdict="placement"] > span');
   const coverage = details.locator('[data-verdict="coverage"] > span');
   const provenance = details.locator('.verdict-provenance');
-  // The grouping with Gnetopsida is supported, and its fork solid: that leads. Open Tree's synthetic tree
-  // puts Pinales outside Gnetopsida and the other conifers, which the fork says in short.
-  // A no-break space keeps a count with its noun.
+  // The grouping with Gnetopsida is supported, and its fork solid: that leads. Pinales moves in Open Tree's
+  // synthetic tree, which the fork says in short. A no-break space keeps a count with its noun.
   await expect(relation).toHaveText([
     /^Raggruppamento con Gnetopsida sostenuto da 4\u00a0studi \(/,
-    'Posizione incerta per l’albero di sintesi di Open Tree: Pinales fuori sia da Gnetopsida sia dal resto di Pinopsida'
+    'Posizione incerta di Pinales per l’albero di sintesi di Open Tree'
   ]);
   // OTT's Pinopsida has no children that count: no numbers.
   await expect(coverage).toHaveCount(0);
@@ -2849,22 +2849,26 @@ test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli alt
   await expect(inspector.getByRole('heading', { name: 'Cupressales', exact: true })).toBeVisible();
   await expect(page.locator('.react-flow__node.is-focused article[aria-label="Cupressales"]')).toHaveCount(1);
   await expect(relation).toHaveText([/^Raggruppamento con Araucariales sostenuto da 6\u00a0studi \(.+ e altri 3\)$/]);
-  await expect(coverage).toHaveText(['Tutte le famiglie di Cupressales sono nel poster']);
+  await expect(coverage).toHaveText([
+    'Tutte le famiglie che la tassonomia di Open Tree attribuisce a Cupressales sono nel poster'
+  ]);
   // Pinales stands beside that pair in the classification, which places it, and shows its coverage.
   await inspector
     .getByRole('list', { name: 'Altri figli di Pinopsida' })
     .getByRole('button', { name: /Pinales/ })
     .click();
   await expect(inspector.getByRole('heading', { name: 'Pinales', exact: true })).toBeVisible();
-  // Its own placement is the uncertain one: its arm is dashed, and its Inspector says why.
+  // Its own placement is the uncertain one: its arm is dashed, and its Inspector says where Open Tree puts it.
   await expect(relation).toHaveText([
-    'Posizione incerta: per l’albero di sintesi di Open Tree Pinales sta fuori sia da Gnetopsida sia dal resto di Pinopsida'
+    'Posizione incerta di Pinales: l’albero di sintesi di Open Tree lo colloca accanto ad Araucariales, Cupressales e Gnetopsida'
   ]);
   await expect(page.locator(`.react-flow__edge[data-id="${seedPlacementInto('Pinales')}"] g`).first()).toHaveAttribute(
     'data-placement',
     'uncertain'
   );
-  await expect(coverage).toHaveText(['L’unica famiglia di Pinales è nel poster']);
+  await expect(coverage).toHaveText([
+    'L’unica famiglia che la tassonomia di Open Tree attribuisce a Pinales è nel poster'
+  ]);
   await expect(provenance).toHaveCount(1);
 
   // Gimnosperme sits at a given fork, the root of Spermatophyta, and shows its four
@@ -2872,7 +2876,9 @@ test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli alt
   await inspector.getByRole('button', { name: /Gimnosperme/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Gimnosperme', exact: true })).toBeVisible();
   await expect(relation).toHaveText(['Posizione data dalla classificazione']);
-  await expect(coverage).toHaveText(['Tutte le classi delle Gimnosperme sono nel poster']);
+  await expect(coverage).toHaveText([
+    'Tutte le classi che la tassonomia di Open Tree attribuisce alle Gimnosperme sono nel poster'
+  ]);
   await expect(page.locator('article[aria-label="Cycadopsida"]')).toHaveAttribute('data-rank', 'classe');
   await expect(details).toContainText(/Tipo\s*Clade/);
   await expect(
@@ -2913,56 +2919,78 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
   await expect(relation).toHaveText(['L’albero di sintesi di Open Tree raggruppa invece Liliales con Asparagales']);
   // Counted as in APG IV: Hyacinthaceae and Laxmanniaceae are Asparagaceae, not missing families.
   const coverage = inspector.locator('.detail-list [data-verdict="coverage"] > span');
+  // The count is of the families Open Tree's taxonomy gives Asparagales, and the missing ones are examples.
   await expect(coverage).toHaveText([
-    'Nel poster 5 delle 14\u00a0famiglie di Asparagales',
-    'Mancano, tra gli altri: Hypoxidaceae, Asteliaceae, Tecophilaeaceae, Boryaceae e Blandfordiaceae'
+    'Nel poster 5 delle 14\u00a0famiglie che la tassonomia di Open Tree attribuisce ad Asparagales',
+    'Tra i mancanti: Hypoxidaceae, Asteliaceae, Tecophilaeaceae, Boryaceae e Blandfordiaceae'
   ]);
   // Leeaceae is part of Vitaceae: Vitales is complete, and its branch carries no coverage mark.
   await open('Vitales', 'ordine');
-  await expect(coverage).toHaveText(['L’unica famiglia di Vitales è nel poster']);
+  await expect(coverage).toHaveText([
+    'L’unica famiglia che la tassonomia di Open Tree attribuisce a Vitales è nel poster'
+  ]);
   await expect(page.locator('.coverage-mark[data-parent="legacy-0169"]')).toHaveCount(0);
   // Vitaceae below it still lacks tribes: its mark stays.
   await expect(page.locator('.coverage-mark[data-parent="legacy-0170"]')).toHaveCount(1);
 
-  // Open Tree places clade COM among the malvids: the grouping with the nitrogen-fixing clade is contradicted,
-  // and the arm to COM is dashed.
+  // Open Tree places the clade COM among the malvids: COM moves, so its own arm is dashed, while its fork with the
+  // nitrogen-fixing clade keeps the stroke of its studies among the fabids.
   await open('clade COM', 'clade');
+  await expect(page.locator('.react-flow__edge[data-id="placement-legacy-0178"] g')).toHaveAttribute(
+    'data-placement',
+    'uncertain'
+  );
   await expect(page.locator('.react-flow__edge[data-id="placement-legacy-0178"] g[data-stroke]')).toHaveAttribute(
     'data-stroke',
-    'dashed'
+    'solid'
   );
-  // The line names the arm that crosses, with its article, and COM's own placement follows.
+  // Where Open Tree puts it leads, with its article and pronoun; the grouping's studies follow.
   await expect(relation).toHaveText([
-    'L’albero di sintesi di Open Tree raggruppa invece il clade COM con Picramniales, Sapindales, Huerteales, Brassicales e Malvales',
-    'Posizione incerta: per l’albero di sintesi di Open Tree il clade COM si raggruppa con le eurosidi II (malvidi)'
+    'Posizione incerta del clade COM: l’albero di sintesi di Open Tree lo colloca accanto a Sapindales, Huerteales, Brassicales e Malvales',
+    /^Raggruppamento con il clade azotofissatore sostenuto da 8\u00a0studi, contestato da 1\u00a0studio \(/
   ]);
+  // A bystander is not blamed: Picramniales does not move, the clade it heads is solid, and COM is said to be in it.
+  await open('Picramniales', 'ordine');
+  await expect(relation).toHaveText([
+    /^Raggruppamento con il gruppo di Sapindales, Huerteales e altri 2 sostenuto da 10\u00a0studi/,
+    'L’albero di sintesi di Open Tree colloca in questo raggruppamento anche il clade COM, di posizione incerta'
+  ]);
+  await expect(page.locator('.react-flow__edge[data-id="placement-legacy-0256"] g[data-stroke]')).toHaveAttribute(
+    'data-stroke',
+    'solid'
+  );
+  await expect(page.locator('.react-flow__edge[data-id="placement-legacy-0256"] g').first()).not.toHaveAttribute(
+    'data-placement',
+    'uncertain'
+  );
   // The groupings the studies reject are not drawn: the rake says which, with the studies for and against.
   await open('Boraginales', 'ordine');
   await expect(relation.first()).toHaveText(
-    'Gli studi respingono i raggruppamenti Boraginales + Gentianales + Vahliales + Solanales (1 contro 7) e Boraginales + Gentianales (1 contro 7): l’ordine di questi rami non è noto'
+    'Gli studi respingono i raggruppamenti Boraginales + Gentianales + Vahliales + Solanales (1\u00a0studio a favore, 7 contro) e Boraginales + Gentianales (1\u00a0studio a favore, 7 contro), e non concordano su un’alternativa: il poster non ne disegna l’ordine'
   );
-  // Crassula's species scattered among Kalanchoe's: Open Tree does not resolve their order, nothing is 'mixed'.
+  // Crassula's species scattered among Kalanchoe's: Open Tree does not tell them apart, nothing is 'mixed'.
   await open('Kalanchoe', 'genere');
   await expect(relation).toHaveText([
     'Posizione data dalla classificazione',
-    'Open Tree non risolve l’ordine tra Crassula e Kalanchoe'
+    'Open Tree non separa Kalanchoe da Crassula'
   ]);
 
-  // A rake: no order of divergence, inside the genus that places it; its unplaced species cannot be placed at all.
+  // A rake: no order of divergence, inside the genus that gives only who belongs; its unplaced species cannot be
+  // placed at all.
   await open('Crassula ovata', 'specie');
-  await expect(relation).toHaveText(['Ordine di divergenza non noto', 'Posizione data dalla classificazione']);
+  await expect(relation).toHaveText(['Ordine di divergenza non noto', 'Appartenenza data dalla classificazione']);
   await open('Crassula undulatifolia', 'specie');
   await expect(relation).toHaveText(['Non collocabile nell’albero di Open Tree']);
 
-  // A nested child: the one member that crosses is named, never the whole clade.
+  // A nested child: the one member that moves is named, never the whole clade.
   await open('Gunnerales', 'ordine');
   await expect(relation).toHaveText([
     'Posizione data dalla classificazione',
-    'Posizione incerta per l’albero di sintesi di Open Tree: Dilleniales con Gunnerales'
+    'Posizione incerta di Dilleniales per l’albero di sintesi di Open Tree'
   ]);
   await open('Dilleniales', 'ordine');
   await expect(relation.first()).toHaveText(
-    'Posizione incerta: per l’albero di sintesi di Open Tree Dilleniales si raggruppa con Gunnerales'
+    'Posizione incerta di Dilleniales: l’albero di sintesi di Open Tree lo colloca accanto a Gunnerales'
   );
   // A study with results both ways counts on neither side, named and linked apart.
   await open('Poales', 'ordine');
@@ -2985,7 +3013,34 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
   await expect(page.locator('article[aria-label="Fragaria × ananassa"]')).toHaveCount(1);
   // Nothing counted because Open Tree files the pea in Pisum: the disagreement leads, with no '0 di 190'.
   await open('Lathyrus', 'genere');
-  await expect(coverage).toHaveText(['Open Tree colloca Lathyrus oleraceus in Pisum']);
+  await expect(coverage).toHaveText(['Open Tree colloca Lathyrus oleraceus in Pisum, non in Lathyrus']);
+  await open('Aroideae', 'sottofamiglia');
+  await expect(coverage).toHaveText(['Open Tree colloca Philodendreae in Philodendroideae, non in Aroideae']);
+  // A count is of what Open Tree's taxonomy gives the parent, and its missing members are examples.
+  await open('Ebenaceae', 'famiglia');
+  await expect(coverage).toHaveText([
+    'Nel poster 1 dei 6\u00a0generi che la tassonomia di Open Tree attribuisce a Ebenaceae',
+    'Tra i mancanti: Euclea, Lissocarpa, Royena, Maba e Tetraclis'
+  ]);
+  // Aquifoliales moves to Garryales, among the lamiids; Garryales is no bystander that moves.
+  await open('Aquifoliales', 'ordine');
+  await expect(relation).toHaveText([
+    'Posizione incerta di Aquifoliales: l’albero di sintesi di Open Tree lo colloca accanto a Garryales'
+  ]);
+  // Garryales with the core lamiids holds Aquifoliales in Open Tree, which moves there too: the grouping keeps its
+  // studies (one for, one against), and Aquifoliales is said to be in it.
+  await open('Garryales', 'ordine');
+  await expect(relation).toHaveText([
+    /^Incerto il raggruppamento con Icacinales, Boraginales e altri 4: contestato da 1\u00a0studio \(Zanne et al\. 2013\), sostenuto da 1\u00a0studio$/,
+    'L’albero di sintesi di Open Tree colloca in questo raggruppamento anche Aquifoliales, di posizione incerta'
+  ]);
+  // Every study against the groupings of Escalloniales draws one clade instead: said on a line of its own, never
+  // 'non concordano'.
+  await open('Escalloniales', 'ordine');
+  await expect(relation.nth(0)).toHaveText(/: il poster non ne disegna l’ordine$/);
+  await expect(relation.nth(1)).toHaveText(
+    'Gli studi contrari raggruppano invece Bruniales, Apiales, Paracryphiales e Dipsacales, senza Escalloniales'
+  );
 });
 
 test('una specie da identificare non mostra mai il segnaposto dei dati', async ({ page }) => {
@@ -3329,8 +3384,8 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   // Pinaceae's children are no longer those Open Tree's verification counted: its numbers say so.
   const coverage = inspector.locator('.detail-list [data-verdict="coverage"] > span');
   const pinaceaeCoverage = [
-    'Nel poster 1 degli 11\u00a0generi di Pinaceae',
-    'Mancano, tra gli altri: Pinus, Abies, Picea, Tsuga e Pseudotsuga'
+    'Nel poster 1 degli 11\u00a0generi che la tassonomia di Open Tree attribuisce a Pinaceae',
+    'Tra i mancanti: Pinus, Abies, Picea, Tsuga e Pseudotsuga'
   ];
   await inspector
     .locator('.lineage-list')
