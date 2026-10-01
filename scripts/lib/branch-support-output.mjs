@@ -14,6 +14,7 @@ import {
   GENERATOR,
   POLICY,
   SCHEMA_VERSION,
+  SPECIES_LEVEL_RANKS,
   filesBase,
   releaseUrl,
   shapeOf,
@@ -36,9 +37,15 @@ import { junctionId } from './split-analysis.mjs';
  * @property {string[]} nestedMembers child arms nested in a sibling in the synth (`^`)
  * @property {string[]} unresolvedMembers child arms scattered in a synth polytomy with a sibling (`°`)
  * @property {string[]} unplacedMembers root only: children with nothing the synth places (`?`)
- * @property {{supportingStudies: string[], contestingStudies: string[], unsampledUnits: string[]}} [evidence]
+ * @property {Array<{member: string, siblings: string[], with: string[], outside: string[]}>} [nestedVia] one per
+ *   nested member, when there is one: the siblings it holds in the synth, and its poster taxa (below it) that make the
+ *   two inseparable, grouping `with` those siblings or sitting `outside` them and the rest of the member
+ * @property {string[]} [mixedWith] inner junction only, `contradicted`: poster taxa outside the parent that the synth
+ *   places inside the grouping (the highest of them); the root of an anonymous clade has them in `clades`
+ * @property {{supportingStudies: string[], contestingStudies: string[], unsampledUnits: string[], mixedStudies?: string[]}} [evidence]
  *   distinct studies (keys of `studies`); absent at the root of a named parent. `unsampledUnits` (children no
- *   supporting study samples) stays because the stroke rule reads it.
+ *   supporting study samples) stays because the stroke rule reads it. A study with results both ways is in neither
+ *   list but in `mixedStudies` (only when there is one).
  * @typedef {object} ParentPlan
  * @property {string} parentId
  * @property {string|null} parentName
@@ -60,10 +67,15 @@ import { junctionId } from './split-analysis.mjs';
  * @property {string[]} [outsideChildIds] local children OTT places outside the parent
  * @property {string[]} [excludedChildIds] local children OTT places only among the units that do not count
  * @property {string[]} [unmatchedChildIds] local children without an OTT taxon of their own
+ * @property {Record<string, string>} [outsideIn] for each of `outsideChildIds`, the OTT taxon that holds it
+ * @property {false} [countsReliable] units are species, whose OTT lists hold synonyms and hybrids: no ratio, no examples
+ * @property {true} [representedElsewhere] nothing represented because OTT files the poster's children elsewhere
  * @typedef {object} CladeVerdict one per anonymous clade
  * @property {Exclude<JunctionStatus, 'given'>} status
  * @property {Array<{units: string[], status: JunctionStatus}>} [synthAlternatives] `contradicted`: what Open Tree
  *   groups instead (frontier units of the clade's named context)
+ * @property {string[]} [mixedWith] `contradicted`: poster taxa outside the clade's named context that the synth places
+ *   inside the clade (the highest of them)
  * @property {string[]} [unplacedUnits] `untestable`: units with nothing the synth places
  * @typedef {object} BranchSupportFile
  * @property {2} schemaVersion
@@ -206,7 +218,8 @@ function childRecord(result, parent, childId) {
 }
 
 function decorateJunction(skeleton, context) {
-  const { parentId, parentNamed, analysis, claimFor, rootStatus, rootEvidence, childIndex } = context;
+  const { parentId, parentNamed, analysis, claimFor, outsideFor, rootStatus, rootEvidence, childIndex, nestedVia } =
+    context;
   const isRoot = skeleton.id === 'root';
   const arms = skeleton.arms.map((arm) => (arm.childId ? { childId: arm.childId } : decorateJunction(arm, context)));
   const byLocal = (a, b) => childIndex.get(a) - childIndex.get(b);
@@ -223,6 +236,7 @@ function decorateJunction(skeleton, context) {
   if (unplacedMembers.length) reasonSet.add('unplaced_members');
   let status;
   let evidence;
+  let outside = null;
   if (isRoot) {
     status = rootStatus;
     evidence = rootEvidence;
@@ -231,6 +245,11 @@ function decorateJunction(skeleton, context) {
     if (!claim) throw new Error(`Nessuna verifica per lo snodo ${skeleton.id} di ${parentId}`);
     status = claim.status;
     evidence = claim.evidence;
+    // G2: taxa outside the parent inside the grouping contradict it; beside it in a polytomy, leave it unresolved.
+    // The studies stay: they are what the test among the parent's children found (`withinParent`).
+    outside = outsideFor(skeleton.clusterKey) ?? null;
+    if (outside?.anchors.length) status = 'contradicted';
+    else if (outside) status = 'unresolved_in_synth';
   }
   if (isRoot && parentNamed && status !== 'given') throw new Error(`Radice di ${parentId} con stato ${status}`);
   const junction = {
@@ -245,6 +264,24 @@ function decorateJunction(skeleton, context) {
     stroke: strokeOf(status, nestedMembers, evidence),
     shape: shapeOf(arms.length)
   };
+  if (nestedMembers.length) {
+    junction.nestedVia = nestedMembers.map((member) => {
+      const via = nestedVia.get(member);
+      return {
+        member,
+        siblings: [...via.siblings],
+        with: [...via.with],
+        outside: [...via.outside],
+        withAnchors: [...via.withAnchors],
+        outsideAnchors: [...via.outsideAnchors]
+      };
+    });
+  }
+  if (outside) {
+    if (outside.mixedWith.length) junction.mixedWith = [...outside.mixedWith];
+    junction.outsideParent = { mrca: outside.mrca, anchors: [...outside.anchors], loose: [...outside.loose] };
+    junction.withinParent = { status: claimFor(skeleton.clusterKey).status };
+  }
   if (evidence) junction.evidence = evidence;
   return junction;
 }
@@ -276,14 +313,31 @@ export function buildPlans(result) {
       verdict.evidence = claim.evidence;
     } else if (kind === 'contradicted') {
       verdict.status = 'contradicted';
-      verdict.synthAlternatives = entry.alternatives.map((alternative) => {
-        const claim = claims.get(alternative.claimId);
-        return { units: [...alternative.units], status: claim.status, synthNodeIds: [...alternative.pathNodes] };
-      });
+      if (entry.alternatives.length) {
+        verdict.synthAlternatives = entry.alternatives.map((alternative) => {
+          const claim = claims.get(alternative.claimId);
+          return { units: [...alternative.units], status: claim.status, synthNodeIds: [...alternative.pathNodes] };
+        });
+      }
     } else if (kind === 'untestable') {
       verdict.status = 'untestable';
       verdict.unplacedUnits = [...entry.verdict.unplacedUnits];
     } else verdict.status = 'unresolved_in_synth';
+    if (entry.outside) {
+      if (entry.outside.mixedWith.length) verdict.mixedWith = [...entry.outside.mixedWith];
+      verdict.outsideContext = {
+        mrca: entry.outside.mrca,
+        anchors: [...entry.outside.anchors],
+        loose: [...entry.outside.loose]
+      };
+    }
+    // What the context alone said, before the taxa outside it contradicted the clade.
+    if (entry.withinContext) {
+      const claim = entry.claimId ? claims.get(entry.claimId) : null;
+      verdict.withinContext = claim
+        ? { kind: entry.withinContext, status: claim.status, evidence: claim.evidence }
+        : { kind: entry.withinContext };
+    }
     clades[branchId] = orderKeys(verdict, [
       'cladeId',
       'contextId',
@@ -292,6 +346,9 @@ export function buildPlans(result) {
       'status',
       'unplacedUnits',
       'synthAlternatives',
+      'mixedWith',
+      'outsideContext',
+      'withinContext',
       'evidence'
     ]);
   }
@@ -311,6 +368,8 @@ export function buildPlans(result) {
       analysis: parent.analysis,
       childIndex,
       claimFor: (key) => claims.get(`children|${parentId}|${key}`),
+      outsideFor: (key) => parent.outside.get(key),
+      nestedVia: parent.nestedVia,
       rootStatus: named ? 'given' : clade.status,
       rootEvidence: named ? undefined : clade.evidence
     });
@@ -330,11 +389,15 @@ export function buildPlans(result) {
   return { parents, clades };
 }
 
-/** The runtime evidence of a grouping: distinct studies, and the children no supporting study samples. */
+/**
+ * The runtime evidence of a grouping: distinct studies, the children no supporting study samples and, when there is
+ * one, the studies with results both ways.
+ */
 const slimEvidence = (evidence) => ({
   supportingStudies: [...evidence.supportingStudies],
   contestingStudies: [...evidence.contestingStudies],
-  unsampledUnits: [...evidence.unsampledUnits]
+  unsampledUnits: [...evidence.unsampledUnits],
+  ...(evidence.mixedStudies?.length ? { mixedStudies: [...evidence.mixedStudies] } : {})
 });
 
 export function slimJunction(junction) {
@@ -349,6 +412,15 @@ export function slimJunction(junction) {
     unresolvedMembers: [...junction.unresolvedMembers],
     unplacedMembers: [...junction.unplacedMembers]
   };
+  if (junction.nestedVia) {
+    out.nestedVia = junction.nestedVia.map((via) => ({
+      member: via.member,
+      siblings: [...via.siblings],
+      with: [...via.with],
+      outside: [...via.outside]
+    }));
+  }
+  if (junction.mixedWith) out.mixedWith = [...junction.mixedWith];
   if (junction.evidence) out.evidence = slimEvidence(junction.evidence);
   return out;
 }
@@ -373,6 +445,7 @@ export function slimClade(verdict) {
       status: alternative.status
     }));
   }
+  if (verdict.mixedWith) out.mixedWith = [...verdict.mixedWith];
   if (verdict.unplacedUnits) out.unplacedUnits = [...verdict.unplacedUnits];
   return out;
 }
@@ -399,11 +472,7 @@ export function buildRuntime(result, { recordedOn, recordingSha256 }) {
   const cited = new Set();
   for (const record of Object.values(parents)) {
     walkJunctions(record.root, (junction) => {
-      for (const study of [
-        ...(junction.evidence?.supportingStudies ?? []),
-        ...(junction.evidence?.contestingStudies ?? [])
-      ])
-        cited.add(study);
+      for (const study of studiesOf(junction.evidence)) cited.add(study);
     });
   }
   const studies = {};
@@ -443,6 +512,13 @@ export function buildRuntime(result, { recordedOn, recordingSha256 }) {
   file.contentSha256 = contentHashOf(file);
   return file;
 }
+
+/** Every study a junction's evidence cites: supporting, contesting and mixed. */
+const studiesOf = (evidence) => [
+  ...(evidence?.supportingStudies ?? []),
+  ...(evidence?.contestingStudies ?? []),
+  ...(evidence?.mixedStudies ?? [])
+];
 
 function orderKeys(object, keys) {
   const out = {};
@@ -492,6 +568,7 @@ function coverageEvidence(entry) {
   if (detail.missing !== undefined) evidence.missing = detail.missing;
   if (detail.unverifiedMissing !== undefined) evidence.unverifiedMissing = detail.unverifiedMissing;
   if (detail.missingExamples) evidence.largestMissing = detail.missingExamples;
+  if (detail.shownElsewhere) evidence.shownElsewhere = detail.shownElsewhere;
   if (detail.children) evidence.children = detail.children;
   return { ...record, evidence };
 }
@@ -759,8 +836,18 @@ const junctionSchema = z.lazy(() =>
       nestedMembers: idList,
       unresolvedMembers: idList,
       unplacedMembers: idList,
+      nestedVia: z
+        .array(z.object({ member: z.string().min(1), siblings: idList.min(1), with: idList, outside: idList }).strict())
+        .min(1)
+        .optional(),
+      mixedWith: idList.min(1).optional(),
       evidence: z
-        .object({ supportingStudies: idList, contestingStudies: idList, unsampledUnits: idList })
+        .object({
+          supportingStudies: idList,
+          contestingStudies: idList,
+          unsampledUnits: idList,
+          mixedStudies: idList.min(1).optional()
+        })
         .strict()
         .optional()
     })
@@ -778,7 +865,10 @@ const coverageSchema = z
     missingExamples: z.array(z.string().min(1)).min(1).max(MISSING_EXAMPLES).optional(),
     outsideChildIds: idList.min(1).optional(),
     excludedChildIds: idList.min(1).optional(),
-    unmatchedChildIds: idList.min(1).optional()
+    unmatchedChildIds: idList.min(1).optional(),
+    outsideIn: z.record(z.string().min(1)).optional(),
+    countsReliable: z.literal(false).optional(),
+    representedElsewhere: z.literal(true).optional()
   })
   .strict();
 export const runtimeSchema = z
@@ -842,6 +932,7 @@ export const runtimeSchema = z
             .array(z.object({ units: idList.min(2), status: junctionStatus }).strict())
             .min(1)
             .optional(),
+          mixedWith: idList.min(1).optional(),
           unplacedUnits: idList.min(1).optional()
         })
         .strict()
@@ -940,12 +1031,43 @@ export function validateRuntime(file, tree) {
         problems.push(`${where}: unresolvedMembers diversi dai figli irrisolti`);
       if (junction.stroke !== strokeOf(junction.status, junction.nestedMembers, junction.evidence))
         problems.push(`${where}: tratto errato`);
+      // nestedVia: one entry per nested member, naming taxa below it and siblings among the children.
+      const via = junction.nestedVia ?? [];
+      if (
+        !same(
+          via.map((entry) => entry.member),
+          junction.nestedMembers
+        )
+      )
+        problems.push(`${where}: nestedVia non segue nestedMembers`);
+      for (const entry of via) {
+        if (entry.siblings.some((id) => id === entry.member || !record.children[id]))
+          problems.push(`${where}: nestedVia di ${entry.member} con fratelli che non sono figli`);
+        const named = [...entry.with, ...entry.outside];
+        if (named.some((id) => id === entry.member || !tree.isWithin(id, entry.member)))
+          problems.push(`${where}: nestedVia di ${entry.member} nomina taxa che non gli appartengono`);
+      }
+      // Taxa from outside the parent: an inner junction is contradicted exactly when it has them (its children always
+      // form a cluster of the synth among themselves); the root of an anonymous clade has them in `clades`.
+      if (isRoot ? junction.mixedWith : (junction.status === 'contradicted') !== Boolean(junction.mixedWith))
+        problems.push(`${where}: mixedWith e stato contradicted non coincidono`);
+      if (
+        (junction.mixedWith ?? []).some(
+          (id) => !tree.nodeById.has(id) || tree.isWithin(id, parentId) || tree.isWithin(parentId, id)
+        )
+      )
+        problems.push(`${where}: mixedWith nomina taxa del genitore o sconosciuti`);
+      const evidence = junction.evidence;
+      const mixed = evidence?.mixedStudies ?? [];
+      if (
+        mixed.some((study) => evidence.supportingStudies.includes(study) || evidence.contestingStudies.includes(study))
+      )
+        problems.push(`${where}: uno studio misto resta fra quelli a favore o contro`);
+      if (evidence?.supportingStudies.some((study) => evidence.contestingStudies.includes(study)))
+        problems.push(`${where}: uno studio sta sia a favore sia contro`);
       if (isRoot ? !same(sortedIds(junction.unplacedMembers), sortedIds(unplaced)) : junction.unplacedMembers.length)
         problems.push(`${where}: unplacedMembers errati`);
-      for (const study of [
-        ...(junction.evidence?.supportingStudies ?? []),
-        ...(junction.evidence?.contestingStudies ?? [])
-      ]) {
+      for (const study of studiesOf(junction.evidence)) {
         cited.add(study);
         if (!file.studies[study]) problems.push(`${where}: lo studio ${study} manca da studies`);
       }
@@ -957,10 +1079,18 @@ export function validateRuntime(file, tree) {
   // 5. every study key is cited
   for (const studyId of Object.keys(file.studies))
     if (!cited.has(studyId)) problems.push(`studies: ${studyId} non è citato`);
-  // 6. clade verdicts: alternatives only when contradicted, unplaced units only when untestable
+  // 6. clade verdicts: alternatives or taxa from outside the context only when contradicted, unplaced units only when
+  // untestable; the taxa from outside lie outside the clade's context.
   for (const [cladeId, verdict] of Object.entries(file.clades)) {
-    if ((verdict.status === 'contradicted') !== Boolean(verdict.synthAlternatives))
-      problems.push(`${cladeId}: synthAlternatives e stato contradicted non coincidono`);
+    if ((verdict.status === 'contradicted') !== Boolean(verdict.synthAlternatives || verdict.mixedWith))
+      problems.push(`${cladeId}: synthAlternatives o mixedWith e stato contradicted non coincidono`);
+    const context = tree.ctx(cladeId);
+    if (
+      (verdict.mixedWith ?? []).some(
+        (id) => !tree.nodeById.has(id) || tree.isWithin(id, context) || tree.isWithin(context, id)
+      )
+    )
+      problems.push(`${cladeId}: mixedWith nomina taxa del contesto o sconosciuti`);
     if ((verdict.status === 'untestable') !== Boolean(verdict.unplacedUnits))
       problems.push(`${cladeId}: unplacedUnits e stato untestable non coincidono`);
   }
@@ -1019,6 +1149,15 @@ export function coverageProblems(parentId, entry, tree) {
     if (entry.ranks && Object.keys(entry.ranks).length < 2) problems.push(`${where}: ranks solo se misti`);
     if (ranks[entry.childRank] !== Math.max(...counts)) problems.push(`${where}: childRank non è il rango prevalente`);
   } else if (entry.missingExamples || entry.ranks) problems.push(`${where}: esempi o ranghi senza numeri`);
+  // G5: species counts carry synonyms and hybrids; G6: nothing counted because OTT files the children elsewhere.
+  const speciesRatio = measured && entry.represented < entry.total && SPECIES_LEVEL_RANKS.has(entry.childRank);
+  if (speciesRatio !== (entry.countsReliable === false))
+    problems.push(`${where}: countsReliable è false se e solo se mancano unità di rango specie`);
+  const elsewhere = measured && entry.represented === 0 && Boolean(entry.outsideChildIds?.length);
+  if (elsewhere !== (entry.representedElsewhere === true))
+    problems.push(`${where}: representedElsewhere se e solo se nulla è rappresentato e un figlio è altrove`);
+  if (!same(sortedIds(Object.keys(entry.outsideIn ?? {})), sortedIds(entry.outsideChildIds ?? [])))
+    problems.push(`${where}: outsideIn non coincide con outsideChildIds`);
   const children = new Set(tree.children(parentId));
   if (lists.some((id) => !children.has(id))) problems.push(`${where}: figli elencati che non sono figli del genitore`);
   if (new Set(lists).size !== lists.length) problems.push(`${where}: un figlio in più elenchi`);
@@ -1078,8 +1217,14 @@ export function validateAudit(audit, runtime) {
 export function renderPlan(record, tree) {
   const children = record.children;
   const name = (id) => displayName(tree, id);
-  const contesting = (evidence) =>
-    evidence?.contestingStudies?.length ? `: ${evidence.contestingStudies.join(' ')}` : '';
+  // Contesting studies, then those with results both ways marked `±`.
+  const contesting = (evidence) => {
+    const studies = [
+      ...(evidence?.contestingStudies ?? []),
+      ...(evidence?.mixedStudies ?? []).map((study) => `±${study}`)
+    ];
+    return studies.length ? `: ${studies.join(' ')}` : '';
+  };
   const render = (arm) => {
     if (arm.childId) {
       const integrity = children[arm.childId]?.integrity;
@@ -1101,11 +1246,19 @@ export function renderPlan(record, tree) {
   return `${name(record.parentId)} = ${render(record.root)}`;
 }
 
-/** One line for a coverage record: `partial 3/9 family`, `unknown (no_ott_mapping)`. */
+/**
+ * One line for a coverage record: `partial 3/9 family`, `unknown (no_ott_mapping)`, `partial 1/20 species
+ * (inaffidabile)`, `partial 0/190 species (altrove)`.
+ */
 export function renderCoverage(entry) {
   if (!entry) return '—';
   const numbers = entry.total != null ? ` ${entry.represented}/${entry.total} ${entry.childRank}` : '';
-  return `${entry.status}${numbers}${entry.reason ? ` (${entry.reason})` : ''}`;
+  const notes = [
+    entry.reason,
+    entry.countsReliable === false ? 'inaffidabile' : null,
+    entry.representedElsewhere ? 'altrove' : null
+  ].filter(Boolean);
+  return `${entry.status}${numbers}${notes.length ? ` (${notes.join(', ')})` : ''}`;
 }
 
 /** Per-parent, per-clade and per-coverage differences between two runtime files. */

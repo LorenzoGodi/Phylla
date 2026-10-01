@@ -116,7 +116,7 @@ describe('file di runtime', () => {
     expect(Buffer.byteLength(text)).toBeLessThan(120_000);
     // Trees, witnesses, synth nodes, anchors and full references stay in the audit.
     expect(text).not.toMatch(
-      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits)"/
+      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits|withAnchors|outsideAnchors|outsideContext|withinContext|outsideParent|withinParent|shownElsewhere)"/
     );
     expect(Object.keys(runtime)).toEqual([
       'schemaVersion',
@@ -151,7 +151,10 @@ describe('file di runtime', () => {
     };
     for (const record of Object.values(runtime.parents)) visit(record.root);
     expect(junctions).toBe(115);
-    expect(majority).toBe(13);
+    // 13 before the botanical review: #0177 and #0255 are contradicted by taxa from outside their context, and
+    // Icacinales beside the core lamiids keeps no supporter that samples it once Zuntini et al. 2024 counts on neither
+    // side.
+    expect(majority).toBe(10);
   });
 
   it('l’audit accetta la quota di un nucleo al limite della maggioranza stretta e rifiuta 0,5', () => {
@@ -217,14 +220,52 @@ describe('file di runtime', () => {
     expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].stroke = 'dashed')))).toMatch(
       /tratto errato/
     );
-    // #0177 is contested by one study against eight: dashing it breaks the rule.
-    expect(problemsOf(edited((file) => (file.parents['legacy-0177'].root.stroke = 'dashed')))).toMatch(
-      /legacy-0177\/root: tratto errato/
+    // #0035 (Nymphaeales beside the rest) is contested by one study against eight: dashing it breaks the rule.
+    expect(problemsOf(edited((file) => (file.parents['legacy-0035'].root.stroke = 'dashed')))).toMatch(
+      /legacy-0035\/root: tratto errato/
     );
     // The rule reads `unsampledUnits`: a supporting study that misses a child dashes the grouping.
     expect(
-      problemsOf(edited((file) => file.parents['legacy-0177'].root.evidence.unsampledUnits.push('legacy-0178')))
-    ).toMatch(/legacy-0177\/root: tratto errato/);
+      problemsOf(edited((file) => file.parents['legacy-0035'].root.evidence.unsampledUnits.push('legacy-0036')))
+    ).toMatch(/legacy-0035\/root: tratto errato/);
+    // A study with results both ways is in neither list, and a study is never on both sides.
+    expect(
+      problemsOf(edited((file) => file.parents['legacy-0074'].root.evidence.contestingStudies.push('ot_2304')))
+    ).toMatch(/legacy-0074\/root: uno studio misto resta/);
+    expect(
+      problemsOf(edited((file) => file.parents['legacy-0035'].root.evidence.contestingStudies.push('ot_2116')))
+    ).toMatch(/legacy-0035\/root: uno studio sta sia a favore sia contro/);
+    // A mixed study is cited like the others.
+    expect(problemsOf(edited((file) => delete file.studies.ot_2304))).toMatch(/ot_2304 manca/);
+    // nestedVia: one entry per nested member, naming taxa below it and siblings among the children.
+    expect(problemsOf(edited((file) => delete file.parents['legacy-0158'].root.nestedVia))).toMatch(
+      /legacy-0158\/root: nestedVia non segue nestedMembers/
+    );
+    expect(
+      problemsOf(edited((file) => (file.parents['legacy-0158'].root.nestedVia[0].outside = ['legacy-0159'])))
+    ).toMatch(/nomina taxa che non gli appartengono/);
+    expect(
+      problemsOf(edited((file) => (file.parents['legacy-0158'].root.nestedVia[0].siblings = ['legacy-0001'])))
+    ).toMatch(/fratelli che non sono figli/);
+    // A contradicted clade says what Open Tree groups instead or which taxa from outside sit inside it; never both
+    // absent, and never a taxon of its own context.
+    expect(problemsOf(edited((file) => delete file.clades['legacy-0177'].mixedWith))).toMatch(
+      /legacy-0177: synthAlternatives o mixedWith/
+    );
+    expect(problemsOf(edited((file) => (file.clades['legacy-0177'].mixedWith = ['legacy-0176'])))).toMatch(
+      /legacy-0177: mixedWith nomina taxa del contesto/
+    );
+    // An inner junction is contradicted exactly when taxa from outside its parent sit inside it (Aquifoliales beside
+    // Garryales among the lamiids); the root of an anonymous clade has them in `clades`.
+    expect(problemsOf(edited((file) => delete file.parents['legacy-0314'].root.arms[0].mixedWith))).toMatch(
+      /legacy-0314\/j80185ba4: mixedWith e stato contradicted non coincidono/
+    );
+    expect(
+      problemsOf(edited((file) => (file.parents['legacy-0314'].root.arms[0].mixedWith = ['legacy-0317'])))
+    ).toMatch(/legacy-0314\/j80185ba4: mixedWith nomina taxa del genitore/);
+    expect(problemsOf(edited((file) => (file.parents['legacy-0177'].root.mixedWith = ['legacy-0350'])))).toMatch(
+      /legacy-0177\/root: mixedWith e stato contradicted non coincidono/
+    );
     expect(problemsOf(edited((file) => delete file.studies.ot_3073))).toMatch(/ot_3073 manca/);
     expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].id = 'j00000000')))).toMatch(/id errato/);
     expect(
@@ -233,7 +274,7 @@ describe('file di runtime', () => {
     expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].status = 'given')))).toMatch(
       /'given' fuori dalla radice/
     );
-    expect(problemsOf(edited((file) => (file.clades['legacy-0177'].status = 'supported')))).toMatch(
+    expect(problemsOf(edited((file) => (file.clades['legacy-0035'].status = 'supported')))).toMatch(
       /stato della radice diverso/
     );
     // Old or audit-level keys are refused by the schema.
@@ -253,13 +294,16 @@ describe('file di runtime', () => {
   });
 
   it('l’audit deve descrivere lo stesso file: piani, verdetti e copertura', () => {
-    const plan = edited((file) => file.parents['legacy-0177'].root.evidence.supportingStudies.pop());
+    const plan = edited((file) => file.parents['legacy-0035'].root.evidence.supportingStudies.pop());
     expect(validateAudit({ ...audit, runtimeContentSha256: plan.contentSha256 }, plan).join('\n')).toMatch(
-      /il piano di legacy-0177 non è quello del file di runtime/
+      /il piano di legacy-0035 non è quello del file di runtime/
     );
     const clade = structuredClone(audit);
-    clade.clades['legacy-0177'].evidence.supportingStudies.pop();
-    expect(validateAudit(clade, runtime).join('\n')).toMatch(/legacy-0177: evidenze della radice diverse/);
+    clade.clades['legacy-0035'].evidence.supportingStudies.pop();
+    expect(validateAudit(clade, runtime).join('\n')).toMatch(/legacy-0035: evidenze della radice diverse/);
+    const verdict = structuredClone(audit);
+    verdict.clades['legacy-0177'].mixedWith.pop();
+    expect(validateAudit(verdict, runtime).join('\n')).toMatch(/il verdetto di legacy-0177 non è quello/);
     const coverage = edited((file) => (file.coverage[pinopsida].reason = 'no_ott_mapping'));
     expect(validateAudit({ ...audit, runtimeContentSha256: coverage.contentSha256 }, coverage).join('\n')).toMatch(
       /copertura di legacy-0015/
@@ -297,9 +341,12 @@ describe('file di runtime', () => {
     expect(renderPlan(runtime.parents[pinopsida], tree)).toBe(
       'Pinopsida = (Pinales, (Araucariales, Cupressales)[supported])[given]'
     );
-    // The root of an anonymous clade carries the clade's evidence, contesting studies included.
+    // The root of an anonymous clade carries the clade's evidence, contesting studies included, and those with results
+    // both ways marked ±.
+    expect(renderPlan(runtime.parents['legacy-0035'], tree)).toBe('#0035 = (Nymphaeales, #0037)[contested: pg_1242]');
+    expect(renderPlan(runtime.parents['legacy-0074'], tree)).toBe('#0074 = (#0075, #0078)[contested: ±ot_2304]');
     expect(renderPlan(runtime.parents['legacy-0177'], tree)).toBe(
-      '#0177 = (clade COM, clade azotofissatore)[contested: ot_2116]'
+      '#0177 = (clade COM, clade azotofissatore)~[contradicted]'
     );
     const names = [...tree.nodeById.keys()].map((id) => displayName(tree, id));
     const parsed = parsePlan('{Crassula ovata, Crassula undulatifolia?, Crassula arborescens}[given]', names);
@@ -358,8 +405,24 @@ describe('invarianti della copertura', () => {
   it('unverified_species porta i numeri del conto, come unmatched_children', () => {
     const ginkgo = 'legacy-0013';
     expect(check(ginkgo, runtime.coverage[ginkgo])).toBe('');
-    expect(renderCoverage(runtime.coverage[ginkgo])).toBe('unknown 1/104 species (unverified_species)');
+    expect(renderCoverage(runtime.coverage[ginkgo])).toBe('unknown 1/104 species (unverified_species, inaffidabile)');
     expect(check(ginkgo, { status: 'unknown', reason: 'unverified_species' })).toMatch(/vanno insieme/);
     expect(check(ginkgo, { ...runtime.coverage[ginkgo], represented: 104 })).toMatch(/complete se e solo se/);
+  });
+
+  it('specie non affidabili, nulla di rappresentato perché i figli stanno altrove, e dove li colloca OTT', () => {
+    const larix = 'legacy-0018';
+    const lathyrus = 'legacy-0195';
+    expect(renderCoverage(runtime.coverage[larix])).toBe('partial 1/20 species (inaffidabile)');
+    expect(renderCoverage(runtime.coverage[lathyrus])).toBe('partial 0/190 species (inaffidabile, altrove)');
+    const { countsReliable, ...withoutFlag } = runtime.coverage[larix];
+    expect(countsReliable).toBe(false);
+    expect(check(larix, withoutFlag)).toMatch(/countsReliable è false/);
+    expect(check(rosales, { ...runtime.coverage[rosales], countsReliable: false })).toMatch(/countsReliable è false/);
+    const { representedElsewhere, ...notLed } = runtime.coverage[lathyrus];
+    expect(representedElsewhere).toBe(true);
+    expect(check(lathyrus, notLed)).toMatch(/representedElsewhere se e solo se/);
+    expect(check(lathyrus, { ...runtime.coverage[lathyrus], outsideIn: {} })).toMatch(/outsideIn non coincide/);
+    expect(runtime.coverage[lathyrus].outsideIn).toEqual({ 'legacy-0196': 'Pisum' });
   });
 });

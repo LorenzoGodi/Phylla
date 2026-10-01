@@ -11,6 +11,8 @@ import {
 } from './evidence.mjs';
 import { buildLocalTree } from './local-tree.mjs';
 import { indexTree, parseNewick, preorderOf } from './newick.mjs';
+import { strokeOf } from './policy.mjs';
+import { evidenceOf } from './stages.mjs';
 import { disableNetwork, fixture, repoJson } from './test-support.mjs';
 
 beforeAll(disableNetwork);
@@ -288,5 +290,41 @@ describe('Tier 2 a livello di unità', () => {
     expect(claimStatus({ S: ['s@1'], C1: new Map() }, [{ tree: 's@1', verdict: 'uninformative' }])).toBe(
       'no_direct_support'
     );
+  });
+});
+
+describe('studi con risultati in entrambi i sensi', () => {
+  const claim = (verdicts) => ({ pathNodes: ['n1'], placed: ['A', 'B', 'C'], candidates: verdicts, verdicts });
+  const supports = (tree, presentO = ['C']) => ({ tree, verdict: 'supports', presentX: ['A', 'B'], presentO });
+  const contradicts = (tree) => ({ tree, verdict: 'contradicts', witness: 'w', inside: ['A', 'C'], excluded: ['B'] });
+
+  it('uno studio con alberi a favore e contro non conta da nessuna parte', () => {
+    // Zuntini et al. 2024 (ot_2304) on both sides of a grouping, as in the mesangiosperms: 1 against 7 became 0 against 6.
+    const evidence = evidenceOf(
+      claim([supports('m@tree4'), contradicts('m@tree2'), contradicts('c1@tree1'), supports('s1@tree1')])
+    );
+    expect(evidence).toMatchObject({
+      supportingStudies: ['s1'],
+      contestingStudies: ['c1'],
+      mixedStudies: ['m'],
+      supportingTrees: ['m@tree4', 's1@tree1'],
+      unsampledUnits: []
+    });
+    expect(evidence.contestingTrees.map((entry) => entry.tree)).toEqual(['c1@tree1', 'm@tree2']);
+    // One against one once the mixed study is left out: dashed (it was two against two before as well).
+    expect(strokeOf('contested', [], evidence)).toBe('dashed');
+  });
+
+  it('i suoi alberi a favore non bastano a campionare un figlio', () => {
+    // Only the mixed study samples C, as only Zuntini et al. 2024 samples Icacinales and Metteniusales among the
+    // lamiids: the other supporters say nothing about which side C is on.
+    const evidence = evidenceOf(
+      claim([supports('m@tree4'), contradicts('m@tree2'), supports('s1@tree1', []), supports('s2@tree1', [])])
+    );
+    expect(evidence).toMatchObject({ supportingStudies: ['s1', 's2'], contestingStudies: [], mixedStudies: ['m'] });
+    expect(evidence.unsampledUnits).toEqual(['C']);
+    expect(strokeOf('contested', [], evidence)).toBe('dashed');
+    // Without the mixed study's dissent the same trees would sample C.
+    expect(evidenceOf(claim([supports('m@tree4'), supports('s1@tree1', [])])).unsampledUnits).toEqual([]);
   });
 });

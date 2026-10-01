@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
+  HYBRID_NAME,
   PLACEHOLDER_NAME,
   coverageOf,
   exclusionOf,
@@ -149,6 +150,24 @@ describe('esclusione dei figli OTT', () => {
     expect(PLACEHOLDER_NAME.test('Ficus gracilis Pittier, 1944')).toBe(false);
   });
 
+  it('nomi con il segno di ibrido, anche senza il flag hybrid; un ibrido senza segno resta', () => {
+    for (const [name, rank] of [
+      ['Allium ×proliferum', 'species'],
+      ['Fragaria x ananassa', 'species'],
+      ['×Amarcrinum', 'genus'],
+      // OTT writes a nothogenus with a leading `x `.
+      ['x Sorbaronia', 'genus'],
+      ['x Hesperotropsis', 'genus'],
+      ['Actinidia chinensis x Actinidia arguta', 'species']
+    ])
+      expect(exclusionOf({ name, rank, sources: ['ncbi'] }), name).toBe('hybrid_name');
+    // Laburnum watereri is a hybrid OTT names without the sign: nothing tells it from a species.
+    expect(exclusionOf({ name: 'Laburnum watereri', rank: 'species', sources: ['ncbi'] })).toBeNull();
+    expect(HYBRID_NAME.test('Malus xiaojinensis')).toBe(false);
+    expect(HYBRID_NAME.test('Xanthorrhoea')).toBe(false);
+    expect(HYBRID_NAME.test('xanthorrhoeoides')).toBe(false);
+  });
+
   it('solo nelle liste di nomi (GBIF, IRMNG, WoRMS): escluso sopra la specie, non per le specie né senza fonti', () => {
     expect(exclusionOf({ name: 'Ginkgoites', rank: 'genus', sources: ['gbif'] })).toBe('no_ncbi_source');
     expect(exclusionOf({ name: 'Karkeniaceae', rank: 'family', sources: ['gbif', 'irmng'] })).toBe('no_ncbi_source');
@@ -233,7 +252,9 @@ describe('copertura di un genitore', () => {
       childRank: 'family',
       ranks: { family: 3, suborder: 1 },
       missingExamples: ['Fame'],
-      outsideChildIds: ['genus']
+      outsideChildIds: ['genus'],
+      // Where OTT files Genus instead: the parent of its own taxon.
+      outsideIn: { genus: 'Superclado' }
     });
     expect(result.detail.excluded).toEqual({ extinct: 1 });
     expect(result.detail.children.genus).toEqual({
@@ -275,7 +296,9 @@ describe('copertura di un genitore', () => {
       total: 3,
       childRank: 'species',
       missingExamples: ['Genus c', 'Genus d'],
-      unmatchedChildIds: ['sb']
+      unmatchedChildIds: ['sb'],
+      // Species: OTT's lists hold synonyms and hybrids, so the ratio is not shown.
+      countsReliable: false
     });
     withTaxa({ 23: null }, () =>
       expect(measure('genus').record).toMatchObject({ status: 'unknown', reason: 'unmatched_children', total: 2 })
@@ -293,7 +316,8 @@ describe('copertura di un genitore', () => {
       total: 3,
       childRank: 'species',
       missingExamples: ['Genus c', 'Genus d'],
-      unmatchedChildIds: ['sb']
+      unmatchedChildIds: ['sb'],
+      countsReliable: false
     });
     expect(unverified.detail).toMatchObject({ missing: 2, unverifiedMissing: 2 });
     // One of them with an NCBI record is a missing species: partial, and it comes first among the examples.
@@ -329,6 +353,55 @@ describe('copertura di un genitore', () => {
     });
     expect(inFossil.record.excludedChildIds).toEqual(['famb']);
     expect(inFossil.detail.children.famb.excludedMembers).toEqual([{ localId: 'famb', ottId: 17, under: 17 }]);
+  });
+
+  it('una famiglia che APG IV include in una sorella non conta da sola: i suoi membri contano per la sorella', () => {
+    // Famb is Hyacinthaceae and Fama is Asparagaceae: APG IV sinks the first into the second.
+    const sunk = withTaxa(
+      {
+        11: { name: 'Asparagaceae', rank: 'family', parent: 10 },
+        12: { name: 'Hyacinthaceae', rank: 'family', parent: 10 }
+      },
+      () => measure('ordo')
+    );
+    expect(sunk.record).toMatchObject({ status: 'partial', represented: 2, total: 3, missingExamples: ['Fame'] });
+    expect(sunk.detail.excluded).toEqual({ apg_sunk: 1, extinct: 1 });
+    expect(sunk.detail.children.famb.units).toEqual([{ ottId: 11, name: 'Asparagaceae' }]);
+    // Without the family that absorbs it among the units, a local child in the sunk family does not count.
+    const alone = withTaxa({ 12: { name: 'Leeaceae', rank: 'family', parent: 10 } }, () => measure('ordo'));
+    expect(alone.record).toMatchObject({ represented: 2, total: 3, excludedChildIds: ['famb'] });
+    expect(alone.detail.excluded).toEqual({ apg_sunk: 1, extinct: 1 });
+  });
+
+  it('un figlio OTT che il poster disegna fuori dal genitore non manca, né conta', () => {
+    // Altro, outside Ordo in the poster, is OTT's Fame (as Spathiphyllum is a genus of OTT's Monstereae).
+    const elsewhere = measure('ordo', { ott: (id) => (id === 'altro' ? 16 : ottOf(id)) });
+    expect(elsewhere.record).toMatchObject({ status: 'complete', represented: 3, total: 3 });
+    expect(elsewhere.detail.excluded).toEqual({ extinct: 1, shown_elsewhere: 1 });
+    expect(elsewhere.detail.shownElsewhere).toEqual([{ ottId: 16, name: 'Fame', localId: 'altro' }]);
+    // A poster node OTT files somewhere inside a unit leaves the rest of that unit missing (Zamioculcas in OTT's
+    // Caladieae does not show Caladium).
+    const inside = withTaxa({ 18: { name: 'Famegenus', rank: 'genus', parent: 16 } }, () =>
+      measure('ordo', { ott: (id) => (id === 'altro' ? 18 : ottOf(id)), loaded: [10, 11, 12, 13, 14, 18, 20, 21, 30] })
+    );
+    expect(inside.record).toMatchObject({ status: 'partial', represented: 3, total: 4, missingExamples: ['Fame'] });
+  });
+
+  it('nulla di rappresentato perché OTT colloca altrove i figli: il disaccordo viene prima del conto', () => {
+    // Genus a is filed by OTT under Altro (as Lathyrus oleraceus is Pisum sativum); Genus b has no taxon.
+    const result = measure('genus', { ott: (id) => (id === 'sa' ? 30 : ottOf(id)) });
+    expect(result.record).toEqual({
+      status: 'partial',
+      represented: 0,
+      total: 3,
+      childRank: 'species',
+      missingExamples: ['Genus a', 'Genus c', 'Genus d'],
+      outsideChildIds: ['sa'],
+      outsideIn: { sa: 'root' },
+      unmatchedChildIds: ['sb'],
+      countsReliable: false,
+      representedElsewhere: true
+    });
   });
 
   it('esempi mancanti: i gruppi sopra la specie per punte nel sintetico', () => {

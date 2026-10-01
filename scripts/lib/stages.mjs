@@ -36,7 +36,14 @@ import { compareNodeIds } from './opentree-client.mjs';
 import { mapFromLocal, resolveTnrs } from './ott-mapping.mjs';
 import { CORE_MAX_DEPTH, POLICY, TIP_RANKS } from './policy.mjs';
 import { collapse, parseExemplified, tipChains, tipSynthNode, unreliableTips } from './source-trees.mjs';
-import { analyzeUnits, buildSplitTree, frontierVerdicts, properClusters } from './split-analysis.mjs';
+import {
+  analyzeUnits,
+  buildSplitTree,
+  crossingAnchors,
+  frontierVerdicts,
+  outsideAnchors,
+  properClusters
+} from './split-analysis.mjs';
 
 export async function mapConcurrent(items, concurrency, mapper) {
   const results = new Array(items.length);
@@ -417,6 +424,31 @@ export async function runPipeline({
     return anchor?.kind === 'taxon' ? anchor.node : null;
   };
 
+  // Every named node's anchor in Γ, and the highest named nodes whose anchors all lie in a set (G2, G3).
+  const anchorEntries = namedIds.flatMap((id) => {
+    const label = anchorResults.get(id).anchor?.node;
+    return label && gIndex.byLabel.has(label) ? [{ localId: id, synthNode: label }] : [];
+  });
+  const anchorLabels = sortedUnique(anchorEntries.map((entry) => entry.synthNode));
+  const ownersOfLabel = (label) => owners.get(label)?.localIds ?? [];
+  const nameTaxa = (rootIds, entries, labels) => coveredTops(tree, rootIds, entries, labels);
+  const roots = [...tree.nodeById.keys()].filter((id) => !tree.parentOf.has(id)).sort(compareCodeUnits);
+  /**
+   * G2: a grouping is tested against its own context's units only, so taxa beyond them that the synth places inside
+   * it contradict it whatever that test says (`mixedWith`); taxa beside it in a polytomy of its MRCA leave it
+   * unresolved (`loose`). Null when neither, or when the grouping has no placed anchor.
+   */
+  const outsideOf = (analysis, units, isOutside) => {
+    const found = outsideAnchors(gIndex, analysis, units, anchorLabels, ownersOfLabel, isOutside);
+    if (!found || (!found.labels.length && !found.loose.length)) return null;
+    return {
+      mrca: found.mrca,
+      anchors: found.labels,
+      loose: found.loose,
+      mixedWith: found.labels.length ? nameTaxa(roots, anchorEntries, new Set(found.labels)) : []
+    };
+  };
+
   // ---------- S7: children mode ----------
   const claims = new Map();
   const addClaim = (mode, contextId, contextUnits, placed, cluster) => {
@@ -431,8 +463,31 @@ export async function runPipeline({
     const U = tree.children(parentId);
     const analysis = analyzeUnits(gIndex, U.map(unitInput), { parentAnchor: parentAnchorOf(parentId) });
     const skeleton = buildSplitTree(analysis, U);
-    for (const cluster of properClusters(analysis)) addClaim('children', parentId, U, analysis.placed, cluster);
-    parents.set(parentId, { parentId, U, analysis, skeleton });
+    // G2: an inner grouping of the parent's children, against the taxa outside the parent (lamiids: synth puts
+    // Aquifoliales, a campanulid, inside the MRCA of Garryales and the core lamiids).
+    const isOutside = (id) => !tree.isWithin(id, parentId) && !tree.isWithin(parentId, id);
+    const outside = new Map();
+    for (const cluster of properClusters(analysis)) {
+      addClaim('children', parentId, U, analysis.placed, cluster);
+      const found = outsideOf(analysis, cluster.units, isOutside);
+      if (found) outside.set(cluster.key, found);
+    }
+    // G3: which taxa of a nested child cross into the siblings it holds.
+    const nestedVia = new Map();
+    for (const childId of U) {
+      if (analysis.integrity.get(childId)?.kind !== 'entangled_nested') continue;
+      const crossing = crossingAnchors(analysis, childId);
+      const effective = new Set(analysis.effective.get(childId));
+      const entries = unitCache.get(childId).used.filter((entry) => effective.has(entry.synthNode));
+      nestedVia.set(childId, {
+        siblings: crossing.siblings,
+        with: nameTaxa(tree.children(childId), entries, new Set(crossing.with)).filter((id) => id !== childId),
+        outside: nameTaxa(tree.children(childId), entries, new Set(crossing.outside)).filter((id) => id !== childId),
+        withAnchors: crossing.with,
+        outsideAnchors: crossing.outside
+      });
+    }
+    parents.set(parentId, { parentId, U, analysis, skeleton, nestedVia, outside });
   }
 
   // ---------- S8: frontier mode ----------
@@ -446,11 +501,30 @@ export async function runPipeline({
       .filter((branchId) => tree.ctx(branchId) === contextId)
       .map((branchId) => ({ id: branchId, units: tree.frontier(branchId) }));
     const verdicts = frontierVerdicts(analysis, locals);
+    // G2: taxa outside the context that the synth places inside a clade contradict it, whatever the context says.
+    const isOutside = (id) => !tree.isWithin(id, contextId) && !tree.isWithin(contextId, id);
     for (const local of locals) {
-      const verdict = verdicts.get(local.id);
+      let verdict = verdicts.get(local.id);
       const entry = { cladeId: local.id, contextId, contextUnits: FQ, units: local.units, verdict };
       if (verdict.kind === 'cluster')
         entry.claimId = addClaim('frontier', contextId, FQ, analysis.placed, analysis.clusters.get(verdict.key));
+      const outside = verdict.kind === 'untestable' ? null : outsideOf(analysis, local.units, isOutside);
+      if (outside?.anchors.length) {
+        entry.outside = outside;
+        if (verdict.kind !== 'contradicted') {
+          entry.withinContext = verdict.kind;
+          verdict = { kind: 'contradicted', alternatives: [] };
+          entry.verdict = verdict;
+        }
+      } else if (outside) {
+        // Beside taxa from outside in a polytomy of its MRCA: the synth does not resolve the clade.
+        entry.outside = outside;
+        if (verdict.kind === 'cluster') {
+          entry.withinContext = verdict.kind;
+          verdict = { kind: 'unresolved_in_synth' };
+          entry.verdict = verdict;
+        }
+      }
       if (verdict.kind === 'contradicted') {
         entry.alternatives = verdict.alternatives.map((alternative) => ({
           ...alternative,
@@ -589,7 +663,8 @@ export async function runPipeline({
       ? sortedUnique(
           [...claims.values()].flatMap((claim) => [
             ...claim.evidence.supportingStudies,
-            ...claim.evidence.contestingStudies
+            ...claim.evidence.contestingStudies,
+            ...claim.evidence.mixedStudies
           ])
         )
       : [];
@@ -914,7 +989,12 @@ export function unavailableTreeWarnings(sourceTrees, claims, tree) {
   return warnings;
 }
 
-function evidenceOf(claim) {
+/**
+ * The evidence of a claim: its trees and their distinct studies. A study with trees on both sides (Zuntini et al.
+ * 2024, whose gene trees disagree) counts on neither: it leaves both lists for `mixedStudies`, and its supporting
+ * trees no longer vouch for sampling a unit (`unsampledUnits`), so the stroke rule weighs only the other studies.
+ */
+export function evidenceOf(claim) {
   const supportingTrees = claim.verdicts
     .filter((v) => v.verdict === 'supports')
     .map((v) => v.tree)
@@ -929,17 +1009,52 @@ function evidenceOf(claim) {
       tier2: v.tier2
     }))
     .sort((a, b) => compareCodeUnits(a.tree, b.tree));
+  const supportingAll = sortedUnique(supportingTrees.map(studyOf));
+  const contestingAll = sortedUnique(contesting.map((c) => studyOf(c.tree)));
+  const mixed = new Set(supportingAll.filter((study) => contestingAll.includes(study)));
+  const counted = claim.verdicts.filter((v) => !mixed.has(studyOf(v.tree)));
   return {
     synthNodeIds: [...claim.pathNodes],
     supportingTrees,
-    unsampledUnits: supportingTrees.length ? unsampledUnits(claim.verdicts, claim.placed) : [],
+    unsampledUnits: counted.some((v) => v.verdict === 'supports') ? unsampledUnits(counted, claim.placed) : [],
     contestingTrees: contesting,
-    supportingStudies: sortedUnique(supportingTrees.map(studyOf)),
-    contestingStudies: sortedUnique(contesting.map((c) => studyOf(c.tree))),
+    supportingStudies: supportingAll.filter((study) => !mixed.has(study)),
+    contestingStudies: contestingAll.filter((study) => !mixed.has(study)),
+    mixedStudies: [...mixed],
     candidateTrees: claim.candidates.length,
     uninformativeTrees: claim.verdicts.filter((v) => v.verdict === 'uninformative').length,
     silentTrees: claim.verdicts.filter((v) => v.verdict === 'silent').length
   };
+}
+
+/**
+ * Names a set of synth anchors by poster taxa: the highest named nodes below `rootIds` (descending through anonymous
+ * ones) whose anchors in `entries` (`{localId, synthNode}`) all lie in `labels`, then the owner of any anchor of the set
+ * none of them holds (a taxon whose descendants sit elsewhere). Local pre-order.
+ */
+export function coveredTops(tree, rootIds, entries, labels) {
+  const byLocal = new Map();
+  for (const entry of entries) {
+    const list = byLocal.get(entry.localId) ?? [];
+    list.push(entry.synthNode);
+    byLocal.set(entry.localId, list);
+  }
+  const covered = (id) => {
+    const anchors = tree.subtreeNamed(id).flatMap((named) => byLocal.get(named) ?? []);
+    return anchors.length > 0 && anchors.every((label) => labels.has(label));
+  };
+  const tops = (id) => (covered(id) && isNamed(tree.nodeById.get(id)) ? [id] : tree.children(id).flatMap(tops));
+  const found = rootIds.flatMap(tops);
+  const named = new Set(found.flatMap((id) => tree.subtreeNamed(id)));
+  const order = new Map(rootIds.flatMap((id) => tree.subtree(id)).map((id, index) => [id, index]));
+  const left = new Set(
+    entries.filter((entry) => labels.has(entry.synthNode) && !named.has(entry.localId)).map((e) => e.localId)
+  );
+  const highest = [...left].filter((id) => {
+    for (let up = tree.parentOf.get(id); up != null; up = tree.parentOf.get(up)) if (left.has(up)) return false;
+    return true;
+  });
+  return [...found, ...highest.sort((a, b) => order.get(a) - order.get(b))];
 }
 
 export function countBy(items, keyOf) {

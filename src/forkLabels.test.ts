@@ -47,9 +47,6 @@ describe('verdetti di Open Tree nell’inspector', () => {
     expect(text(placementOf('Boraginales'))).toEqual([
       'Incerto: contestato da 7 studi (Barber et al. 2016, Zanne et al. 2013, Magallón et al. 2015 e altri 4), sostenuto da 1'
     ]);
-    expect(text(placementOf('Garryales'))).toEqual([
-      'Incerto: contestato da 1 studio (Zanne et al. 2013), sostenuto da 1'
-    ]);
   });
 
   it('dice che cosa raggruppa Open Tree al posto di un clade che non conferma', () => {
@@ -63,6 +60,9 @@ describe('verdetti di Open Tree nell’inspector', () => {
     const above = describeBranches(idOf('Pinales'), seed.nodes, activePlacements(seed.placements)).above!;
     const contradicted: JunctionAbove = { ...above, junction: { ...above.junction, status: 'contradicted' } };
     expect(text(placementLines(contradicted, nameOf))).toEqual(['Non confermato da Open Tree']);
+    // Garryales with the core lamiids: a cluster among the lamiids alone, but Open Tree puts Aquifoliales beside
+    // Garryales (the junction's mixedWith).
+    expect(text(placementOf('Garryales'))).toEqual(['Non confermato da Open Tree']);
   });
 
   it('dice dove Open Tree annida un figlio, anche nel gruppo anonimo che lo contiene', () => {

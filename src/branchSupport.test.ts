@@ -43,6 +43,47 @@ describe('tratto delle giunzioni verificate', () => {
     expect([2, 3, 7].map(shapeOf)).toEqual(['fork', 'rake', 'rake']);
   });
 
+  it('uno studio con risultati in entrambi i sensi non conta da nessuna parte', () => {
+    const mixed = junctions.filter((junction) => junction.evidence?.mixedStudies?.length);
+    // Zuntini et al. 2024 on six groupings, Cai et al. 2024 on one (scripts/lib/stages.mjs, evidenceOf).
+    expect(mixed).toHaveLength(7);
+    for (const { id, evidence } of mixed) {
+      for (const study of evidence?.mixedStudies ?? []) {
+        expect(evidence?.supportingStudies, id).not.toContain(study);
+        expect(evidence?.contestingStudies, id).not.toContain(study);
+        expect(BRANCH_SUPPORT.studies[study], id).toBeDefined();
+      }
+    }
+  });
+
+  it('ogni figlio annidato dice quali taxa lo legano ai fratelli', () => {
+    const nested = junctions.filter((junction) => junction.nestedMembers.length);
+    for (const junction of nested) {
+      expect(
+        junction.nestedVia?.map((via) => via.member),
+        junction.id
+      ).toEqual(junction.nestedMembers);
+      for (const via of junction.nestedVia ?? []) expect(via.siblings.length, junction.id).toBeGreaterThan(0);
+    }
+    // superrosidi: Open Tree keeps Vitales outside Saxifragales and the other rosids.
+    const superrosids = BRANCH_SUPPORT.parents['legacy-0158'].root;
+    expect(superrosids.nestedVia).toEqual([
+      { member: 'legacy-0168', siblings: ['legacy-0159'], with: [], outside: ['legacy-0169'] }
+    ]);
+  });
+
+  it('uno snodo interno con taxa esterni al genitore è contraddetto, e li nomina', () => {
+    const inner = junctions.filter((junction) => junction.id !== 'root');
+    for (const junction of inner)
+      expect(Boolean(junction.mixedWith?.length), junction.id).toBe(junction.status === 'contradicted');
+    // lamiidi: Open Tree puts Aquifoliales, a campanulid, beside Garryales.
+    expect(inner.filter((junction) => junction.mixedWith)).toEqual([
+      expect.objectContaining({ id: 'j80185ba4', status: 'contradicted', stroke: 'dashed', mixedWith: ['legacy-0350'] })
+    ]);
+    // The root of an anonymous clade has them in `clades`.
+    for (const { root } of Object.values(BRANCH_SUPPORT.parents)) expect(root.mixedWith).toBeUndefined();
+  });
+
   it('non ha pettini tratteggiati, che la tela non sa ancora disegnare', () => {
     // Each arm fits its dashes to its own length (branchDasharray), so the arms of a
     // rake, which run along one shared bar, would overlay their dashes out of phase.

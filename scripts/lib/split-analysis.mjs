@@ -335,3 +335,105 @@ export function frontierVerdicts(analysis, localClusters) {
   }
   return out;
 }
+
+/**
+ * Anchors of poster taxa outside a local clade's context that the synthetic tree places inside the clade. The
+ * frontier test only sees the context's own units (the named nodes of the clade's nearest named ancestor), so a clade
+ * whose units synth mixes with taxa outside that ancestor passes it: within the fabids, clade COM and the nitrogen-
+ * fixing clade form a cluster, but their MRCA also holds Picramniales, Sapindales, Huerteales, Brassicales and Malvales
+ * (COM's nuclear placement among the malvids). These are the anchors of Γ below the MRCA of the clade's effective
+ * anchors whose owners all lie outside the context (`isOutside`), except an anchor that holds one of the clade's own:
+ * that is a wider circumscription of a taxon, not a placement inside the clade (as the swallowing anchors of
+ * `analyzeUnits`). Such an anchor contradicts the clade when it shares a child of the MRCA with some of the clade's
+ * anchors (`labels`: synth groups part of the clade with it); one in a child of its own only leaves a polytomy of the
+ * MRCA unresolved (`loose`). `anchorLabels`: the anchors of Γ; `ownersOf(label)`: the local ids owning one.
+ * Returns `{mrca, labels, loose}` (labels sorted), or null when the clade has no placed anchor.
+ */
+export function outsideAnchors(gIndex, analysis, units, anchorLabels, ownersOf, isOutside) {
+  const own = units.flatMap((unit) => analysis.effective.get(unit) ?? []).map((label) => gIndex.byLabel.get(label));
+  if (!own.length) return null;
+  let mrca = own[0];
+  for (const node of own) mrca = gIndex.lca(mrca, node);
+  const within = (node, ancestor) => node === ancestor || gIndex.isAncestor(ancestor, node);
+  const foreign = anchorLabels.filter((label) => {
+    const node = gIndex.byLabel.get(label);
+    if (!node || !within(node, mrca) || own.some((mine) => within(mine, node))) return false;
+    const owners = ownersOf(label);
+    return owners.length > 0 && owners.every(isOutside);
+  });
+  const mixed = (label) => {
+    const node = gIndex.byLabel.get(label);
+    const child = mrca.children.find((candidate) => within(node, candidate));
+    return child != null && own.some((mine) => within(mine, child));
+  };
+  const sorted = (labels) => [...labels].sort(compareCodeUnits);
+  return {
+    mrca: mrca.label,
+    labels: sorted(foreign.filter(mixed)),
+    loose: sorted(foreign.filter((label) => !mixed(label)))
+  };
+}
+
+/**
+ * Which anchors of a nested unit make it inseparable from the siblings it holds in the restriction R
+ * (`entangledWith`). The unit's core is its largest clade of R (most of its anchors, then first in pre-order) that holds
+ * none of those siblings' anchors; its other anchors cross. A crossing anchor inside the MRCA of the siblings and the
+ * core groups `with` the siblings (Dilleniales with Gunnerales; Santalales and Caryophyllales with the superrosids);
+ * one outside it sits `outside` both (Vitales beside Saxifragales and the other rosids, Bruniales beside Asterales and
+ * the other campanulids, Pinales beside Gnetales and the other conifers). Without such a clade nothing is named.
+ * Returns `{siblings, with: label[], outside: label[]}`.
+ */
+export function crossingAnchors(analysis, id) {
+  const R = analysis.restricted;
+  const info = analysis.integrity.get(id);
+  const siblings = [...(info?.entangledWith ?? [])];
+  const mine = new Set(analysis.effective.get(id) ?? []);
+  const theirs = new Set(siblings.flatMap((other) => analysis.effective.get(other) ?? []));
+  const counts = new Map();
+  for (const node of R.bottomUp) {
+    let own = mine.has(node.label) ? 1 : 0;
+    let foreign = theirs.has(node.label);
+    for (const child of R.childrenOf.get(node)) {
+      own += counts.get(child).own;
+      foreign ||= counts.get(child).foreign;
+    }
+    counts.set(node, { own, foreign });
+  }
+  let core = null;
+  for (const node of R.preorder) {
+    const here = counts.get(node);
+    if (!here.foreign && here.own > (core ? counts.get(core).own : 0)) core = node;
+  }
+  const empty = { siblings, with: [], outside: [] };
+  if (!core) return empty;
+  const below = (node) => {
+    const out = new Set();
+    const stack = [node];
+    while (stack.length) {
+      const current = stack.pop();
+      out.add(current.label);
+      stack.push(...R.childrenOf.get(current));
+    }
+    return out;
+  };
+  const inCore = below(core);
+  const crossing = [...mine].filter((label) => !inCore.has(label));
+  // MRCA of the siblings' anchors and the core: the lowest ancestor of the core holding every sibling anchor.
+  const parent = new Map();
+  for (const node of R.preorder) for (const child of R.childrenOf.get(node)) parent.set(child, node);
+  const ancestorsOf = (node) => {
+    const out = new Set();
+    for (let current = node; current; current = parent.get(current)) out.add(current);
+    return out;
+  };
+  const theirNodes = R.preorder.filter((node) => theirs.has(node.label)).map(ancestorsOf);
+  let top = core;
+  while (top && !theirNodes.every((ancestors) => ancestors.has(top))) top = parent.get(top);
+  const joint = top ? below(top) : null;
+  const sorted = (labels) => [...labels].sort(compareCodeUnits);
+  return {
+    siblings,
+    with: sorted(crossing.filter((label) => joint?.has(label))),
+    outside: sorted(crossing.filter((label) => !joint?.has(label)))
+  };
+}

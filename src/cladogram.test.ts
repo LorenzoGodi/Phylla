@@ -296,11 +296,12 @@ describe('cladogramma planare', () => {
       expect(node.visualCoverage, node.id).toBe(parentId ? BRANCH_SUPPORT.coverage[parentId]?.status : undefined);
     }
     expect(roots.filter((node) => node.visualCoverage === 'partial')).toHaveLength(29);
-    // Every partial parent of the data is marked once: 29 forks and 139 lone children.
+    // Every partial parent of the data is marked once: 29 forks and 138 lone children (Vitales is complete once
+    // Leeaceae counts as Vitaceae, as in APG IV).
     expect(visualTree.nodes.filter((node) => node.visualCoverage === 'partial')).toHaveLength(
       Object.values(BRANCH_SUPPORT.coverage).filter((coverage) => coverage.status === 'partial').length
     );
-    expect(visualTree.nodes.filter((node) => node.visualCoverage === 'partial')).toHaveLength(168);
+    expect(visualTree.nodes.filter((node) => node.visualCoverage === 'partial')).toHaveLength(167);
   });
 
   it('conta su ogni scheda i figli che un filtro lascia fuori, anche oltre i cladi anonimi', () => {

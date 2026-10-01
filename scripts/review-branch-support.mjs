@@ -313,14 +313,29 @@ function summaryOf(runtime, client, elapsedMs) {
       .join(', ');
   const network = Object.values(client.stats).reduce((sum, s) => sum + s.network, 0);
   const requests = Object.values(client.stats).reduce((sum, s) => sum + s.requests, 0);
+  // Studies with results both ways (they count on neither side), by the junctions they appear in, and the inner
+  // junctions with taxa from outside their parent inside them.
+  const mixed = {};
+  let innerOutside = 0;
+  const visit = (junction) => {
+    for (const study of junction.evidence?.mixedStudies ?? []) mixed[study] = (mixed[study] ?? 0) + 1;
+    if (junction.mixedWith) innerOutside++;
+    for (const arm of junction.arms) if (!arm.childId) visit(arm);
+  };
+  for (const record of Object.values(runtime.parents)) visit(record.root);
+  const coverage = Object.values(runtime.coverage);
+  const outside = Object.values(runtime.clades).filter((verdict) => verdict.mixedWith).length;
   return [
     `Riepilogo (${runtime.provider.synthId} / ${runtime.provider.taxonomyVersion}, ${client.mode}):`,
     `  genitori ${counts.parents}, cladi ${counts.clades}`,
     `  snodi ${counts.junctions.total}: continui ${counts.junctions.solid}, tratteggiati ${counts.junctions.dashed}, pettini ${counts.junctions.rakes}`,
-    `  snodi interni: ${list(counts.innerJunctionStatuses)}`,
-    `  cladi anonimi: ${list(counts.cladeStatuses)}`,
+    `  snodi interni: ${list(counts.innerJunctionStatuses)} (${innerOutside} con taxa esterni al genitore)`,
+    `  cladi anonimi: ${list(counts.cladeStatuses)} (${outside} con taxa esterni al contesto)`,
+    `  studi in entrambi i sensi: ${Object.keys(mixed).length ? list(mixed) : 'nessuno'}`,
     `  figli: ${list(counts.children)}`,
     `  copertura: ${list(counts.coverage)}`,
+    `  conti di specie non affidabili ${coverage.filter((entry) => entry.countsReliable === false).length}, ` +
+      `nulla di rappresentato perché i figli stanno altrove ${coverage.filter((entry) => entry.representedElsewhere).length}`,
     `  richieste ${requests} (di rete ${network}), ${(elapsedMs / 1000).toFixed(1)} s`
   ].join('\n');
 }

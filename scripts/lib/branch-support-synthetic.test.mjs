@@ -39,6 +39,10 @@ afterAll(() => {
 // Seconda ┬─ Tales ─ Taaceae, Tbaceae, Tcaceae  ((Ta, Tb) conflicts with a tree whose file is gone: contested)
 //         ├─ Vales ─ Vaaceae, Vbaceae, Vcaceae  (the synth puts Vc outside Vales: outside_parent)
 //         └─ Wales ─ Waaceae, Wbaceae           (induced_subtree rejects Wb: not_in_induced_tree)
+// Terza ──┬─ Xgruppo ─ Xaaceae, Xbaceae, Xcaceae  ((Xa, Xb), but the synth puts Yales beside Xa: contradicted)
+//         ├─ Yales
+//         ├─ Kgruppo ─ Kaaceae, Kbaceae, Kcaceae  ((Ka, Kb), but the synth leaves Lales beside them: unresolved)
+//         └─ Lales
 const taxon = (id, name, ott, rank = 'ordine') => ({
   id,
   kind: 'taxon',
@@ -78,7 +82,18 @@ const nodes = [
   taxon('v3', 'Vcaceae', 103, 'famiglia'),
   taxon('w', 'Wales', 11),
   taxon('w1', 'Waaceae', 111, 'famiglia'),
-  taxon('w2', 'Wbaceae', 112, 'famiglia')
+  taxon('w2', 'Wbaceae', 112, 'famiglia'),
+  { id: 'r3', kind: 'clade', rank: 'clade', canonicalName: 'Terza', externalIds: {} },
+  { id: 'x', kind: 'clade', rank: 'clade', canonicalName: 'Xgruppo', externalIds: {} },
+  taxon('x1', 'Xaaceae', 121, 'famiglia'),
+  taxon('x2', 'Xbaceae', 122, 'famiglia'),
+  taxon('x3', 'Xcaceae', 123, 'famiglia'),
+  taxon('y', 'Yales', 13),
+  { id: 'k', kind: 'clade', rank: 'clade', canonicalName: 'Kgruppo', externalIds: {} },
+  taxon('k1', 'Kaaceae', 141, 'famiglia'),
+  taxon('k2', 'Kbaceae', 142, 'famiglia'),
+  taxon('k3', 'Kcaceae', 143, 'famiglia'),
+  taxon('l', 'Lales', 15)
 ];
 const edges = [
   ['r', ['b1', 'b2', 'p', 'q', 's']],
@@ -90,7 +105,10 @@ const edges = [
   ['r2', ['t', 'v', 'w']],
   ['t', ['t1', 't2', 't3']],
   ['v', ['v1', 'v2', 'v3']],
-  ['w', ['w1', 'w2']]
+  ['w', ['w1', 'w2']],
+  ['r3', ['x', 'y', 'k', 'l']],
+  ['x', ['x1', 'x2', 'x3']],
+  ['k', ['k1', 'k2', 'k3']]
 ];
 const placements = edges.flatMap(([parentId, children]) =>
   children.map((childId, order) => ({ id: `pl-${childId}`, childId, parentId, order, status: 'active' }))
@@ -107,7 +125,9 @@ const review = {
 const SYNTH =
   '(ott1,ott2,ott3,((ott41,ott42)mrcaott41ott42,ott43)ott4,((ott51,ott52)mrcaott51ott52,ott53)ott5,' +
   '(((ott71,ott72)mrcaott71ott72,ott73)mrcaott71ott73,ott74)ott7,ott9,' +
-  '((ott81,ott82)mrcaott81ott82,ott83)ott8,((ott101,ott102)ott10,ott103)mrcaott10ott103,(ott111,ott112)ott11)mrcaott1ott9;';
+  '((ott81,ott82)mrcaott81ott82,ott83)ott8,((ott101,ott102)ott10,ott103)mrcaott10ott103,(ott111,ott112)ott11,' +
+  '((((ott121,ott13)mrcaott121ott13,ott122)mrcaott121ott122,ott123)mrcaott121ott123,' +
+  '((ott141,ott142,ott15)mrcaott141ott142,ott143)mrcaott141ott143)mrcaott121ott141)mrcaott1ott9;';
 const synthIndex = indexTree(parseNewick(SYNTH));
 const tipsOf = (label) => {
   const node = synthIndex.byLabel.get(label);
@@ -168,7 +188,18 @@ const TAXONOMY = {
   103: { name: 'Vcaceae', rank: 'family', parent: 11 },
   111: { name: 'Waaceae', rank: 'family', parent: 11 },
   112: { name: 'Wbaceae', rank: 'family', parent: 11 },
-  113: { name: 'Wcaceae', rank: 'family', parent: 11, flags: ['hybrid'] }
+  113: { name: 'Wcaceae', rank: 'family', parent: 11, flags: ['hybrid'] },
+  990: { name: 'Terzidae', rank: 'no rank', parent: 900 },
+  12: { name: 'Xales', rank: 'order', parent: 990 },
+  121: { name: 'Xaaceae', rank: 'family', parent: 12 },
+  122: { name: 'Xbaceae', rank: 'family', parent: 12 },
+  123: { name: 'Xcaceae', rank: 'family', parent: 12 },
+  13: { name: 'Yales', rank: 'order', parent: 990 },
+  14: { name: 'Kales', rank: 'order', parent: 990 },
+  141: { name: 'Kaaceae', rank: 'family', parent: 14 },
+  142: { name: 'Kbaceae', rank: 'family', parent: 14 },
+  143: { name: 'Kcaceae', rank: 'family', parent: 14 },
+  15: { name: 'Lales', rank: 'order', parent: 990 }
 };
 const taxonOf = (ott) => {
   const taxon = TAXONOMY[ott];
@@ -188,7 +219,7 @@ const lineageOf = (ott) => {
   return out;
 };
 // Synth tips of the taxa the synthetic tree above does not hold; Qfaceae is pruned.
-const OTHER_TIPS = { ott6: 12, ott54: 3, ott55: 4, ott104: 2 };
+const OTHER_TIPS = { ott6: 12, ott54: 3, ott55: 4, ott104: 2, ott12: 3, ott14: 3 };
 // induced_subtree refuses ott112 although node_info places it (as for a pruned id).
 const REJECTED = { ott112: 'pruned_ott_id' };
 const FILES = {
@@ -351,8 +382,36 @@ describe('mondo sintetico dal vivo', () => {
   it('la radice nominata resta un pettine continuo: il sintetico non ordina i cinque figli', () => {
     expect(renderPlan(runtime.parents.r, result.tree)).toBe('Radice = {#b1°, #b2, Pales, Qales, Sales}[given]');
     expect(runtime.parents.r.root).toMatchObject({ stroke: 'solid', shape: 'rake', unresolvedMembers: ['b1'] });
-    expect(runtime.counts.innerJunctionStatuses).toEqual({ contested: 1, no_direct_support: 3, taxonomy_only: 1 });
+    expect(runtime.counts.innerJunctionStatuses).toEqual({
+      contested: 1,
+      contradicted: 1,
+      no_direct_support: 3,
+      taxonomy_only: 3,
+      unresolved_in_synth: 1
+    });
     expect(runtime.counts.cladeStatuses).toEqual({ unresolved_in_synth: 1, untestable: 1 });
+  });
+
+  it('uno snodo interno che il sintetico mescola con taxa esterni al genitore è contraddetto (S7)', () => {
+    // Among Xgruppo's children alone (Xa, Xb) is a cluster, but its MRCA holds Yales, from outside Xgruppo, beside Xa.
+    const [mixed] = inner(runtime.parents.x);
+    expect(mixed).toMatchObject({ status: 'contradicted', stroke: 'dashed', mixedWith: ['y'] });
+    expect(inner(audit.parents.x)[0]).toMatchObject({
+      leafIds: ['x1', 'x2'],
+      outsideParent: { mrca: 'mrcaott121ott122', anchors: ['ott13'], loose: [] },
+      withinParent: { status: 'taxonomy_only' }
+    });
+    // Lales sits beside Ka and Kb in a polytomy of their MRCA: the synth does not resolve (Ka, Kb).
+    const [loose] = inner(runtime.parents.k);
+    expect(loose).toMatchObject({ status: 'unresolved_in_synth', stroke: 'dashed' });
+    expect(loose.mixedWith).toBeUndefined();
+    expect(inner(audit.parents.k)[0]).toMatchObject({
+      leafIds: ['k1', 'k2'],
+      outsideParent: { mrca: 'mrcaott141ott142', anchors: [], loose: ['ott15'] },
+      withinParent: { status: 'taxonomy_only' }
+    });
+    // The groupings of Terza's own children see no taxon from outside Terza.
+    for (const junction of inner(audit.parents.r3)) expect(junction.outsideParent, junction.id).toBeUndefined();
   });
 
   it('un albero in conflitto il cui file non c’è più contesta il raggruppamento (S10–S11)', () => {
@@ -456,21 +515,18 @@ describe('mondo sintetico dal vivo', () => {
       total: 3,
       childRank: 'family',
       missingExamples: ['Vdaceae'],
-      outsideChildIds: ['v3']
+      outsideChildIds: ['v3'],
+      outsideIn: { v3: 'Wales' }
     });
     expect(audit.coverage.v.evidence.children.v3).toEqual({
       units: [],
       strayMembers: [{ localId: 'v3', ottId: 103, position: 'outside' }]
     });
-    // Wales misses Vcaceae, which the poster draws in Vales; its hybrid does not count.
-    expect(runtime.coverage.w).toEqual({
-      status: 'partial',
-      represented: 2,
-      total: 3,
-      childRank: 'family',
-      missingExamples: ['Vcaceae']
-    });
-    expect(runtime.counts.coverage).toEqual({ complete: 5, partial: 4, not_applicable: 0, unknown: 1 });
+    // Vcaceae, which OTT files in Wales, is not missing from Wales: the poster draws it in Vales. It does not count
+    // either, and neither does Wales' hybrid.
+    expect(runtime.coverage.w).toEqual({ status: 'complete', represented: 2, total: 2, childRank: 'family' });
+    expect(audit.coverage.w.evidence.shownElsewhere).toEqual([{ ottId: 103, name: 'Vcaceae', localId: 'v3' }]);
+    expect(runtime.counts.coverage).toEqual({ complete: 9, partial: 3, not_applicable: 0, unknown: 1 });
   });
 
   it('un nodo anonimo senza antenato nominato è un errore esplicito', async () => {

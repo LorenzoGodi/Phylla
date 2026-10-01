@@ -2597,10 +2597,26 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
   // An anonymous clade Open Tree contradicts: what it groups instead, by name.
   await open('Asparagales', 'ordine');
   await expect(relation).toHaveText(['Non confermato da Open Tree, che raggruppa invece Liliales con Asparagales']);
-  await expect(inspector.locator('.detail-list [data-verdict="coverage"] > span')).toHaveText([
-    'Nel poster 5 di 16\u00a0famiglie di Asparagales',
-    'Mancano, tra gli altri: Hyacinthaceae, Hypoxidaceae, Asteliaceae, Tecophilaeaceae e Boryaceae'
+  // Counted as in APG IV: Hyacinthaceae and Laxmanniaceae are Asparagaceae, not missing families.
+  const coverage = inspector.locator('.detail-list [data-verdict="coverage"] > span');
+  await expect(coverage).toHaveText([
+    'Nel poster 5 di 14\u00a0famiglie di Asparagales',
+    'Mancano, tra gli altri: Hypoxidaceae, Asteliaceae, Tecophilaeaceae, Boryaceae e Blandfordiaceae'
   ]);
+  // Leeaceae is part of Vitaceae: Vitales is complete, and its branch carries no coverage mark.
+  await open('Vitales', 'ordine');
+  await expect(coverage).toHaveText(['L’unica famiglia di Vitales è nel poster']);
+  await expect(page.locator('.coverage-mark[data-parent="legacy-0169"]')).toHaveCount(0);
+  // Vitaceae below it still lacks tribes: its mark stays.
+  await expect(page.locator('.coverage-mark[data-parent="legacy-0170"]')).toHaveCount(1);
+
+  // Open Tree places clade COM among the malvids: the grouping with the nitrogen-fixing clade is contradicted,
+  // and the arm to COM is dashed.
+  await open('clade COM', 'clade');
+  await expect(page.locator('.react-flow__edge[data-id="placement-legacy-0178"] g[data-stroke]')).toHaveAttribute(
+    'data-stroke',
+    'dashed'
+  );
 
   // A rake: no order of divergence; its unplaced species cannot be placed at all.
   await open('Crassula ovata', 'specie');

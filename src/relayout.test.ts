@@ -533,7 +533,7 @@ describe('segni di copertura', () => {
       const parents = [...drawn.coverageMarks.values()].map((mark) => mark.parentId);
       expect(parents, status).not.toContain(rosales);
       expect(parents, status).not.toContain(laurales);
-      expect(parents, status).toHaveLength(166);
+      expect(parents, status).toHaveLength(165);
       // Rosales' lowest arm then rounds its corner again.
       const arms = [...drawn.branches.values()].filter((arm) => arm.parentId === `visual-split:${rosales}:root`);
       expect(arms.some((arm) => arm.innerArm)).toBe(false);

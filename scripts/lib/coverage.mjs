@@ -9,6 +9,7 @@
 import { compareCodeUnits } from './canonical-json.mjs';
 import { isNamed } from './local-tree.mjs';
 import {
+  APG_SUNK,
   COVERAGE_FLAGS,
   NAME_LIST_SOURCES,
   POLICY,
@@ -36,6 +37,14 @@ export const NON_COMPARABLE_FLAGS = COVERAGE_FLAGS;
  */
 export const PLACEHOLDER_NAME = new RegExp(POLICY.coverage.placeholderName, 'i');
 
+/**
+ * A name with a hybrid sign (`Allium ×proliferum`, `Fragaria x ananassa`, `×Amarcrinum`, and OTT's nothogenera,
+ * written with a leading `x `: `x Sorbaronia`): a cross, not a taxon to count, even when OTT does not flag it `hybrid`.
+ * A hybrid without the sign in its name (Laburnum watereri, Larix czekanowskii) cannot be told from a species: that is
+ * one reason species counts are not reliable (`countsReliable`).
+ */
+export const HYBRID_NAME = new RegExp(POLICY.coverage.hybridName);
+
 const UNRANKED_TERMINAL = 'no rank - terminal';
 
 export const COVERAGE_STATUSES = Object.freeze(['complete', 'partial', 'not_applicable', 'unknown']);
@@ -52,7 +61,8 @@ export function onlyInNameLists(taxon) {
 
 /**
  * Why an OTT child does not count, or null: its first non-comparable flag, `suppressed_from_synth`,
- * `unranked_terminal` (a leaf OTT could not rank: `Rosodae` in Rosoideae), `placeholder_name` or `no_ncbi_source`.
+ * `unranked_terminal` (a leaf OTT could not rank: `Rosodae` in Rosoideae), `hybrid_name`, `placeholder_name` or
+ * `no_ncbi_source`.
  *
  * `no_ncbi_source`: above species rank, a child known only to name lists (`onlyInNameLists`). In ott3.7draft3 these
  * are fossil families and genera that OTT does not flag `extinct` (Karkeniaceae and Umaltolepidaceae in Ginkgoales,
@@ -68,6 +78,7 @@ export function exclusionOf(taxon) {
   if (flag) return flag;
   if (taxon.is_suppressed_from_synth) return 'suppressed_from_synth';
   if (taxon.rank === UNRANKED_TERMINAL) return 'unranked_terminal';
+  if (HYBRID_NAME.test(taxon.name ?? '')) return 'hybrid_name';
   if (PLACEHOLDER_NAME.test(taxon.name ?? '')) return 'placeholder_name';
   if (!SPECIES_LEVEL.has(taxon.rank) && onlyInNameLists(taxon)) return 'no_ncbi_source';
   return null;
@@ -210,6 +221,8 @@ export function coverageOf(parentId, ctx) {
   // The child record of each unit (with its sources), which `infoOf` may lack when the unit was also asked for itself.
   const unitInfo = new Map();
   const expanded = new Set();
+  // Units APG IV sinks: the unit that absorbs each (null when it is not a unit of the parent).
+  const sunk = new Map();
   const excluded = new Map();
   const exclude = (why) => excluded.set(why, (excluded.get(why) ?? 0) + 1);
   const addChildrenOf = (ott) => {
@@ -243,7 +256,11 @@ export function coverageOf(parentId, ctx) {
     const at = chain.indexOf(parentOtt);
     if (at < 0) return { kind: 'outside' };
     if (at === 0) return { kind: 'same' };
-    for (let k = 0; k < at; k++) if (units.has(chain[k])) return { kind: 'unit', unit: chain[k] };
+    for (let k = 0; k < at; k++) {
+      if (units.has(chain[k])) return { kind: 'unit', unit: chain[k] };
+      if (sunk.get(chain[k]) != null) return { kind: 'unit', unit: sunk.get(chain[k]) };
+      if (sunk.has(chain[k])) return { kind: 'excluded', under: chain[k] };
+    }
     const k = chain.findIndex(
       (ott, index) => index < at && (chain[index + 1] === parentOtt || expanded.has(chain[index + 1]))
     );
@@ -290,6 +307,17 @@ export function coverageOf(parentId, ctx) {
       exclude('empty_in_synth');
     }
   }
+  // A family APG IV sinks into a sibling is part of it, not a unit of its own (Hyacinthaceae in Asparagaceae, Leeaceae
+  // in Vitaceae); a local child it holds counts for the family that absorbs it.
+  const unitByName = new Map([...units].map((unit) => [unitInfo.get(unit).name, unit]));
+  for (const unit of [...units]) {
+    const info = unitInfo.get(unit);
+    const into = info.rank === 'family' ? APG_SUNK.get(info.name) : undefined;
+    if (into === undefined) continue;
+    units.delete(unit);
+    sunk.set(unit, unitByName.get(into) ?? null);
+    exclude('apg_sunk');
+  }
 
   // Where each local child lands.
   const represented = new Set();
@@ -321,6 +349,23 @@ export function coverageOf(parentId, ctx) {
     children[childId] = entry;
   }
 
+  // A unit the poster draws outside the parent is never missing: the poster shows it, elsewhere (OTT's Monstereae
+  // holds the genus Spathiphyllum, which the poster keeps in Spathiphylleae). It does not count either. The poster node
+  // must be the unit itself: one OTT files inside a wider unit leaves the rest of that unit missing (OTT puts
+  // Zamioculcas in Caladieae, yet Caladium and its relatives are not in the poster).
+  const shownElsewhere = [];
+  const elsewhere = new Map();
+  for (const id of tree.nodeById.keys()) {
+    if (!isNamed(tree.nodeById.get(id)) || tree.isWithin(id, parentId) || tree.isWithin(parentId, id)) continue;
+    for (const ott of [ctx.ottOf(id), ...ctx.extraOf(id)])
+      if (ott != null && !elsewhere.has(ott)) elsewhere.set(ott, id);
+  }
+  for (const unit of [...units]) {
+    if (represented.has(unit) || !elsewhere.has(unit)) continue;
+    units.delete(unit);
+    exclude('shown_elsewhere');
+    shownElsewhere.push({ ...named(unit), localId: elsewhere.get(unit) });
+  }
   const total = units.size;
   const common = {
     ...detail,
@@ -381,11 +426,34 @@ export function coverageOf(parentId, ctx) {
   record.childRank = ranks[0][0];
   if (ranks.length > 1) record.ranks = Object.fromEntries(ranks);
   if (missing.length) record.missingExamples = missing.slice(0, MISSING_EXAMPLES).map((unit) => unit.name);
-  if (outsideChildIds.length) record.outsideChildIds = outsideChildIds;
+  if (outsideChildIds.length) {
+    record.outsideChildIds = outsideChildIds;
+    // Where OTT files each of them: the parent of the child's own taxon (Pisum for Lathyrus oleraceus, which OTT
+    // knows as Pisum sativum), or of its first member placed outside.
+    record.outsideIn = Object.fromEntries(
+      outsideChildIds.map((childId) => {
+        const strays = children[childId].strayMembers.filter((stray) => stray.position === 'outside');
+        const member = strays.find((stray) => stray.localId === childId) ?? strays[0];
+        const up = chainFor(member.ottId)[1];
+        // The lineage names every ancestor; a bare id would reach the Inspector as a name.
+        const name = infoOf(up)?.name;
+        if (!name) throw new Error(`Nome OTT assente per ott${up}, che contiene ${childId}`);
+        return [childId, name];
+      })
+    );
+  }
   if (excludedChildIds.length) record.excludedChildIds = excludedChildIds;
   if (unmatchedChildIds.length) record.unmatchedChildIds = unmatchedChildIds;
+  // OTT's species lists hold synonyms, variants and hybrids without a sign (Larix dahurica beside L. gmelinii, Laburnum
+  // watereri): a count of missing species is not reliable, so the record says so and the app shows neither the ratio
+  // nor the examples. The status stays: the poster does leave species out.
+  if (count < total && SPECIES_LEVEL.has(record.childRank)) record.countsReliable = false;
+  // Nothing represented because OTT files the poster's children elsewhere (Lathyrus oleraceus, Philodendreae): the
+  // disagreement leads, not "0 of N".
+  if (count === 0 && outsideChildIds.length) record.representedElsewhere = true;
   return done(record, {
     ...common,
+    ...(shownElsewhere.length ? { shownElsewhere } : {}),
     missing: missing.length,
     unverifiedMissing: unverified,
     missingExamples: missing.slice(0, MISSING_EXAMPLES),

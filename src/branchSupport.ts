@@ -36,8 +36,35 @@ export interface Junction {
   unresolvedMembers: string[];
   /** Root only: children with nothing the synth places (`?`). */
   unplacedMembers: string[];
-  /** Distinct studies (keys of `studies`); absent at the root of a named parent. */
-  evidence?: { supportingStudies: string[]; contestingStudies: string[]; unsampledUnits: string[] };
+  /** One per nested member, when there is one: why Open Tree cannot separate it from the siblings it holds. */
+  nestedVia?: NestedVia[];
+  /**
+   * Inner junction only, `contradicted`: poster taxa outside the parent that Open Tree places inside the grouping
+   * (Aquifoliales beside Garryales among the lamiids). The root of an anonymous clade has them in `clades`.
+   */
+  mixedWith?: string[];
+  /**
+   * Distinct studies (keys of `studies`); absent at the root of a named parent. A study with results both ways is in
+   * neither list but in `mixedStudies` (only when there is one), and counts on neither side.
+   */
+  evidence?: {
+    supportingStudies: string[];
+    contestingStudies: string[];
+    unsampledUnits: string[];
+    mixedStudies?: string[];
+  };
+}
+
+/**
+ * A nested member (`^`) and the poster taxa below it that make it inseparable from `siblings` in the synthetic tree:
+ * `with` group with those siblings (Dilleniales with Gunnerales), `outside` sit outside them and the rest of the
+ * member (Vitales beside Saxifragales and the other rosids). Both can be empty when no taxon is to blame.
+ */
+export interface NestedVia {
+  member: string;
+  siblings: string[];
+  with: string[];
+  outside: string[];
 }
 
 export type ChildIntegrity = 'coherent' | 'entangled_nested' | 'entangled_unresolved' | 'unplaced';
@@ -90,12 +117,20 @@ export interface Coverage {
   excludedChildIds?: string[];
   /** Local children without an OTT taxon of their own. */
   unmatchedChildIds?: string[];
+  /** For each of `outsideChildIds`, the OTT taxon that files it (`Pisum` for Lathyrus oleraceus). */
+  outsideIn?: Record<string, string>;
+  /** Units are species, whose OTT lists hold synonyms and hybrids: show neither the ratio nor the examples. */
+  countsReliable?: false;
+  /** Nothing represented because OTT files the poster's children elsewhere: lead with that, not with "0 of N". */
+  representedElsewhere?: true;
 }
 
 export interface CladeVerdict {
   status: Exclude<JunctionStatus, 'given'>;
   /** `contradicted`: what Open Tree groups instead (frontier units of the clade's named context). */
   synthAlternatives?: Array<{ units: string[]; status: JunctionStatus }>;
+  /** `contradicted`: poster taxa outside the clade's named context that Open Tree places inside the clade. */
+  mixedWith?: string[];
   /** `untestable`: units with nothing the synth places. */
   unplacedUnits?: string[];
 }
@@ -142,8 +177,9 @@ export const BRANCH_SUPPORT = branchSupportJson as BranchSupportFile;
  * Stroke of a junction, as `strokeOf` in scripts/lib/policy.mjs decides it: dashed when the grouping is uncertain.
  * That is when a child is nested in a sibling, when the status is anything but given, supported or contested, or
  * when the distinct studies that contest the grouping are at least as many as those that support it (and a
- * contested grouping stays dashed while its supporters leave a placed child unsampled). The canvas calls it with
- * the nested members a view still shows, so hiding them can make a junction solid.
+ * contested grouping stays dashed while its supporters leave a placed child unsampled). A study with results both
+ * ways is in neither list, so it counts on neither side. The canvas calls it with the nested members a view still
+ * shows, so hiding them can make a junction solid.
  */
 export function strokeOf(
   status: JunctionStatus,

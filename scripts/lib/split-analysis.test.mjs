@@ -1,7 +1,15 @@
 // @vitest-environment node
 import { beforeAll, describe, expect, it } from 'vitest';
 import { indexTree, parseNewick, toNewick } from './newick.mjs';
-import { analyzeUnits, assertLaminar, buildSplitTree, junctionId, restrict } from './split-analysis.mjs';
+import {
+  analyzeUnits,
+  assertLaminar,
+  buildSplitTree,
+  crossingAnchors,
+  junctionId,
+  outsideAnchors,
+  restrict
+} from './split-analysis.mjs';
 import { disableNetwork, fixture } from './test-support.mjs';
 
 beforeAll(disableNetwork);
@@ -240,5 +248,84 @@ describe('analisi dei figli', () => {
       expect(canonical(parseNewick(restricted.newick())), item.name).toBe(canonical(perParent));
       expect(toNewick(perParent).length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('quali membri attraversano e quali taxa esterni stanno dentro un clade', () => {
+  const analyzed = (newick, units) => analyzeUnits(indexTree(parseNewick(newick)), units);
+
+  it('Gimnosperme: Pinales sta fuori da Gnetopsida e dalle altre conifere', () => {
+    const { item, analysis } = analyze('Gimnosperme');
+    const [, , pinopsida, gnetopsida] = item.U;
+    const crossing = crossingAnchors(analysis, pinopsida);
+    expect(crossing.siblings).toEqual([gnetopsida]);
+    expect(crossing.with).toEqual([]);
+    // Pinales and the taxa below it, which the synth puts beside (Gnetales, cupressophytes).
+    expect(crossing.outside).toContain('ott4736806');
+    const pinales = gIndex.byLabel.get('ott4736806');
+    for (const label of crossing.outside) {
+      const node = gIndex.byLabel.get(label);
+      expect(node === pinales || gIndex.isAncestor(pinales, node), label).toBe(true);
+    }
+  });
+
+  it('un membro che si raggruppa con il fratello (Dilleniales con Gunnerales)', () => {
+    const analysis = analyzed('((g,d)gd,(p1,p2)pp)r;', [
+      { id: 'Gunnerales', anchors: ['g'] },
+      { id: 'Pentapetalae', anchors: ['d', 'p1', 'p2'] }
+    ]);
+    expect(analysis.integrity.get('Pentapetalae').kind).toBe('entangled_nested');
+    expect(crossingAnchors(analysis, 'Pentapetalae')).toEqual({ siblings: ['Gunnerales'], with: ['d'], outside: [] });
+  });
+
+  it('un membro che resta fuori dal fratello e dal resto (Vitales accanto a Saxifragales e alle rosidi)', () => {
+    const analysis = analyzed('(v,(s,(r1,r2)rr)srr)r;', [
+      { id: 'Saxifragales', anchors: ['s'] },
+      { id: 'rosidi', anchors: ['v', 'r1', 'r2'] }
+    ]);
+    expect(crossingAnchors(analysis, 'rosidi')).toEqual({ siblings: ['Saxifragales'], with: [], outside: ['v'] });
+  });
+
+  it('più membri lungo il percorso (Santalales e Caryophyllales con le superrosidi)', () => {
+    const analysis = analyzed('((((sr1,sr2)SR,san)x1,car)x2,(a1,a2)AS)r;', [
+      { id: 'superrosidi', anchors: ['sr1', 'sr2'] },
+      { id: 'superasteridi', anchors: ['san', 'car', 'a1', 'a2'] }
+    ]);
+    expect(crossingAnchors(analysis, 'superasteridi')).toEqual({
+      siblings: ['superrosidi'],
+      with: ['car', 'san'],
+      outside: []
+    });
+  });
+
+  it('un taxon esterno al contesto che il sintetico mette dentro il clade lo contraddice', () => {
+    // C and N form a clade within their context (with Z), but the synth puts M, from outside it, beside C.
+    const units = [
+      { id: 'C', anchors: ['c1'] },
+      { id: 'N', anchors: ['n1'] },
+      { id: 'Z', anchors: ['z'] }
+    ];
+    const owners = { c1: ['C'], n1: ['N'], z: ['Z'], m1: ['M'], W: ['M'] };
+    const test = (newick, labels) => {
+      const index = indexTree(parseNewick(newick));
+      const analysis = analyzeUnits(index, units);
+      return outsideAnchors(
+        index,
+        analysis,
+        ['C', 'N'],
+        labels,
+        (label) => owners[label] ?? [],
+        (id) => id === 'M'
+      );
+    };
+    expect(test('(((c1,m1)cm,n1)cmn,z)r;', ['c1', 'm1', 'n1', 'z'])).toEqual({
+      mrca: 'cmn',
+      labels: ['m1'],
+      loose: []
+    });
+    // In a polytomy of the MRCA, M only leaves the clade unresolved.
+    expect(test('((c1,n1,m1)p,z)r;', ['c1', 'm1', 'n1', 'z'])).toEqual({ mrca: 'p', labels: [], loose: ['m1'] });
+    // An anchor of M that holds the clade's own is a wider circumscription, not a placement inside it.
+    expect(test('((c1,(n1)W)cw,z)r;', ['W', 'c1', 'n1', 'z'])).toEqual({ mrca: 'cw', labels: [], loose: [] });
   });
 });

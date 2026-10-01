@@ -17,8 +17,25 @@ const COVERAGE_EXCLUDED_FLAGS = Object.freeze([
   'was_container'
 ]);
 
+/**
+ * OTT families that APG IV (2016) sinks into another family, among the OTT children this release compares: a sunk
+ * family is not a unit of its own, and a local child it holds counts for the family that absorbs it (see
+ * `coverage.mjs`). Only entries that occur among the counted units of ott3.7draft3 are kept; others APG IV also sinks
+ * (Agavaceae, Ruscaceae, Themidaceae, Hemerocallidaceae, Aceraceae, Hippocastanaceae, Myrsinaceae…) are `barren` in
+ * OTT, and Turneraceae is empty in the synthesis: they are already left out.
+ */
+const APG_SUNK_FAMILIES = Object.freeze({
+  // APG IV: Asparagaceae s.l., with Scilloideae (Hyacinthaceae) and Lomandroideae (Laxmanniaceae).
+  Hyacinthaceae: 'Asparagaceae',
+  Laxmanniaceae: 'Asparagaceae',
+  // APG IV: Amaranthaceae includes Chenopodiaceae.
+  Chenopodiaceae: 'Amaranthaceae',
+  // APG IV: Vitaceae includes Leea (Leeaceae).
+  Leeaceae: 'Vitaceae'
+});
+
 export const POLICY = Object.freeze({
-  id: 'unit-majority-4+coverage-2',
+  id: 'unit-majority-5+coverage-3',
   tnrs: { contextName: 'Land plants', synonymRanks: ['specie', 'sottospecie', 'cultivar'] },
   anchors: {
     includeInternalNamedNodes: true,
@@ -45,6 +62,14 @@ export const POLICY = Object.freeze({
   },
   stroke:
     'solid iff nestedMembers=∅ and (status∈{given,supported} or (status=contested and unsampledUnits=∅ and |supportingStudies|>|contestingStudies|)); shape rake iff arms≥3',
+  // A study with trees on both sides of a grouping counts on neither: it leaves both lists for `mixedStudies`, and
+  // the supporting trees of a mixed study do not sample the units either.
+  mixedStudies: 'neither-side',
+  // A local clade whose synth MRCA (in Γ) holds an anchor of a poster taxon outside the clade's context, other than
+  // one that holds a clade anchor itself (a wider circumscription), is contradicted.
+  outsideContext: 'mrca-holds-foreign-anchor⇒contradicted',
+  // A nested member names the taxa that cross: its anchors outside its largest clade free of the siblings it holds.
+  nestedVia: 'anchors-outside-the-largest-sibling-free-clade',
   coverage: {
     source: 'ott-taxon_info-children',
     members: 'mapped-named-nodes-of-the-child-subtree+type-family-of-barren-order',
@@ -61,6 +86,11 @@ export const POLICY = Object.freeze({
     placeholderName:
       '(?:^|\\s)(?:sp|spp|cf|aff)\\.(?:\\s|$)|(?:^|\\s)hybr\\.?$|environmental sample|^(?:unclassified|uncultured|unidentified)\\s|^unkn?own$|/',
     nameListSources: ['gbif', 'irmng', 'worms'],
+    hybridName: '×|(?:^|\\s)x\\s',
+    apgSunk: APG_SUNK_FAMILIES,
+    shownElsewhere: 'a-unit-the-poster-draws-outside-the-parent-does-not-count',
+    speciesCounts: 'unreliable',
+    elsewhereOnly: 'represented=0-and-outsideChildIds≠∅',
     expand: 'units-not-drawn-locally-with-no-rank-or-holding-two-local-children',
     status:
       'complete iff represented=total; unknown(unmatched_children) iff represented<total<=represented+unmatched; unknown(unverified_species) iff otherwise every missing unit is a species known only to nameListSources; partial otherwise',
@@ -69,6 +99,8 @@ export const POLICY = Object.freeze({
 });
 
 export const COVERAGE_FLAGS = POLICY.coverage.excludedFlags;
+/** OTT family → the APG IV family that absorbs it (`POLICY.coverage.apgSunk`). */
+export const APG_SUNK = new Map(Object.entries(POLICY.coverage.apgSunk));
 /** OTT's name-list sources: a taxon known only to them may be a fossil, a synonym or a misspelling (`coverage.mjs`). */
 export const NAME_LIST_SOURCES = new Set(POLICY.coverage.nameListSources);
 /** OTT ranks of single species or below: one tip each, and many known to GBIF alone (see `coverage.mjs`). */
@@ -77,7 +109,7 @@ export const SPECIES_LEVEL_RANKS = new Set(['species', 'subspecies', 'varietas',
 export const TIP_RANKS = new Set(POLICY.tnrs.synonymRanks);
 export const CORE_MAX_DEPTH = POLICY.anchors.coreMaxDepth;
 
-export const ALGORITHM_VERSION = 'phylla-branch-support-5';
+export const ALGORITHM_VERSION = 'phylla-branch-support-6';
 export const GENERATOR = 'scripts/review-branch-support.mjs';
 export const SCHEMA_VERSION = 2;
 export const FILE_KIND = 'phylla-branch-support';
@@ -96,7 +128,8 @@ export const TAXONOMY_KEY = /^ott\d/;
  * least as many as those that support it. A contested grouping that most of its studies recover stays solid, so a
  * single dissenting study does not dash a textbook relationship, but only when its supporters sample every placed
  * child, as `supported` requires. `evidence` carries `supportingStudies`, `contestingStudies` and `unsampledUnits`
- * (the clade's evidence for the root of an anonymous clade).
+ * (the clade's evidence for the root of an anonymous clade); a study with results both ways is in neither list
+ * (`mixedStudies`), so it counts on neither side.
  */
 export function strokeOf(status, nestedMembers, evidence) {
   if (nestedMembers.length) return 'dashed';

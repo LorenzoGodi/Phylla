@@ -128,6 +128,49 @@ proprio sottoalbero che il sintetico colloca, non dal solo identificatore OTT:
   che il sintetico separa nettamente da Spathiphyllum. Un figlio fatto soltanto
   di ancore di questo tipo contiene il fratello ed è annidato (`^`).
 
+Un raggruppamento si verifica soltanto fra le unità del proprio contesto: un
+clade anonimo fra i figli del suo antenato nominato più vicino, uno snodo
+interno di un piano fra i figli del suo genitore. Il sintetico però può
+mescolarlo con taxa del poster che stanno fuori da quel contesto: fra le sole
+fabidi, il clade COM e il clade
+azotofissatore formano un gruppo, ma il loro MRCA nel sintetico contiene anche
+Picramniales, Sapindales, Huerteales, Brassicales e Malvales, perché Open Tree
+colloca COM fra le malvidi (il conflitto fra dati plastidiali e nucleari, Sun
+et al. 2015). Per questo il generatore guarda anche l'albero indotto globale:
+se un'ancora di un taxon esterno al contesto sta dentro il MRCA del
+raggruppamento, in un ramo che contiene anche parte di esso, il raggruppamento
+è contraddetto (`contradicted`) e `mixedWith` nomina i taxa esterni più alti
+che il sintetico vi mette dentro (nel verdetto del clade, o nello snodo
+interno). Un'ancora esterna che contiene essa stessa un'ancora del
+raggruppamento non conta (è una circoscrizione più ampia, come per
+Monstereae), e una che sta soltanto in una politomia del MRCA lo lascia
+irrisolto (`unresolved_in_synth`). Con opentree16.1 la regola cambia tre
+verdetti di cladi, tutti per il posto di COM e di Oxalidales: #0177 (COM con
+il clade azotofissatore, prima contestato 8 contro 1 e continuo), #0255
+(Picramniales con Sapindales, Huerteales, Brassicales e Malvales, che nel
+sintetico contengono COM: prima contestato e continuo) e #0257 (Sapindales con
+Huerteales, Brassicales e Malvales, che contengono Oxalidales: era già
+tratteggiato per un figlio annidato). Dà inoltre `mixedWith` ai sei cladi già
+contraddetti che lo sono anche per taxa esterni (#0180, #0251, #0253, #0261,
+#0285, #0287). Fra gli snodi interni cambia soltanto quello delle lamiidi che
+unisce Garryales alle lamiidi principali e a Icacinales: fra i soli figli delle
+lamiidi è un cluster (contestato 1 contro 1), ma nel sintetico il suo MRCA
+contiene anche Aquifoliales, una campanulide che Open Tree mette accanto a
+Garryales; ora è contraddetto, con `mixedWith` Aquifoliales, ed era già
+tratteggiato. L'audit conserva in `withinContext` (per i cladi) e in
+`withinParent` (per gli snodi) che cosa diceva il solo contesto.
+
+Per ogni figlio annidato il piano registra anche quali taxa lo legano ai
+fratelli che contiene (`nestedVia`): il nucleo del figlio è il suo clade più
+grande nell'albero ristretto che non contiene ancore di quei fratelli, e le sue
+altre ancore attraversano. Quelle dentro il MRCA dei fratelli e del nucleo si
+raggruppano con i fratelli (`with`: Dilleniales con Gunnerales, Santalales e
+Caryophyllales con le superrosidi, Buxales con Trochodendrales); le altre
+stanno fuori da entrambi (`outside`: Vitales accanto a Saxifragales e alle
+altre rosidi, Bruniales accanto ad Asterales e alle altre campanulidi, Pinales
+accanto a Gnetales e alle altre conifere). I taxa sono i nodi nominati più alti
+del figlio le cui ancore attraversano tutte.
+
 Ogni raggruppamento viene poi riverificato, a livello dei figli locali, sugli
 alberi sorgente esatti usati dalla sintesi (quelli che Open Tree indica a
 sostegno o in conflitto sui nodi del sintetico). In ciascun albero una punta
@@ -161,6 +204,11 @@ senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
   favore sono di più e campionano anch'essi tutti i figli (`contested` a
   maggioranza). La radice di un taxon
   nominato è data per assunta e segue la stessa regola sull'annidamento.
+  Uno studio con alberi da entrambe le parti (Zuntini et al. 2024, `ot_2304`,
+  i cui alberi di geni non concordano, in sei raggruppamenti; Cai et al. 2024,
+  `ot_2372`, in uno) non conta né a favore né contro: esce da entrambi gli
+  elenchi per `mixedStudies`, e i suoi alberi a favore non bastano a dire
+  campionato un figlio.
 - **Biforcazione tratteggiata**: il raggruppamento è incerto, perché gli studi
   che lo contraddicono sono almeno quanti quelli che lo sostengono, lo sostiene
   solo la tassonomia, nessuno studio lo mette alla prova o nessuno che lo
@@ -182,13 +230,18 @@ contano una volta): se bastasse un solo studio contrario, relazioni da manuale
 risulterebbero incerte per un dissenso isolato contro molti studi concordi (le
 Amborellales prime fra le angiosperme, `pg_1242` contro 8 studi; le
 Orchidaceae prime fra le Asparagales, `ot_1624` contro 7; le due coppie delle
-Ericales, `ot_311` contro 4). Con opentree16.1 restano così continue 13
-biforcazioni contestate, da 9 contro 1 a 5 contro 3; restano tratteggiate
-quelle a parità o in minoranza (Garryales accanto alle lamiidi, 1 contro 1) e
-le quattro con un figlio annidato anche se a maggioranza (#0078, #0150, #0174 e
-#0257). Delle 113 biforcazioni ne restano tratteggiate 38 (erano 51); i due
-rastrelli sono continui. Stato ed evidenze restano quelli verificati: la soglia
-decide soltanto il tratto.
+Ericales, `ot_311` contro 4). Con opentree16.1 restano così continue 10
+biforcazioni contestate, da 9 contro 2 a 5 contro 3 (e #0074, 8 contro
+nessuno una volta tolto Zuntini et al. 2024); restano tratteggiate quelle a
+parità o in minoranza (Garryales accanto alle lamiidi, 1 contro 1), le tre con
+un figlio annidato anche se a maggioranza (#0078, #0150 e #0174) e Icacinales
+accanto alle lamiidi principali (4 contro 1, ma soltanto Zuntini et al. 2024,
+da entrambe le parti, campiona Icacinales e Metteniusales; APG IV lascia aperto
+l'ordine fra Icacinales, Metteniusales e Garryales). Delle 113 biforcazioni ne
+restano tratteggiate 41 (erano 51 senza la soglia, 38 prima della revisione
+botanica, che ha aggiunto Icacinales, #0177 e #0255); i due rastrelli sono
+continui. Stato ed evidenze restano quelli verificati: la soglia decide
+soltanto il tratto.
 
 Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato, dai
 figli annidati e, per un raggruppamento contestato, dal conto degli studi;
@@ -235,6 +288,13 @@ incertae sedis (tutte le specie di Rosa), mentre `extinct_inherited` esclude,
 perché OTT lo dà anche a fossili dentro gruppi viventi (Annulites fra le
 Orchidaceae); `sibling_higher` descrive la classificazione, non il taxon.
 
+Non contano nemmeno i nomi con il segno di ibrido (`×`, ` x ` o la `x `
+iniziale con cui OTT scrive i notogeneri: `Allium ×proliferum`, `Fragaria x
+ananassa`, `x Sorbaronia`), anche dove OTT non li segna `hybrid`. Con
+ott3.7draft3 sono 10 notogeneri: uno nelle Cupressaceae (2 generi su 30), tre
+nelle Maleae (2 su 35), uno nelle Asphodeloideae (1 su 18) e cinque nelle
+Aeridinae (1 su 79).
+
 Un figlio OTT senza rango che la tela non disegna (Core_Lamiales, il clade BOP
 delle Poaceae) o che contiene due figli locali senza essere uno di loro è
 sostituito dai suoi figli: così Lamiales mostra 2 figli su 24 (23 famiglie e una
@@ -245,6 +305,22 @@ e le gimnosperme le `Acrogymnospermae`, mentre restano senza taxon `rosidi`,
 perché le `rosids` di OTT non comprendono Vitales, ed `eudicotiledoni`, perché
 Ranunculales, Proteales, Trochodendrales e Buxales stanno in OTT direttamente
 nelle Mesangiospermae, fuori dalle `eudicotyledons`.
+
+Il seed segue APG IV, OTT a volte no: una piccola tabella della politica
+(`POLICY.coverage.apgSunk`) elenca le famiglie di OTT che APG IV (2016) include
+in un'altra, limitata a quelle che in questa release contano davvero:
+Hyacinthaceae e Laxmanniaceae nelle Asparagaceae (Scilloideae e
+Lomandroideae), Chenopodiaceae nelle Amaranthaceae, Leeaceae nelle Vitaceae.
+Una famiglia inclusa non è un figlio a sé del suo genitore (`apg_sunk` fra gli
+esclusi dell'audit) e un figlio locale che vi cade conta per la famiglia che la
+include. Le altre che APG IV include (Agavaceae, Ruscaceae, Themidaceae,
+Hemerocallidaceae, Aceraceae, Hippocastanaceae, Myrsinaceae, Turneraceae…) sono
+già escluse, vuote in OTT o nel sintetico. Un figlio OTT che il poster disegna
+altrove, fuori dal genitore, non manca e non conta (`shown_elsewhere`): le
+Monstereae di OTT contengono il genere Spathiphyllum, che il poster tiene nelle
+Spathiphylleae. Deve trattarsi proprio di quel figlio: Zamioculcas, che OTT
+mette nelle Caladieae, non toglie le Caladieae dai mancanti delle Aroideae,
+perché Caladium e i suoi parenti nel poster non ci sono.
 
 Ogni voce di `coverage` ha uno di quattro stati:
 
@@ -272,14 +348,20 @@ contano 3 tribù e 3 generi), fino a cinque figli mancanti (`missingExamples`:
 prima i taxa sopra la specie, i più grandi per punte nel sintetico, poi le
 specie, prima quelle note anche fuori dalle liste di nomi) e i figli locali che
 OTT colloca fuori dal nodo (`outsideChildIds`: Lathyrus oleraceus, che per OTT è
-Pisum sativum) o solo fra figli che non contano (`excludedChildIds`: Fragaria ×
-ananassa, un ibrido). I conti seguono la tassonomia di Open Tree, non APG IV
-(Vitales 1 di 2 perché OTT tiene separate le Leeaceae, Asparagales 5 di 16
-perché tiene le Hyacinthaceae come famiglia), e l'Inspector lo dice; fra le
-specie i totali sono per eccesso, perché comprendono varianti ortografiche,
-sinonimi e fossili che OTT non segna. Con opentree16.1 / ott3.7draft3
-risultano 55 nodi completi (32 cladi anonimi), 168 parziali, 4 non applicabili
-e 22 sconosciuti. La tela disegna un segno discreto soltanto sui nodi
+Pisum sativum, con il taxon OTT in cui li colloca, `outsideIn`: Pisum) o solo
+fra figli che non contano (`excludedChildIds`: Fragaria × ananassa, un
+ibrido). Fra le specie i totali non sono affidabili, perché OTT elenca anche
+sinonimi, varianti e ibridi senza segno (Larix dahurica accanto a L. gmelinii,
+Laburnum watereri, Strelitzia augusta che è S. alba; 1.626 Solanum contro
+circa 1.250 accettate): un conto che manca di specie porta `countsReliable:
+false` e l'app non ne mostra né il rapporto né gli esempi, ma lo stato resta
+`partial` e il segno resta. Quando nulla è rappresentato perché OTT colloca
+altrove i figli del poster (Lathyrus, le Aroideae con le Philodendreae, che
+OTT mette nelle Philodendroideae) il record porta `representedElsewhere:
+true`: l'app comincia dal disaccordo e non scrive «0 di N». Con opentree16.1 /
+ott3.7draft3 risultano 56 nodi completi (32 cladi anonimi; Vitales lo è con le
+Leeaceae nelle Vitaceae), 167 parziali, 4 non applicabili e 22 sconosciuti;
+56 conti sono di specie. La tela disegna un segno discreto soltanto sui nodi
 `partial` e l'Inspector ne mostra i numeri; la copertura non tocca tratto e
 forma. La catena di Ginkgo resta senza segno: Ginkgoaceae e Ginkgoales sono
 complete, Ginkgo è `unknown`. `branchCoverage` della revisione scientifica resta
@@ -289,20 +371,27 @@ com'è e non entra nel file.
 
 Il file di runtime porta soltanto ciò che l'app legge (circa 100 KB, un record
 per riga): per ogni nodo con più figli i bracci con stato, tratto, forma,
-figli annidati, irrisolti o non collocabili e gli studi distinti a favore e
-contro (più `unsampledUnits`, che la regola del tratto legge), e l'integrità di
-ogni figlio; la copertura; per ogni clade anonimo lo stato e, se il sintetico
-lo contraddice, il raggruppamento che propone; per ogni studio citato
-etichetta, anno, DOI e link. Tutto il resto sta nell'audit
+figli annidati, irrisolti o non collocabili, i taxa che legano un figlio
+annidato ai fratelli (`nestedVia`) e gli studi distinti a favore e contro (più
+`unsampledUnits`, che la regola del tratto legge, e `mixedStudies`, gli studi
+con risultati in entrambi i sensi), e l'integrità di ogni figlio; la copertura,
+con `outsideIn`, `countsReliable` e `representedElsewhere`; per ogni clade
+anonimo lo stato e, se il sintetico lo contraddice, il raggruppamento che
+propone o i taxa esterni che vi mette dentro (`mixedWith`); per ogni studio
+citato etichetta, anno, DOI e link. Tutto il resto sta nell'audit
 `data/opentree/branch-support.audit.json`: alberi sorgente e testimoni, nodi del
 sintetico, ancore, nuclei e famiglie tipo (`children[*].anchoring` conta le
 foglie locali di un figlio che hanno un'ancora), conteggi degli alberi
-candidati, riferimenti bibliografici completi e le prove della copertura (taxon
-OTT, figli esclusi per motivo, gruppi espansi, posizione di ogni figlio, fonti
-dei mancanti più grandi e quanti mancanti sono specie note soltanto alle liste
-di nomi). Il controllo verifica anche che il file di runtime sia la riduzione
-esatta dell'audit. La tela disegna ogni diramazione da questo file, al posto
-delle risoluzioni scritte a mano che lo precedevano.
+candidati, riferimenti bibliografici completi, per i cladi anonimi il verdetto
+del solo contesto (`withinContext`) e le ancore esterne nel MRCA
+(`outsideContext`), e lo stesso per gli snodi interni rispetto al genitore
+(`withinParent`, `outsideParent`), e le prove della copertura (taxon OTT, figli
+esclusi per motivo, gruppi espansi, figli che il poster mostra altrove,
+posizione di ogni figlio, fonti dei mancanti più grandi e quanti mancanti sono
+specie note soltanto alle liste di nomi). Il controllo verifica anche che il
+file di runtime sia la riduzione esatta dell'audit. La tela disegna ogni
+diramazione da questo file, al posto delle risoluzioni scritte a mano che lo
+precedevano.
 
 ### Rigenerazione e controllo
 
