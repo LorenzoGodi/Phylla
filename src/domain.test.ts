@@ -219,6 +219,12 @@ describe('nomi delle schede', () => {
     expect(taxonDisplayName({ canonicalName: 'Philodendron ?' })).toBe('Philodendron sp.');
     expect(cardAccessibleName(byName('Philodendron ???'))).toBe('Philodendron sp., specie');
     expect(cardAccessibleName({ canonicalName: null, rank: 'specie' })).toBe('Taxon senza nome, specie');
+    // A hybrid shows its sign, which the data writes as an x; the data is untouched.
+    const strawberry = byName('Fragaria x ananassa');
+    expect(taxonDisplayName(strawberry)).toBe('Fragaria × ananassa');
+    expect(strawberry.canonicalName).toBe('Fragaria x ananassa');
+    expect(taxonDisplayName({ canonicalName: 'Taxus baccata' })).toBe('Taxus baccata');
+    expect(taxonDisplayName({ canonicalName: 'Rosa x' })).toBe('Rosa x');
   });
 
   it('la ricerca trova un taxon per il nome che la scheda mostra', () => {
@@ -231,6 +237,9 @@ describe('nomi delle schede', () => {
     expect(matchesNode(spathiphyllum, '???')).toBe(false);
     expect(matchesNode({ ...spathiphyllum, canonicalName: null }, 'senza nome')).toBe(false);
     expect(matchesNode(byName('Pinaceae'), 'pinac')).toBe(true);
+    // A hybrid by its sign, or by the x it is typed with.
+    expect(matchesNode(byName('Fragaria x ananassa'), 'Fragaria × ananassa')).toBe(true);
+    expect(matchesNode(byName('Fragaria x ananassa'), 'fragaria x ana')).toBe(true);
   });
 });
 

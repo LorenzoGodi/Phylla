@@ -20,7 +20,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, FilterX, LoaderCircle } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildVisualCladogram, CladogramLayoutError, describeLayoutIssue } from '../cladogram';
-import { BRANCH_DASH, capCompensatedDash, COVERAGE_DOTS, isDashedBranch } from '../branchStroke';
+import { BRANCH_DASH, capCompensatedDash, COVERAGE_DOTS, isDashedBranch, UNVERIFIED_RING } from '../branchStroke';
 import { RANK_WATERMARK_PITCH } from '../constants';
 import { db, getOrCreatePosterLayout, seed } from '../db';
 import { isEditingTarget, isModalOpen } from '../dom';
@@ -52,6 +52,7 @@ import {
   nodeLineageClass,
   RANK_BAND_Z_INDEX,
   traceLineage,
+  type Lineage,
   type VisualParent
 } from '../lineage';
 import { prefersReducedMotion } from '../motion';
@@ -217,9 +218,10 @@ function LegendSwatch({
 
 /**
  * The rake key: a trunk into a bar and three arms leaving it, the outer two
- * round their corners as a fork does, the inner one meets the bar in a T.
+ * round their corners as a fork does, the inner one meets the bar in a T. With
+ * `ring`, the unverified rake's key: its ring on the junction (UNVERIFIED_RING).
  */
-function RakeSwatch() {
+function RakeSwatch({ ring = false }: { ring?: boolean }) {
   const cap = EDGE_WIDTH / 2;
   const [top, middle, bottom] = [cap + 0.5, 6, 11.5 - cap];
   const end = LEGEND_KEY_WIDTH - cap;
@@ -235,6 +237,15 @@ function RakeSwatch() {
   return (
     <svg className="cladogram-legend__stroke" width={LEGEND_KEY_WIDTH} height={12}>
       <path d={`${outerArm(top)} ${outerArm(bottom)} M ${cap} ${middle} H ${end}`} strokeWidth={EDGE_WIDTH} />
+      {ring && (
+        <circle
+          className="cladogram-legend__ring"
+          cx={LEGEND_BAR_X}
+          cy={middle}
+          r={UNVERIFIED_RING.radius}
+          strokeWidth={UNVERIFIED_RING.width}
+        />
+      )}
     </svg>
   );
 }
@@ -282,6 +293,16 @@ interface LegendKeys {
  * generation on their data tells them from the previous layout's nodes, which
  * the store still holds, measured, for a render after each commit.
  */
+/**
+ * The arms that draw the rings of the unverified rakes, from each rake's arms in
+ * drawing order (see UnverifiedRing): the arm the selection's path takes through
+ * its junction, so the ring is lit and raised with that path, or else the last
+ * arm, over the arms drawn before it.
+ */
+function ringArmIdsFor(rakeArms: ReadonlyMap<string, readonly string[]>, lineage: Lineage): Set<string> {
+  return new Set([...rakeArms.values()].map((arms) => arms.find((id) => lineage.edges.has(id)) ?? arms.at(-1)!));
+}
+
 function measuredLayoutGen(state: ReactFlowState): number | null {
   if (!state.nodesInitialized) return null;
   return (state.nodes.at(-1)?.data as Partial<PhyllaNodeData> | undefined)?.layoutGen ?? null;
@@ -354,6 +375,8 @@ export function TreeCanvas() {
   // callback of the last successful layout, so they must not read a stale copy.
   const layoutStateRef = useRef<LayoutState | null>(null);
   const visualParentsRef = useRef(new Map<string, VisualParent>());
+  // The arms of each unverified rake, in drawing order (see ringArmIdsFor).
+  const unverifiedRakeArmsRef = useRef(new Map<string, string[]>());
   const canvasRef = useRef<HTMLElement>(null);
   // React Flow's edge layer, where the branch weight factor is set (see syncEdgeScale).
   const edgeLayerRef = useRef<HTMLElement | null>(null);
@@ -854,6 +877,21 @@ export function TreeCanvas() {
         // neither mounts the whole tree again nor drops every branch meanwhile.
         setFlowNodes((current) => carryMeasurements(current, [...bandNodes, ...contentNodes]));
         const drawn = drawnTree(visual.nodes, visual.placements, { positions, nodeWidths, metrics });
+        // One arm out of each unverified rake draws its ring.
+        const rakeArms = new Map<string, string[]>();
+        const unverifiedRakes = new Set(
+          visual.nodes
+            .filter((node) => node.visualShape === 'rake' && node.visualStatus === 'unverified')
+            .map((node) => node.id)
+        );
+        for (const placement of visual.placements) {
+          if (!unverifiedRakes.has(placement.parentId)) continue;
+          const arms = rakeArms.get(placement.parentId);
+          if (arms) arms.push(placement.id);
+          else rakeArms.set(placement.parentId, [placement.id]);
+        }
+        unverifiedRakeArmsRef.current = rakeArms;
+        const ringArmIds = ringArmIdsFor(rakeArms, lineage);
         setFlowEdges(
           visual.placements.map((placement): Edge<CladogramEdgeData> => {
             const onLineage = lineage.edges.has(placement.id);
@@ -879,9 +917,12 @@ export function TreeCanvas() {
                 fromJunction: branch?.fromJunction ?? false,
                 innerArm: branch?.innerArm ?? false,
                 dashed: isDashedBranch(placement),
+                barDashLength: branch?.barDashLength,
                 stroke: placement.visualStroke,
+                uncertain: placement.visualPlacementUncertain,
                 override: placement.status === 'local_override',
-                coverage: drawn.coverageMarks.get(placement.id)
+                coverage: drawn.coverageMarks.get(placement.id),
+                unverifiedRing: ringArmIds.has(placement.id) || undefined
               },
               animated: false
             };
@@ -1002,13 +1043,18 @@ export function TreeCanvas() {
         return node.className === className ? node : { ...node, className };
       })
     );
+    const ringArmIds = ringArmIdsFor(unverifiedRakeArmsRef.current, lineage);
     setFlowEdges((current) =>
       current.map((edge) => {
-        const override = Boolean((edge.data as Partial<CladogramEdgeData> | undefined)?.override);
+        const data = edge.data as CladogramEdgeData | undefined;
         const onLineage = lineage.edges.has(edge.id);
-        const className = edgeClass(override, onLineage);
+        const className = edgeClass(Boolean(data?.override), onLineage);
         const zIndex = edgeZIndex(onLineage);
-        return edge.className === className && edge.zIndex === zIndex ? edge : { ...edge, className, zIndex };
+        const unverifiedRing = ringArmIds.has(edge.id) || undefined;
+        if (edge.className === className && edge.zIndex === zIndex && data?.unverifiedRing === unverifiedRing) {
+          return edge;
+        }
+        return { ...edge, className, zIndex, data: data && { ...data, unverifiedRing } };
       })
     );
   }, [selectedNodeId, setFlowEdges, setFlowNodes]);
@@ -1100,8 +1146,9 @@ export function TreeCanvas() {
   }, []);
 
   // The legend keys only the encodings the canvas draws right now. From afar
-  // the coverage marks and the filter cues are not drawn (canvas.css), and a
-  // lone child's coverage mark shows only from the zoom that draws it (syncEdgeScale).
+  // the coverage marks, the filter cues and an unverified rake's ring are not
+  // drawn (canvas.css): such a rake is drawn, and keyed, as a rake. A lone
+  // child's coverage mark shows only from the zoom that draws it (syncEdgeScale).
   const near = viewport.zoom >= LOD_NEAR_ZOOM;
   const loneCoverageShown = edgeScaleFor(viewport.zoom) <= LONE_COVERAGE_EDGE_SCALE;
   const legend = useMemo(() => {
@@ -1121,7 +1168,7 @@ export function TreeCanvas() {
       const data = node.data as Partial<PhyllaNodeData>;
       if (data.fork?.shape === 'rake') {
         rakes.add(node.id);
-        if (data.fork.status === 'unverified') keys.unverified = true;
+        if (near && data.fork.status === 'unverified') keys.unverified = true;
         else keys.rake = true;
       }
       // As the card draws its markers: a collapse's wedge wins over the filter cue.
@@ -1131,7 +1178,7 @@ export function TreeCanvas() {
     for (const edge of flowEdges) {
       const data = edge.data as Partial<CladogramEdgeData> | undefined;
       // A rake's arms are solid, but the rake key says what they mean.
-      if (data?.stroke === 'solid' && !rakes.has(edge.source)) keys.solid = true;
+      if (data?.stroke === 'solid' && !data.dashed && !rakes.has(edge.source)) keys.solid = true;
       if (data?.dashed) keys.dashed = true;
       if (near && data?.coverage && (loneCoverageShown || !data.coverage.lone)) keys.coverage = true;
       if (data?.override) keys.override = true;
@@ -1243,7 +1290,7 @@ export function TreeCanvas() {
           {legend.unverified && (
             <li className="cladogram-legend__unverified">
               <span className="cladogram-legend__swatch" aria-hidden="true">
-                <RakeSwatch />
+                <RakeSwatch ring />
               </span>
               <span>{UNVERIFIED_LEGEND}</span>
             </li>

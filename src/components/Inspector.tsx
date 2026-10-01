@@ -39,12 +39,13 @@ import {
 } from '../domain';
 import {
   collapsedBranchLine,
-  COVERAGE_CHANGED_LINE,
   coverageLines,
   filteredTaxaLine,
+  lineText,
   nodeNamer,
   placementLines,
   provenanceLine,
+  UNVERIFIED_LINE,
   type VerdictLine
 } from '../forkLabels';
 import { optimizePhoto } from '../photo';
@@ -541,8 +542,14 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
     // (once the placements have loaded, not while they are still empty), and name the units by
     // the ranks of the children it counted.
     const childrenChanged = placements.length > 0 && !sameChildren(nodeId, placements, seed.placements);
-    const coverage = self
-      ? coverageLines(nodeId, taxonDisplayName(self), childrenChanged ? nodeNamer(allNodes, seed.placements) : nameOf)
+    const coverageVerdict = self
+      ? coverageLines(
+          nodeId,
+          taxonDisplayName(self),
+          childrenChanged ? nodeNamer(allNodes, seed.placements) : nameOf,
+          undefined,
+          childrenChanged
+        )
       : [];
     return {
       ...taxonRelations(nodeId, allNodes, placements),
@@ -553,8 +560,11 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
             ? [filteredTaxaLine(branches.hiddenChildCount)]
             : [],
       // Open Tree's verdict on the grouping above the taxon, and on how many of its members the poster shows.
-      placementVerdict: placementLines(branches.above, nameOf),
-      coverageVerdict: coverage.length && childrenChanged ? [...coverage, [COVERAGE_CHANGED_LINE]] : coverage
+      placementVerdict: placementLines(branches.above, nameOf, undefined, {
+        nodeId,
+        placements: branches.uncertain
+      }),
+      coverageVerdict
     };
   }, [allNodes, placements, nodeId, posterLayout, rankFilter]);
 
@@ -679,7 +689,8 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                   </dd>
                 </div>
               )}
-              {(placementVerdict.length > 0 || coverageVerdict.length > 0) && (
+              {/* A fork changed since the verification has no verdict to cite: no provenance beside it alone. */}
+              {(coverageVerdict.length > 0 || placementVerdict.some((line) => lineText(line) !== UNVERIFIED_LINE)) && (
                 <div>
                   <dt>Verifica</dt>
                   <dd className="verdict-provenance">{provenanceLine()}</dd>

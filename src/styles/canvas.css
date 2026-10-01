@@ -222,6 +222,10 @@
 .cladogram-legend__dots {
   fill: var(--canvas-coverage);
 }
+.cladogram-legend__ring {
+  fill: var(--bg-surface);
+  stroke: currentColor;
+}
 /* The markers beside a card, as the card draws them (canvas.css below): a glyph
    and '+N' at the compact size. The size is the count's own, so the key's 1lh
    stays the row's line and the marker sits on its centre. */
@@ -398,6 +402,29 @@
 .react-flow__edges:not([data-lone-coverage]) .coverage-mark[data-lone] {
   opacity: 0;
 }
+/* An unverified rake's ring (UnverifiedRing in CladogramEdge): an open ring on its
+   junction in the colour of the arm that draws it, filled with the canvas so the
+   bar stops at it, in on-screen px like the coverage marks. It steps back with
+   its arm around a selection and steps out of the overview, as they do. */
+.unverified-ring {
+  fill: var(--bg-canvas);
+  stroke: var(--edge-stroke);
+  pointer-events: none;
+  transition:
+    opacity var(--dur-slow) var(--ease),
+    stroke var(--dur) var(--ease);
+}
+.unverified-ring__scale {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  transform: scale(var(--edge-k, 1));
+}
+.tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .unverified-ring {
+  stroke: color-mix(in srgb, var(--edge-stroke) var(--edge-dim-mix), var(--bg-canvas));
+}
+.tree-canvas[data-lod='far'] .unverified-ring {
+  opacity: 0;
+}
 
 /* Taxon nodes — fixed geometry (do not change width/height, they feed the layout solver + e2e) */
 .taxon-node {
@@ -486,6 +513,16 @@
 }
 .tree-canvas[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
   background: var(--accent);
+}
+/* Compact tiles are as thin as the branches: a lighter tile between two stretches
+   of the path would read as a dash, which means an uncertain branch. The path's
+   tiles take the path's own colour, so it reads as one line, and the selected tile
+   at its end a deeper one. */
+.tree-canvas--compact[data-lod='far'] .react-flow__node.is-lineage .taxon-node::after {
+  background: var(--accent);
+}
+.tree-canvas--compact[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
+  background: color-mix(in oklab, var(--accent) 55%, var(--text-strong));
 }
 /* The ring is in world px, so far away it is drawn wider, still inside the gap
    between rows: 8 px between detailed cards, 20 px between compact ones. */
@@ -929,6 +966,7 @@
 .tree-canvas[data-animating] .collapsed-marker,
 .tree-canvas[data-animating] .collapsed-marker__count,
 .tree-canvas[data-animating] .coverage-mark,
+.tree-canvas[data-animating] .unverified-ring,
 .tree-canvas[data-animating] .filter-cue,
 .tree-canvas[data-animating] .filter-cue__funnel,
 .tree-canvas[data-animating] .rank-band__watermark {
@@ -1028,6 +1066,22 @@
     forced-color-adjust: none;
     background: Highlight;
   }
+  /* Compact, the path's tiles in the path's own colour (as above), the selected
+     one deeper: opaque, like the path, where the browser can say so. */
+  .tree-canvas--compact[data-lod='far'] .react-flow__node.is-lineage .taxon-node::after {
+    background: Highlight;
+  }
+  .tree-canvas--compact[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
+    background: color-mix(in srgb, Highlight 55%, CanvasText);
+  }
+  @supports (color: rgb(from red r g b / 1)) {
+    .tree-canvas--compact[data-lod='far'] .react-flow__node.is-lineage .taxon-node::after {
+      background: rgb(from Highlight r g b / 1);
+    }
+    .tree-canvas--compact[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
+      background: color-mix(in srgb, rgb(from Highlight r g b / 1) 55%, CanvasText);
+    }
+  }
   /* A plain tile, painted as the canvas, would vanish: the root's chain of
      one-child cards would read as a dashed branch, and a dash means an uncertain
      grouping. Every tile steps towards the text colour instead, and keeps 3:1
@@ -1077,6 +1131,14 @@
   .tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .coverage-mark {
     fill: color-mix(in srgb, CanvasText 50%, Canvas);
   }
+  /* The unverified rake's ring takes its arm's system colour (--edge-stroke above). */
+  .unverified-ring {
+    forced-color-adjust: none;
+    fill: Canvas;
+  }
+  .tree-canvas[data-focus] .react-flow__edge.cladogram-edge:not(.is-lineage) .unverified-ring {
+    stroke: color-mix(in srgb, CanvasText 50%, Canvas);
+  }
   .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .filter-cue {
     color: color-mix(in srgb, CanvasText 50%, Canvas);
   }
@@ -1100,6 +1162,9 @@
   }
   .cladogram-legend__dots {
     fill: CanvasText;
+  }
+  .cladogram-legend__ring {
+    fill: Canvas;
   }
   .cladogram-legend__override .cladogram-legend__swatch line {
     stroke-width: 2.6px;

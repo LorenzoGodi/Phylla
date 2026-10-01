@@ -8,7 +8,8 @@ import {
   type CoverageStatus,
   type Junction,
   type JunctionStatus,
-  type ParentPlan
+  type ParentPlan,
+  type UncertainPlacement
 } from './branchSupport';
 import { taxonDisplayName } from './domain';
 import type { AnchorBox } from './edgePath';
@@ -72,6 +73,11 @@ export interface VisualPlacement extends Placement {
   absorbedPlacementIds?: string[];
   /** The stroke of the junction this arm leaves; none for a trunk or a lone child's branch. */
   visualStroke?: ForkStroke;
+  /**
+   * Open Tree places the child elsewhere than the drawing does (see uncertainPlacementsOf): its
+   * incoming arm is dashed whatever the stroke of the junction it leaves, and so is a lone child's branch.
+   */
+  visualPlacementUncertain?: true;
 }
 
 export interface VisualCladogram {
@@ -265,11 +271,11 @@ const syntheticPlacement = (
  * a junction left with no arm goes, and one left with a single arm is replaced by
  * that arm, and a rake left with two arms is a fork. Its stroke follows its
  * evidence, as the generator derives it (strokeOf); it keeps the nested members
- * still visible. A junction that replaces another stands for the same visible
- * children. While the inner one nests a visible child in a sibling, it stays as
- * it is: nesting is about the arms drawn, which the outer grouping does not settle.
- * Otherwise the displayed grouping is implied by either: it is solid when either
- * is, and takes the verdict of the solid one (the inner one when both agree).
+ * still visible, which do not change it (the arm of the taxon that crosses is
+ * dashed instead: see uncertainPlacementsOf). A junction that replaces another
+ * stands for the same visible children, so the displayed grouping is implied by
+ * either: it is solid when either is, and takes the verdict of the solid one (the
+ * inner one when both agree).
  */
 function prunedJunction(junction: Junction, visible: ReadonlySet<string>): DrawnJunction | ChildArm | null {
   const arms = junction.arms.flatMap((arm) => {
@@ -283,7 +289,7 @@ function prunedJunction(junction: Junction, visible: ReadonlySet<string>): Drawn
     return { id: junction.id, arms, status: junction.status, stroke, shape: shapeOf(arms.length), nestedMembers };
   }
   const [only] = arms;
-  if ('childId' in only || only.nestedMembers.length || only.stroke === 'solid' || stroke === 'dashed') return only;
+  if ('childId' in only || only.stroke === 'solid' || stroke === 'dashed') return only;
   return { ...only, id: junction.id, status: junction.status, stroke };
 }
 
@@ -498,6 +504,42 @@ function viewHiddenChildCount(parentId: string, drawn: DrawnTopology, drawnIds: 
   return count(parentId);
 }
 
+/**
+ * Why Open Tree places `nodeId` elsewhere than the view draws it: the uncertain
+ * placements of the verification (from each plan's nestedVia) that still hold,
+ * the outermost first. One holds while the taxon still hangs from its `member`
+ * (or is it), which still hangs from `parentId`, and the view draws one of the
+ * `siblings` the taxon groups with or sits outside of: with them all hidden, the
+ * drawing claims nothing Open Tree disputes. A taxon moved away is no longer
+ * where it was judged.
+ */
+function uncertainPlacementsOf(nodeId: string, drawn: DrawnTopology, support: BranchSupport): UncertainPlacement[] {
+  const entries = support.uncertainPlacements?.[nodeId];
+  if (!entries?.length) return [];
+  const parentOf = new Map(drawn.placements.map((placement) => [placement.childId, placement.parentId]));
+  const drawnIds = new Set(drawn.nodes.map((node) => node.id));
+  const hangsFrom = (id: string, ancestorId: string) => {
+    for (let cursor: string | undefined = id, steps = 0; cursor && steps <= parentOf.size; steps += 1) {
+      if (cursor === ancestorId) return true;
+      cursor = parentOf.get(cursor);
+    }
+    return false;
+  };
+  const depthOf = (id: string) => {
+    let depth = 0;
+    for (let cursor = parentOf.get(id); cursor && depth <= parentOf.size; cursor = parentOf.get(cursor)) depth += 1;
+    return depth;
+  };
+  return entries
+    .filter(
+      (entry) =>
+        parentOf.get(entry.member) === entry.parentId &&
+        hangsFrom(nodeId, entry.member) &&
+        entry.siblings.some((id) => drawnIds.has(id) && parentOf.get(id) === entry.parentId)
+    )
+    .sort((a, b) => depthOf(a.parentId) - depthOf(b.parentId));
+}
+
 /** A parent's child placements in their local order (sorted in place). */
 const sortedChildPlacements = <T extends Placement>(list: T[]): T[] =>
   list.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
@@ -574,13 +616,15 @@ export interface BranchesDescription {
   above: JunctionAbove | null;
   /** Active children the view leaves out, as the canvas's '+N' counts them, whether a fork is drawn or not. */
   hiddenChildCount: number;
+  /** Why Open Tree places the node elsewhere, when the canvas dashes its arm for that (see uncertainPlacementsOf). */
+  uncertain: UncertainPlacement[];
 }
 
 /**
  * Describes the branches around `nodeId` from the inputs of describeFork: the
  * junction above it, where its parent's plan (or the plan of the parent an
- * anonymous clade passes it on to) groups it, and the children below it the
- * view leaves out.
+ * anonymous clade passes it on to) groups it, the children below it the view
+ * leaves out, and why Open Tree places it elsewhere, if it does.
  */
 export function describeBranches(
   nodeId: string,
@@ -620,7 +664,8 @@ export function describeBranches(
   }
   return {
     above,
-    hiddenChildCount: nodeById.has(nodeId) ? viewHiddenChildCount(nodeId, drawn, new Set(nodeById.keys())) : 0
+    hiddenChildCount: nodeById.has(nodeId) ? viewHiddenChildCount(nodeId, drawn, new Set(nodeById.keys())) : 0,
+    uncertain: nodeById.has(nodeId) ? uncertainPlacementsOf(nodeId, drawn, support) : []
   };
 }
 
@@ -751,9 +796,15 @@ export function buildVisualCladogram(
     placements,
     true
   );
+  // The arm into a taxon Open Tree places elsewhere is uncertain, in whichever
+  // parent's fork it is drawn, or as a lone child's branch.
   return {
     nodes: nodes.filter((node) => !passedThrough.removedIds.has(node.id)),
-    placements: passedThrough.placements
+    placements: passedThrough.placements.map((placement) =>
+      nodeIds.has(placement.childId) && uncertainPlacementsOf(placement.childId, drawn, support).length
+        ? { ...placement, visualPlacementUncertain: true }
+        : placement
+    )
   };
 }
 

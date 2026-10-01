@@ -24,8 +24,8 @@ const nameOf = nodeNamer(seed.nodes, seed.placements);
 function placementOf(name: string, nodes: ScientificNode[] = seed.nodes, placements: Placement[] = seed.placements) {
   const view = visibleTree({ nodes, placements, collapsedIds: [], rankFilter: null });
   const id = nodes.find((node) => node.canonicalName === name)!.id;
-  const { above } = describeBranches(id, view.nodes, view.placements, view);
-  return placementLines(above, nodeNamer(nodes, placements));
+  const { above, uncertain } = describeBranches(id, view.nodes, view.placements, view);
+  return placementLines(above, nodeNamer(nodes, placements), undefined, { nodeId: id, placements: uncertain });
 }
 const coverageOf = (name: string) => text(coverageLines(idOf(name), name, nameOf));
 /** Every line the Inspector says of the grouping above a taxon, for each taxon of the poster. */
@@ -34,38 +34,94 @@ function everyPlacementLine(): Array<[string, string]> {
   return seed.nodes
     .filter((node) => node.kind !== 'branch')
     .flatMap((node) => {
-      const { above } = describeBranches(node.id, view.nodes, view.placements, view);
-      return text(placementLines(above, nameOf)).map((line): [string, string] => [node.id, line]);
+      const { above, uncertain } = describeBranches(node.id, view.nodes, view.placements, view);
+      const lines = placementLines(above, nameOf, undefined, { nodeId: node.id, placements: uncertain });
+      return text(lines).map((line): [string, string] => [node.id, line]);
     });
 }
 
 describe('verdetti di Open Tree nell’inspector', () => {
   it('dice come Open Tree sostiene il raggruppamento sopra un taxon, con gli studi', () => {
     // Supported: every supporting study counted, three named, the rest counted. Supported, never confirmed.
+    // Each status line names the grouping it judges, from the taxon's arm: here, with Cupressales.
     expect(text(placementOf('Araucariales'))).toEqual([
-      'Raggruppamento sostenuto da 6 studi (Morris et al. 2018, Leslie et al. 2018, Laurin-Lemay et al. 2012 e altri 3)'
+      'Raggruppamento con Cupressales sostenuto da 6 studi (Morris et al. 2018, Leslie et al. 2018, Laurin-Lemay et al. 2012 e altri 3)'
     ]);
     // Contested by a minority: solid, and the dissenting study named and linked.
     const nymphaeales = placementOf('Nymphaeales');
-    expect(text(nymphaeales)).toEqual(['Sostenuto da 8 studi, contestato da 1 studio (Laurin-Lemay et al. 2012)']);
+    expect(text(nymphaeales)).toEqual([
+      'Raggruppamento con il gruppo di Austrobaileyales e delle mesangiosperme sostenuto da 8 studi, contestato da 1 studio (Laurin-Lemay et al. 2012)'
+    ]);
     expect(nymphaeales[0]).toContainEqual({
       id: 'pg_1242',
       label: 'Laurin-Lemay et al. 2012',
       url: 'https://tree.opentreeoflife.org/curator/study/view/pg_1242'
     });
     // The groupings among the core lamiid orders that the studies reject are not drawn: Boraginales hangs from the
-    // rake of the group they share with Lamiales, which six studies support.
+    // rake of the group they share with Lamiales, which six studies support. The rejected groupings that held it
+    // say why the order is not known, with their studies for and against; the grouping the status line judges
+    // names every arm of the rake, Lamiales too. Lamiales was in none: the largest says it would leave it out.
     expect(text(placementOf('Boraginales'))).toEqual([
-      'Ordine di divergenza non noto',
-      'Raggruppamento sostenuto da 6 studi (Zuntini et al. 2024, Zanne et al. 2013, Magallón et al. 2015 e altri 3)'
+      'Gli studi respingono i raggruppamenti Boraginales + Gentianales + Vahliales + Solanales (1 contro 7) e Boraginales + Gentianales (1 contro 7): l’ordine di questi rami non è noto',
+      'Raggruppamento con Gentianales, Vahliales, Lamiales e Solanales sostenuto da 6 studi (Zuntini et al. 2024, Zanne et al. 2013, Magallón et al. 2015 e altri 3)'
     ]);
+    expect(text(placementOf('Lamiales'))[0]).toBe(
+      'Gli studi respingono il raggruppamento Boraginales + Gentianales + Vahliales + Solanales (1 contro 7), che escluderebbe Lamiales: l’ordine di questi rami non è noto'
+    );
+    expect(text(placementOf('Ceratophyllales'))[0]).toBe(
+      'Gli studi respingono il raggruppamento Chloranthales + magnoliidi + monocotiledoni + Ceratophyllales (0 contro 6): l’ordine di questi rami non è noto'
+    );
+  });
+
+  it('dice su ogni rastrello quali raggruppamenti gli studi respingono, con i loro conti', () => {
+    const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter: null });
+    let said = 0;
+    for (const plan of Object.values(BRANCH_SUPPORT.parents)) {
+      const stack: Junction[] = [plan.root];
+      for (let junction = stack.pop(); junction; junction = stack.pop()) {
+        stack.push(...junction.arms.flatMap((arm) => ('childId' in arm ? [] : [arm])));
+        if (!junction.dissolved?.length) continue;
+        for (const arm of junction.arms) {
+          if (!('childId' in arm)) continue;
+          const { above } = describeBranches(arm.childId, view.nodes, view.placements, view);
+          const rejected = junction.dissolved.filter((grouping) =>
+            grouping.arms.some((ids) => ids.includes(arm.childId))
+          );
+          const [first] = text(placementLines(above, nameOf));
+          said += 1;
+          if (!rejected.length) {
+            // An arm the groupings left out: they would exclude it.
+            expect(first, arm.childId).toMatch(
+              new RegExp(
+                `^Gli studi respingono (il raggruppamento|i raggruppamenti) .+, che (escluderebbe|escluderebbero) ` +
+                  `${nameOf.the(arm.childId).replace(/[()]/g, '\\$&')}: l’ordine di questi rami non è noto$`
+              )
+            );
+            continue;
+          }
+          expect(first, arm.childId).toMatch(
+            /^Gli studi respingono (il raggruppamento|i raggruppamenti) [^,]+(, [^,]+)*: l’ordine di questi rami non è noto$/
+          );
+          expect(first, arm.childId).not.toContain('escluderebb');
+          for (const grouping of rejected) {
+            const counts = `(${grouping.supportingStudies.length} contro ${grouping.contestingStudies.length})`;
+            expect(first, arm.childId).toContain(`${grouping.arms.flat().map(nameOf).join(' + ')} ${counts}`);
+          }
+        }
+      }
+    }
+    expect(said).toBeGreaterThan(5);
+    // As the owner reads it: Pentapetalae's two super-orders, which five studies of six separate.
+    expect(text(placementOf('superasteridi'))[0]).toBe(
+      'Gli studi respingono il raggruppamento superrosidi + superasteridi (1 contro 5): l’ordine di questi rami non è noto'
+    );
   });
 
   it('nomina gli studi con risultati in entrambi i sensi, che non contano da nessuna parte', () => {
     // Zuntini et al. 2024 both supports and contests Poales' grouping: named apart, linked.
     const poales = placementOf('Poales');
     expect(text(poales)).toEqual([
-      'Incerto: contestato da 4 studi (Zanne et al. 2013, Magallón et al. 2015, Soltis et al. 2011 e un altro), sostenuto da 3 studi',
+      'Incerto il raggruppamento con il gruppo di Commelinales e Zingiberales: contestato da 4 studi (Zanne et al. 2013, Magallón et al. 2015, Soltis et al. 2011 e un altro), sostenuto da 3 studi',
       'Zuntini et al. 2024 ha risultati in entrambi i sensi'
     ]);
     expect(poales[1][0]).toMatchObject({ id: 'ot_2304', label: 'Zuntini et al. 2024' });
@@ -74,7 +130,7 @@ describe('verdetti di Open Tree nell’inspector', () => {
     const above = describeBranches('legacy-0075', seed.nodes, activePlacements(seed.placements)).above!;
     expect(above.planned?.evidence?.mixedStudies).toEqual(['ot_2304']);
     expect(text(placementLines(above, nameOf))).toEqual([
-      expect.stringMatching(/^Raggruppamento sostenuto da 8 studi \(.+ e altri 5\)$/),
+      expect.stringMatching(/^Raggruppamento con .+ sostenuto da 8 studi \(.+ e altri 5\)$/),
       'Zuntini et al. 2024 ha risultati in entrambi i sensi'
     ]);
   });
@@ -87,31 +143,43 @@ describe('verdetti di Open Tree nell’inspector', () => {
     expect(text(placementOf('Cucurbitales'))).toEqual([
       'L’albero di sintesi di Open Tree raggruppa invece Fabales con Fagales, e Rosales con Cucurbitales'
     ]);
-    // Taxa from outside the clade's context that the synthetic tree puts in it (mixedWith).
-    expect(text(placementOf('clade COM'))).toEqual([
-      'L’albero di sintesi di Open Tree raggruppa invece clade COM e clade azotofissatore con Picramniales, Sapindales, Huerteales, Brassicales e Malvales'
+    // Rosales' own alternative places Fagales; the anonymous clade beside it places Rosales too.
+    expect(text(placementOf('Rosales'))).toEqual([
+      'L’albero di sintesi di Open Tree raggruppa invece Fabales con Fagales, e Rosales con Cucurbitales'
     ]);
-    // Beside an alternative they are in the smallest synthetic group of the clade's own members, never in the
-    // alternative: Celastrales and Malpighiales hold no malvid, Geraniales and Crossosomatales no fabid,
-    // Berberidopsidales and the asterids no superrosid.
+    // Taxa from outside the clade's context that the synthetic tree puts in it (mixedWith), with the arm that
+    // crosses: the clade COM, not the nitrogen-fixing clade.
+    expect(text(placementOf('clade COM'))[0]).toBe(
+      'L’albero di sintesi di Open Tree raggruppa invece il clade COM con Picramniales, Sapindales, Huerteales, Brassicales e Malvales'
+    );
+    expect(text(placementOf('clade azotofissatore'))).toEqual([
+      'L’albero di sintesi di Open Tree raggruppa invece il clade COM con Picramniales, Sapindales, Huerteales, Brassicales e Malvales'
+    ]);
+    // Beside an alternative, the synthetic tree does not separate the clade's own members from them, which are
+    // never in the alternative: Celastrales and Malpighiales hold no malvid, Geraniales and Crossosomatales no
+    // fabid, Berberidopsidales and the asterids no superrosid.
     expect(text(placementOf('Oxalidales'))).toEqual([
-      'L’albero di sintesi di Open Tree raggruppa invece Celastrales con Malpighiales, e il suo gruppo più piccolo che contiene Oxalidales e Malpighiales comprende anche Sapindales, Huerteales, Brassicales e Malvales'
+      'L’albero di sintesi di Open Tree raggruppa invece Celastrales con Malpighiales, e non separa Oxalidales e Malpighiales da Sapindales, Huerteales, Brassicales e Malvales'
     ]);
     expect(text(placementOf('Myrtales'))[0]).toBe(
-      'L’albero di sintesi di Open Tree raggruppa invece Geraniales con Crossosomatales, e il suo gruppo più piccolo che contiene Myrtales, Crossosomatales e altri 5 comprende anche eurosidi I (fabidi)'
+      'L’albero di sintesi di Open Tree raggruppa invece Geraniales con Crossosomatales, e Myrtales con Picramniales, Sapindales, Huerteales, Brassicales e Malvales; non separa Myrtales, Crossosomatales e altri 5 dalle eurosidi I (fabidi)'
     );
     expect(text(placementOf('Santalales'))[0]).toBe(
-      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con asteridi, e il suo gruppo più piccolo che contiene Santalales, Caryophyllales e asteridi comprende anche superrosidi'
+      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi, e Santalales con Caryophyllales; non separa Santalales, Caryophyllales e le asteridi dalle superrosidi'
     );
     // Several groups: the outside taxa after a semicolon, still of the clade's own members.
-    expect(text(placementOf('Caryophyllales'))).toEqual([
-      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con asteridi, e Santalales con Caryophyllales; il suo gruppo più piccolo che contiene Caryophyllales e asteridi comprende anche superrosidi'
-    ]);
+    expect(text(placementOf('Caryophyllales'))[0]).toBe(
+      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi, e Santalales con Caryophyllales; non separa Caryophyllales e le asteridi dalle superrosidi'
+    );
+    // Plain Italian: no 'gruppo più piccolo che contiene'.
+    for (const [id, line] of everyPlacementLine()) expect(line, id).not.toMatch(/più piccolo/);
     // No line puts them where 'vi' would point, in the alternative just named.
     for (const [id, line] of everyPlacementLine()) expect(line, id).not.toMatch(/\bvi colloca\b/);
-    // Garryales with the core lamiids: an inner junction, which Open Tree mixes with Aquifoliales.
+    // Garryales with the core lamiids: an inner junction, which Open Tree mixes with Aquifoliales. Garryales is the
+    // arm that crosses: its own placement is uncertain (see placementLines' uncertain arm).
     expect(text(placementOf('Garryales'))).toEqual([
-      'L’albero di sintesi di Open Tree raggruppa invece Garryales e il gruppo di Icacinales, Boraginales e altri 4 con Aquifoliales'
+      'L’albero di sintesi di Open Tree raggruppa invece Garryales con Aquifoliales',
+      'Posizione incerta: per l’albero di sintesi di Open Tree Garryales si raggruppa con le euasteridi II (campanulidi)'
     ]);
     // An inner junction with nothing recorded.
     const above = describeBranches(idOf('Pinales'), seed.nodes, activePlacements(seed.placements)).above!;
@@ -123,42 +191,58 @@ describe('verdetti di Open Tree nell’inspector', () => {
     for (const [id, line] of everyPlacementLine()) expect(line, id).not.toMatch(/confermat/i);
   });
 
-  it('nomina i taxa che attraversano i bracci di un figlio annidato, mai un clade intero', () => {
-    // The fork is dashed only because of them: they lead.
+  it('dice la posizione incerta sul taxon che attraversa, e in breve sulla biforcazione, mai un clade intero', () => {
+    // The fork keeps the stroke of its evidence, which leads; the taxa that cross follow, in short.
     expect(text(placementOf('Gnetopsida'))).toEqual([
-      'Per l’albero di sintesi di Open Tree, Pinales sta fuori sia da Gnetopsida sia dal resto di Pinopsida: i due gruppi non sono separati',
-      'Raggruppamento sostenuto da 4 studi (Morris et al. 2018, Laurin-Lemay et al. 2012, Qiu et al. 2006 e un altro)'
+      'Raggruppamento con Pinopsida sostenuto da 4 studi (Morris et al. 2018, Laurin-Lemay et al. 2012, Qiu et al. 2006 e un altro)',
+      'Posizione incerta per l’albero di sintesi di Open Tree: Pinales fuori sia da Gnetopsida sia dal resto di Pinopsida'
     ]);
+    // The taxon that crosses says it in full: its own arm is the dashed one. The classification still places it,
+    // which the line beside a disputed placement leaves out.
+    expect(text(placementOf('Pinales'))).toEqual([
+      'Posizione incerta: per l’albero di sintesi di Open Tree Pinales sta fuori sia da Gnetopsida sia dal resto di Pinopsida'
+    ]);
+    expect(text(placementOf('Metteniusales'))[0]).toBe(
+      'Posizione incerta: per l’albero di sintesi di Open Tree Metteniusales si raggruppa con le euasteridi II (campanulidi)'
+    );
     // Dilleniales, not the whole of Pentapetalae, groups with Gunnerales; the root is the classification's.
     expect(text(placementOf('Gunnerales'))).toEqual([
-      'Per l’albero di sintesi di Open Tree, Dilleniales si raggruppa con Gunnerales: i due gruppi non sono separati',
-      'Posizione data dalla classificazione'
+      'Posizione data dalla classificazione',
+      'Posizione incerta per l’albero di sintesi di Open Tree: Dilleniales con Gunnerales'
     ]);
-    expect(text(placementOf('rosidi'))[0]).toBe(
-      'Per l’albero di sintesi di Open Tree, Vitales sta fuori sia da Saxifragales sia dal resto di rosidi: i due gruppi non sono separati'
+    expect(text(placementOf('Dilleniales'))).toEqual([
+      'Posizione incerta: per l’albero di sintesi di Open Tree Dilleniales si raggruppa con Gunnerales',
+      'Gli studi respingono il raggruppamento superrosidi + superasteridi (1 contro 5), che escluderebbe Dilleniales: l’ordine di questi rami non è noto',
+      'Posizioni incerte per l’albero di sintesi di Open Tree: Santalales e Caryophyllales con le superrosidi'
+    ]);
+    expect(text(placementOf('rosidi'))[1]).toBe(
+      'Posizione incerta per l’albero di sintesi di Open Tree: Vitales fuori sia da Saxifragales sia dal resto delle rosidi'
+    );
+    // A taxon that crosses at several forks: the outermost, which the inner ones only refine.
+    expect(text(placementOf('Caryophyllales'))[1]).toBe(
+      'Posizione incerta: per l’albero di sintesi di Open Tree Caryophyllales si raggruppa con le superrosidi'
     );
     // Contradicted, in one sentence: the alternative already places Fagales, the taxon that crosses.
-    expect(text(placementOf('Rosales'))).toEqual([
-      'L’albero di sintesi di Open Tree raggruppa invece Fabales con Fagales'
+    expect(text(placementOf('Cucurbitales'))).toEqual([
+      'L’albero di sintesi di Open Tree raggruppa invece Fabales con Fagales, e Rosales con Cucurbitales'
     ]);
-    expect(text(placementOf('Myrtales'))).toHaveLength(1);
     // Where the alternative names only the group that holds it, the crossing taxon follows the status.
     expect(text(placementOf('Sapindales'))).toEqual([
-      'L’albero di sintesi di Open Tree raggruppa invece Sapindales e il gruppo di Huerteales, Brassicales e Malvales con Oxalidales',
-      'Per l’albero di sintesi di Open Tree, Huerteales sta fuori sia da Sapindales sia da Brassicales e Malvales: i due gruppi non sono separati'
+      'L’albero di sintesi di Open Tree raggruppa invece Sapindales con Brassicales e Malvales, e non separa Sapindales, Huerteales e altri 2 da Oxalidales',
+      'Posizione incerta per l’albero di sintesi di Open Tree: Huerteales fuori sia da Sapindales sia da Brassicales e Malvales'
     ]);
     // Pentapetalae is a rake now that the studies reject (superrosidi, superasteridi).
-    expect(text(placementOf('superrosidi'))[1]).toBe(
-      'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales si raggruppano con superrosidi: i gruppi non sono separati'
+    expect(text(placementOf('superrosidi'))[2]).toBe(
+      'Posizioni incerte per l’albero di sintesi di Open Tree: Santalales e Caryophyllales con le superrosidi'
     );
-    expect(text(placementOf('Berberidopsidales'))[0]).toBe(
-      'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales stanno fuori sia da Berberidopsidales sia da asteridi: i due gruppi non sono separati'
+    expect(text(placementOf('Berberidopsidales'))[1]).toBe(
+      'Posizioni incerte per l’albero di sintesi di Open Tree: Santalales e Caryophyllales fuori sia da Berberidopsidales sia dalle asteridi'
     );
-    // A vernacular clade's name is plural, and so is its verb.
-    expect(text(placementOf('Liliales'))[0]).toBe(
-      'Per l’albero di sintesi di Open Tree, commelinidi stanno fuori sia da Liliales sia da Asparagales: i due gruppi non sono separati'
+    // A vernacular clade's name is plural, with its article, and so is its verb.
+    expect(text(placementOf('commelinidi'))[1]).toBe(
+      'Posizione incerta: per l’albero di sintesi di Open Tree le commelinidi stanno fuori sia da Liliales sia da Asparagales'
     );
-    // Under a rank filter, with Dilleniales hidden, Pentapetalae's rake is a fork: its crossing taxa still lead.
+    // Under a rank filter, with Dilleniales hidden, Pentapetalae's rake is a fork: its crossing taxa still follow.
     const families = visibleTree({
       nodes: seed.nodes,
       placements: seed.placements,
@@ -168,17 +252,20 @@ describe('verdetti di Open Tree nell’inspector', () => {
     const filtered = describeBranches(idOf('superrosidi'), families.nodes, families.placements, families).above!;
     expect(filtered.planned?.nestedVia?.map((via) => via.member)).toEqual([idOf('superasteridi')]);
     expect(text(placementLines(filtered, nameOf))).toContain(
-      'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales si raggruppano con superrosidi: i due gruppi non sono separati'
+      'Posizioni incerte per l’albero di sintesi di Open Tree: Santalales e Caryophyllales con le superrosidi'
     );
-    // Each arm nested in the other: both crossings, in one sentence.
-    expect(text(placementOf('euasteridi I (lamiidi)'))[0]).toBe(
-      'Per l’albero di sintesi di Open Tree, Metteniusales e Garryales si raggruppano con euasteridi II (campanulidi); Aquifoliales si raggruppa con euasteridi I (lamiidi): i due gruppi non sono separati'
+    // Each arm nested in the other: both crossings, named clades and the malvids first.
+    expect(text(placementOf('euasteridi I (lamiidi)'))[1]).toBe(
+      'Posizioni incerte per l’albero di sintesi di Open Tree: Metteniusales e Garryales con le euasteridi II (campanulidi); Aquifoliales con le euasteridi I (lamiidi)'
     );
-    // No line ever puts a whole clade inside another.
-    for (const [id, line] of everyPlacementLine()) expect(line, id).not.toMatch(/dentro|si intrecciano/);
-    // With no crossing taxon recorded, only that the arms are not apart.
+    expect(text(placementOf('eurosidi I (fabidi)'))[1]).toBe(
+      'Posizioni incerte per l’albero di sintesi di Open Tree: il clade COM e Zygophyllales con le eurosidi II (malvidi); Myrtales e altri 2 con le eurosidi I (fabidi); Geraniales e Crossosomatales fuori sia dalle eurosidi I (fabidi) sia dal resto delle eurosidi II (malvidi)'
+    );
+    // No line ever puts a whole clade inside another, nor says two groups are not apart without naming them.
+    for (const [id, line] of everyPlacementLine()) expect(line, id).not.toMatch(/dentro|si intrecciano|due gruppi/);
+    // With no crossing taxon recorded, only that the arms, by name, are not apart.
     const above = describeBranches(idOf('Gnetopsida'), seed.nodes, activePlacements(seed.placements)).above!;
-    expect(text(placementLines({ ...above, plan: null }, nameOf))[0]).toBe(
+    expect(text(placementLines({ ...above, plan: null }, nameOf))[1]).toBe(
       'Per l’albero di sintesi di Open Tree, Pinopsida e Gnetopsida non sono separati'
     );
   });
@@ -194,11 +281,12 @@ describe('verdetti di Open Tree nell’inspector', () => {
     for (const name of ['Kalanchoe', 'Crassula']) {
       expect(text(placementOf(name)), name).toEqual([
         'Posizione data dalla classificazione',
-        'Per l’albero di sintesi di Open Tree, i membri di Crassula sono mescolati con Kalanchoe'
+        'Open Tree non risolve l’ordine tra Crassula e Kalanchoe'
       ]);
     }
+    for (const [id, line] of everyPlacementLine()) expect(line, id).not.toMatch(/mescolat/);
     // The parent is the classification.
-    expect(text(placementOf('Pinales'))).toEqual(['Posizione data dalla classificazione']);
+    expect(text(placementOf('Araucariaceae'))).toEqual(['Posizione data dalla classificazione']);
     expect(text(placementOf('Amborellales'))).toEqual(['Posizione data dalla classificazione']);
     // A lone child has no grouping above it, nor has the root.
     expect(placementOf('Pinaceae')).toEqual([]);
@@ -244,21 +332,32 @@ describe('verdetti di Open Tree nell’inspector', () => {
     // Open Tree's units are genera, the cards tribes: neither rank names the 38 units.
     expect(coverageOf('Moraceae')[0]).toBe('Nel poster 1 dei 38 sottogruppi di Moraceae');
     // The cards say CLASSE, Open Tree subclass: all of them are in the poster, as the cards' rank.
-    expect(coverageOf('Gimnosperme')).toEqual(['Tutte le classi di Gimnosperme sono nel poster']);
+    expect(coverageOf('Gimnosperme')).toEqual(['Tutte le classi delle Gimnosperme sono nel poster']);
     // Through the anonymous clades the cards hang from.
-    expect(coverageOf('magnoliidi')).toEqual(['Tutti gli ordini di magnoliidi sono nel poster']);
+    expect(coverageOf('magnoliidi')).toEqual(['Tutti gli ordini delle magnoliidi sono nel poster']);
+    expect(coverageOf('eurosidi I (fabidi)')).toEqual([
+      'Tutti i sottogruppi delle eurosidi I (fabidi) sono nel poster'
+    ]);
     expect(coverageOf('Ginkgoaceae')).toEqual(['L’unico genere di Ginkgoaceae è nel poster']);
     // A breakdown only where it is the cards: three orders and a clade.
     expect(coverageOf('Angiosperme')).toEqual([
-      'Tutti i sottogruppi di Angiosperme sono nel poster (3 ordini e 1 clade)'
+      'Tutti i sottogruppi delle Angiosperme sono nel poster (3 ordini e 1 clade)'
     ]);
-    expect(coverageOf('mesangiosperme')).toEqual(['Tutti i sottogruppi di mesangiosperme sono nel poster']);
+    expect(coverageOf('mesangiosperme')).toEqual(['Tutti i sottogruppi delle mesangiosperme sono nel poster']);
+    // 'Mancano' alone only when the list is complete (Rosoideae above), else 'tra gli altri' (Rosales).
+    for (const [parentId, coverage] of Object.entries(BRANCH_SUPPORT.coverage)) {
+      const missing = text(coverageLines(parentId, 'X', nameOf)).find((line) => line.startsWith('Mancano'));
+      if (!missing) continue;
+      const complete = coverage.total! - coverage.represented! === coverage.missingExamples!.length;
+      expect(missing.startsWith('Mancano, tra gli altri: '), parentId).toBe(!complete);
+    }
   });
 
   it('non dà numeri né esempi per le specie, e comincia dal disaccordo quando non conta nulla', () => {
     // Open Tree's species lists hold synonyms and hybrids.
     expect(coverageOf('Solanum')).toEqual(['Nel poster solo alcune specie di Solanum']);
-    expect(coverageOf('Larix')).toEqual(['Nel poster solo alcune specie di Larix']);
+    // One poster species is not 'some'.
+    expect(coverageOf('Larix')).toEqual(['Nel poster una sola specie di Larix']);
     // Nothing counted because Open Tree files the poster's children elsewhere: that leads, with no '0 di N'.
     expect(coverageOf('Lathyrus')).toEqual(['Open Tree colloca Lathyrus oleraceus in Pisum']);
     expect(coverageOf('Aroideae')).toEqual(['Open Tree colloca Philodendreae in Philodendroideae']);
@@ -270,14 +369,11 @@ describe('verdetti di Open Tree nell’inspector', () => {
     ]);
     // A species still to identify is named as the poster names it, never by its placeholder.
     expect(coverageOf('Spathiphyllum')).toEqual([
-      'Nel poster solo alcune specie di Spathiphyllum',
+      'Nel poster una sola specie di Spathiphyllum',
       'Senza un taxon proprio in Open Tree: Spathiphyllum sp.'
     ]);
-    // A hybrid is left out of every count, and blamed on no one; the poster still shows only some species.
-    expect(coverageOf('Fragaria')).toEqual([
-      'Nel poster solo alcune specie di Fragaria',
-      'Escluso dal conteggio dei membri: Fragaria x ananassa'
-    ]);
+    // A hybrid is left out of every count, and blamed on no one; with no count shown, that goes unsaid.
+    expect(coverageOf('Fragaria')).toEqual(['Nel poster una sola specie di Fragaria']);
     for (const [parentId, coverage] of Object.entries(BRANCH_SUPPORT.coverage)) {
       const lines = text(coverageLines(parentId, 'X', nameOf));
       expect(lines.join('\n'), parentId).not.toMatch(/\?\?|\b0 (di|dei|degli|delle)\b/);
@@ -351,12 +447,16 @@ describe('verdetti di Open Tree nell’inspector', () => {
           data
         )
       )[0];
-    expect(supportedBy(['a'])).toBe('Raggruppamento sostenuto da 1 studio (A)');
-    expect(supportedBy(['a', 'b'])).toBe('Raggruppamento sostenuto da 2 studi (A e B)');
-    expect(supportedBy(['a', 'b', 'c'])).toBe('Raggruppamento sostenuto da 3 studi (A, B e C)');
-    expect(supportedBy(['a', 'b', 'c', 'd'])).toBe('Raggruppamento sostenuto da 4 studi (A, B, C e un altro)');
-    expect(supportedBy(['a', 'b', 'c', 'd', 'e', 'e'])).toBe('Raggruppamento sostenuto da 5 studi (A, B, C e altri 2)');
-    expect(supportedBy(['a', 'e'])).toBe('Raggruppamento sostenuto da 2 studi (A ed E)');
+    expect(supportedBy(['a'])).toBe('Raggruppamento con Cupressales sostenuto da 1 studio (A)');
+    expect(supportedBy(['a', 'b'])).toBe('Raggruppamento con Cupressales sostenuto da 2 studi (A e B)');
+    expect(supportedBy(['a', 'b', 'c'])).toBe('Raggruppamento con Cupressales sostenuto da 3 studi (A, B e C)');
+    expect(supportedBy(['a', 'b', 'c', 'd'])).toBe(
+      'Raggruppamento con Cupressales sostenuto da 4 studi (A, B, C e un altro)'
+    );
+    expect(supportedBy(['a', 'b', 'c', 'd', 'e', 'e'])).toBe(
+      'Raggruppamento con Cupressales sostenuto da 5 studi (A, B, C e altri 2)'
+    );
+    expect(supportedBy(['a', 'e'])).toBe('Raggruppamento con Cupressales sostenuto da 2 studi (A ed E)');
   });
 
   describe('su snodi che i dati di oggi non hanno', () => {
@@ -384,14 +484,16 @@ describe('verdetti di Open Tree nell’inspector', () => {
     it('rende incerto un raggruppamento contestato quando i suoi sostenitori non campionano tutti i figli', () => {
       expect(base.junction.id).not.toBe('root');
       const evidence = { supportingStudies: ['a', 'b', 'c'], contestingStudies: ['d'] };
-      expect(linesOf(verdict('contested', evidence))).toEqual(['Sostenuto da 3 studi, contestato da 1 studio (D)']);
+      expect(linesOf(verdict('contested', evidence))).toEqual([
+        'Raggruppamento con Cupressales sostenuto da 3 studi, contestato da 1 studio (D)'
+      ]);
       expect(linesOf(verdict('contested', { ...evidence, unsampledUnits: [idOf('Pinales')] }))).toEqual([
-        'Incerto: contestato da 1 studio (D), sostenuto da 3 studi, che non campionano tutti i figli'
+        'Incerto il raggruppamento con Cupressales: contestato da 1 studio (D), sostenuto da 3 studi, che però non includono tutti i gruppi coinvolti'
       ]);
       // With no dissent, the supporters are cited after their count, not after what they leave out.
       const unsampled = { supportingStudies: ['a', 'b'], unsampledUnits: [idOf('Pinales')] };
       expect(linesOf(verdict('contested', unsampled))).toEqual([
-        'Incerto: sostenuto da 2 studi (A e B), che non campionano tutti i figli'
+        'Incerto il raggruppamento con Cupressales: sostenuto da 2 studi (A e B), che però non includono tutti i gruppi coinvolti'
       ]);
     });
 
@@ -399,11 +501,11 @@ describe('verdetti di Open Tree nell’inspector', () => {
       // A study both ways is the only dissent: just supported, and named apart.
       expect(
         linesOf(verdict('contested', { supportingStudies: ['a', 'b'], contestingStudies: [], mixedStudies: ['d'] }))
-      ).toEqual(['Raggruppamento sostenuto da 2 studi (A e B)', 'D ha risultati in entrambi i sensi']);
+      ).toEqual(['Raggruppamento con Cupressales sostenuto da 2 studi (A e B)', 'D ha risultati in entrambi i sensi']);
       expect(
         linesOf(verdict('contested', { supportingStudies: ['a'], contestingStudies: ['b'], mixedStudies: ['c', 'd'] }))
       ).toEqual([
-        'Incerto: contestato da 1 studio (B), sostenuto da 1 studio',
+        'Incerto il raggruppamento con Cupressales: contestato da 1 studio (B), sostenuto da 1 studio',
         'C e D hanno risultati in entrambi i sensi'
       ]);
       // Each study once, however often the list repeats it.
@@ -411,17 +513,21 @@ describe('verdetti di Open Tree nell’inspector', () => {
         'D ha risultati in entrambi i sensi'
       );
       expect(linesOf(verdict('contested', { mixedStudies: ['d'] }))).toEqual([
-        'Incerto: nessuno studio di Open Tree lo decide',
+        'Incerto il raggruppamento con Cupressales: nessuno studio di Open Tree lo decide',
         'D ha risultati in entrambi i sensi'
       ]);
     });
 
     it('dice gli stati senza studi a favore o contro', () => {
-      expect(linesOf(verdict('taxonomy_only'))).toEqual(['Incerto: lo sostiene soltanto la tassonomia di Open Tree']);
-      expect(linesOf(verdict('no_direct_support'))).toEqual([
-        'Incerto: nessuno studio di Open Tree lo mette alla prova'
+      expect(linesOf(verdict('taxonomy_only'))).toEqual([
+        'Incerto il raggruppamento con Cupressales: lo sostiene soltanto la tassonomia di Open Tree'
       ]);
-      expect(linesOf(verdict('untestable'))).toEqual(['Non verificabile: Open Tree non colloca i suoi membri']);
+      expect(linesOf(verdict('no_direct_support'))).toEqual([
+        'Incerto il raggruppamento con Cupressales: nessuno studio di Open Tree lo mette alla prova'
+      ]);
+      expect(linesOf(verdict('untestable'))).toEqual([
+        'Raggruppamento con Cupressales non verificabile: Open Tree non colloca i suoi membri'
+      ]);
       expect(linesOf(verdict('unresolved_in_synth'))).toEqual(['Ordine di divergenza non noto']);
     });
 
@@ -451,14 +557,19 @@ describe('verdetti di Open Tree nell’inspector', () => {
       expect(linesOf(withTaxa, data)).toEqual([
         'L’albero di sintesi di Open Tree raggruppa invece Araucariales e Cupressales con Gnetopsida e Cycadopsida'
       ]);
-      // At the root, beside the alternatives, they are named with the clade's own members.
+      // An arm whose own placement Open Tree disputes is the one named.
+      const crossing = { [idOf('Cupressales')]: BRANCH_SUPPORT.uncertainPlacements[idOf('Pinales')] };
+      expect(linesOf(withTaxa, { ...data, uncertainPlacements: crossing })).toEqual([
+        'L’albero di sintesi di Open Tree raggruppa invece Cupressales con Gnetopsida e Cycadopsida'
+      ]);
+      // At the root, beside the alternatives, the synthetic tree does not separate the clade's own members from them.
       const root = { ...data.clades[base.parentId], mixedWith: [idOf('Cycadopsida')] };
       expect(linesOf(verdict('contradicted', {}, 'root'), { ...data, clades: { [base.parentId]: root } })).toEqual([
-        'L’albero di sintesi di Open Tree raggruppa invece Pinales con Cupressales, e Araucariales con Gnetopsida e Pinaceae; il suo gruppo più piccolo che contiene Pinales, Araucariales e Cupressales comprende anche Cycadopsida'
+        'L’albero di sintesi di Open Tree raggruppa invece Pinales con Cupressales, e Araucariales con Gnetopsida e Pinaceae; non separa Pinales, Araucariales e Cupressales da Cycadopsida'
       ]);
     });
 
-    it('dice membri mescolati fra tutti i bracci, e accanto a un rastrello', () => {
+    it('dice un ordine che Open Tree non risolve fra tutti i bracci, e accanto a un rastrello', () => {
       const crassulaceae = describeBranches(idOf('Kalanchoe'), seed.nodes, activePlacements(seed.placements)).above!;
       const armIds = crassulaceae.junction.arms.flatMap((arm) => ('childId' in arm ? [arm.childId] : []));
       const mixed = (above: JunctionAbove): JunctionAbove => ({
@@ -467,13 +578,13 @@ describe('verdetti di Open Tree nell’inspector', () => {
       });
       expect(linesOf(mixed(crassulaceae))).toEqual([
         'Posizione data dalla classificazione',
-        'Per l’albero di sintesi di Open Tree, i membri di Kalanchoe e Crassula sono mescolati fra loro'
+        'Open Tree non risolve l’ordine tra i membri di Kalanchoe e Crassula'
       ]);
       const rake = mixed({ ...crassulaceae, junction: { ...crassulaceae.junction, shape: 'rake' } });
       expect(linesOf(rake)).toEqual([
         'Ordine di divergenza non noto',
         'Posizione data dalla classificazione',
-        'Per l’albero di sintesi di Open Tree, i membri di Kalanchoe e Crassula sono mescolati fra loro'
+        'Open Tree non risolve l’ordine tra i membri di Kalanchoe e Crassula'
       ]);
     });
 
@@ -512,7 +623,7 @@ describe('verdetti di Open Tree nell’inspector', () => {
       // A poster species Open Tree does not know is still one of the genus'.
       expect(
         text(coverageLines(idOf('Larix'), 'Larix', nameOf, data({ unmatchedChildIds: [idOf('Larix decidua')] })))
-      ).toEqual(['Nel poster solo alcune specie di Larix', 'Senza un taxon proprio in Open Tree: Larix decidua']);
+      ).toEqual(['Nel poster una sola specie di Larix', 'Senza un taxon proprio in Open Tree: Larix decidua']);
     });
 
     it('quando Open Tree riunisce figli del poster comincia da questo, senza conto né mancanti', () => {
@@ -541,10 +652,22 @@ describe('verdetti di Open Tree nell’inspector', () => {
         ...BRANCH_SUPPORT,
         coverage: { [idOf('magnoliidi')]: { ...measured, ...(reason ? { reason } : {}) } }
       });
-      expect(text(coverageLines(idOf('magnoliidi'), 'X', nameOf, data()))).toEqual([
-        'Tutti gli ordini di X sono nel poster'
+      expect(text(coverageLines(idOf('magnoliidi'), 'magnoliidi', nameOf, data()))).toEqual([
+        'Tutti gli ordini delle magnoliidi sono nel poster'
       ]);
-      expect(coverageLines(idOf('magnoliidi'), 'X', nameOf, data('local_clade'))).toEqual([]);
+      expect(coverageLines(idOf('magnoliidi'), 'magnoliidi', nameOf, data('local_clade'))).toEqual([]);
+    });
+
+    it('dopo una modifica locale avverte solo accanto a un conto, e non conta più una sola specie', () => {
+      const stale = 'Conti non aggiornati: i figli del gruppo sono cambiati dopo la verifica su Open Tree';
+      const changed = (name: string) => text(coverageLines(idOf(name), name, nameOf, BRANCH_SUPPORT, true));
+      // A count: the warning follows it.
+      const rosales = changed('Rosales');
+      expect(rosales[0]).toMatch(/^Nel poster \d+ delle \d+ famiglie di Rosales$/);
+      expect(rosales.at(-1)).toBe(stale);
+      expect(coverageOf('Rosales')).not.toContain(stale);
+      // No count, so nothing to warn about; and how many species the poster shows is no longer the verification's.
+      expect(changed('Larix')).toEqual(['Nel poster solo alcune specie di Larix']);
     });
   });
 

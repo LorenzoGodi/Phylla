@@ -290,7 +290,14 @@ un raggruppamento contestato, dal conto degli studi; `shape` soltanto dal numero
 di bracci (rastrello da tre in su), quindi un rastrello può essere
 tratteggiato se il suo stato non è continuo. Con opentree16.1 lo è uno solo:
 #0357, il clade delle campanulidi principali con Bruniales, che Open Tree
-contraddice e i cui cinque ordini pendono dalla stessa barra.
+contraddice e i cui cinque ordini pendono dalla stessa barra. La tela gli dà un
+solo ritmo di tratteggio sulla barra: i bracci tratteggiati che lasciano lo
+snodo dalla stessa parte la condividono fino al punto in cui ciascuno svolta, e
+fin lì ripetono i trattini del braccio più esterno da quella parte, che parte
+dallo snodo con mezzo trattino; così sulla barra i trattini coincidono, anche
+nel percorso di una selezione. Dalla svolta in poi ogni braccio adatta i suoi
+trattini al tratto che gli resta, come ogni altro braccio: parte dalla svolta e
+arriva alla sua scheda su mezzo trattino.
 
 ### Copertura dei figli
 
@@ -563,19 +570,27 @@ Ogni diramazione segue il piano verificato su Open Tree del suo genitore (vedi
 
 - **tratto continuo**: una relazione sostenuta, dagli studi o, alla radice di un
   taxon nominato, dalla classificazione stessa;
-- **tratteggio**: una relazione incerta, esattamente le biforcazioni che il
-  generatore segna `dashed`: gli studi che la contestano sono almeno quanti
-  quelli che la sostengono, oppure l'albero di sintesi di Open Tree la disegna
-  diversamente (la contraddice, non ha studi che la mettano alla prova, o non
-  separa i due gruppi perché un membro dell'uno si raggruppa con l'altro o sta
-  fuori da entrambi). Il tratteggio non dice mai che mancano figli;
+- **tratteggio**: una relazione o una posizione incerta. Sono tratteggiati i
+  bracci delle biforcazioni che il generatore segna `dashed` (gli studi che la
+  contestano sono almeno quanti quelli che la sostengono, oppure l'albero di
+  sintesi di Open Tree la contraddice o non ha studi che la mettano alla prova)
+  e il ramo entrante di ogni taxon che l'albero di sintesi colloca altrove
+  (`uncertainPlacements`: si raggruppa con un gruppo fratello o sta fuori da
+  entrambi, come Metteniusales con le euasteridi II), anche quando è il ramo di un
+  figlio unico; la biforcazione che quel taxon attraversa resta come la
+  disegnano le sue prove. Il tratteggio non dice mai che mancano figli;
 - **rastrello**: quando l'ordine di divergenza non è noto, tutti i rami partono
-  dalla stessa barra, senza annidamenti inventati.
+  dalla stessa barra, senza annidamenti inventati; anche quando gli studi
+  respingono un raggruppamento, che quindi non è disegnato. Un rastrello può
+  essere tratteggiato, con un solo ritmo sulla barra e sui bracci.
 
 Il tratto entrante da sinistra resta continuo. Se una vista nasconde alcuni
 figli, il piano è potato ai figli visibili; se i figli del genitore cambiano
 dopo la verifica (un taxon aggiunto o spostato lì), la diramazione non afferma
-alcun ordine: una biforcazione o un rastrello continui, non verificati.
+alcun ordine: una biforcazione o un rastrello continui, non verificati; da
+vicino un rastrello non verificato ha un piccolo anello sullo snodo, che lo
+distingue da un ordine di divergenza non noto e, se una selezione passa per il
+rastrello, si accende con il suo percorso.
 Se nella tassonomia di Open Tree il gruppo ha altri membri che il poster non
 mostra (copertura `partial`), la barra della sua diramazione prosegue oltre il
 braccio più basso in tre punti in colonna; per un genitore con un solo figlio i
@@ -587,6 +602,10 @@ di fascia e nessun ramo li attraversa. Da lontano né i punti né **+N** sono
 disegnati; con i colori forzati le tessere lontane hanno un colore proprio,
 così la catena di blocchi con un solo figlio non si legge come un ramo
 tratteggiato, e con una selezione quelle fuori dal percorso si attenuano più delle sue.
+Per lo stesso motivo, da lontano nella vista compatta le tessere del percorso di
+una selezione hanno il colore del percorso (e quella selezionata uno più
+intenso): il percorso si legge come una linea continua, anche con i colori
+forzati.
 Un ramo compresso non si confonde con una foglia: accanto al blocco, dove
 partirebbero i suoi rami, un cuneo dice quanti taxa nasconde (**+N**), e da
 lontano la sua tessera ha una tacca sul lato destro. L'inspector lo descrive
@@ -598,34 +617,51 @@ zoom sono disponibili dalla toolbar flottante. Rotella e trackpad spostano la
 tela sui due assi e l'inspector mostra l'intero percorso dalla radice al taxon.
 L'inspector elenca anche i figli del taxon e gli altri figli del suo genitore, e
 dice che cosa sa Open Tree del raggruppamento subito sopra il taxon, così come è
-disegnato, cominciando dalla ragione del suo tratto: un ordine di divergenza non
-noto; i taxa per cui l'albero di sintesi non separa i due gruppi («Per l'albero
-di sintesi di Open Tree, Dilleniales si raggruppa con Gunnerales»), mai un clade
-intero dentro un altro; quanti studi sostengono il raggruppamento (i risultati
-filogenetici si sostengono, non si confermano) e quanti lo contestano, fino a
-tre con il link alla loro pagina su Open Tree; che cosa l'albero di sintesi
-raggruppa invece, in una frase (i taxa di fuori che stanno nel suo gruppo più
-piccolo con i membri del raggruppamento sono detti di quel gruppo, mai
-dell'alternativa; se l'alternativa colloca già i taxa che attraversano i due
-gruppi, non li ripete); gli studi con risultati in entrambi i sensi, che non
-contano da nessuna parte; figli i cui membri Open Tree mescola; un figlio non
-collocabile, un ordine non verificato o, per i figli di un taxon nominato,
-una posizione data dalla classificazione. Per un genitore dice quanti membri del
-gruppo mostra il poster («Nel poster 3 delle 9 famiglie di Rosales»), con il
-rango delle sue schede quando lo condividono e Open Tree lo conferma (altrimenti
-«sottogruppi»), e alcuni di quelli che mancano, oppure che ci sono tutti; per le
-specie, i cui elenchi in OTT contengono sinonimi e ibridi, soltanto «Nel poster
-solo alcune specie», senza numeri né esempi; quando non conta nulla perché OTT
+disegnato, cominciando dalla ragione del suo tratto: una posizione incerta del
+taxon stesso («Posizione incerta: per l'albero di sintesi di Open Tree
+Metteniusales si raggruppa con le euasteridi II (campanulidi)»), mai un clade
+intero dentro un altro; un ordine di divergenza non noto, con i raggruppamenti
+che gli studi respingono («Gli studi respingono il raggruppamento Boraginales +
+Gentianales (1 contro 7): l'ordine di questi rami non è noto»; a un braccio che
+quei raggruppamenti lascerebbero fuori dice «…, che escluderebbe Lamiales: …»);
+quale raggruppamento giudica (in un rastrello, con tutti i suoi bracci) e quanti
+studi lo sostengono (i risultati filogenetici si sostengono, non si confermano)
+e quanti lo contestano, fino a tre con il link alla loro pagina su Open Tree
+(«Incerto il raggruppamento con il gruppo di Commelinales e Zingiberales: …»);
+che cosa l'albero di sintesi raggruppa invece, in una frase che nomina il
+braccio che attraversa («raggruppa invece il clade COM con …») e i taxa di fuori
+da cui non separa i membri del raggruppamento (se l'alternativa colloca già i
+taxa che attraversano, non li ripete); in breve, due per volta, i taxa la cui
+posizione è incerta alla biforcazione («Posizioni incerte per l'albero di
+sintesi di Open Tree: Metteniusales e Garryales con le euasteridi II
+(campanulidi); …»); gli studi con risultati in entrambi i sensi, che non contano
+da nessuna parte; figli il cui ordine Open Tree non risolve («Open Tree non
+risolve l'ordine tra Crassula e Kalanchoe»); un figlio non collocabile, un
+ordine non verificato (senza la riga della verifica, se è il solo verdetto) o,
+per i figli di un taxon nominato, una posizione data dalla classificazione. Per
+un genitore dice quanti membri del gruppo mostra il poster («Nel poster 3 delle
+9 famiglie di Rosales»), con il rango delle sue schede quando lo condividono e
+Open Tree lo conferma (altrimenti «sottogruppi»), e quelli che mancano
+(«Mancano: …» quando l'elenco è completo, «Mancano, tra gli altri: …» quando è
+una scelta), oppure che ci sono tutti; per le specie, i cui elenchi in OTT
+contengono sinonimi e ibridi, soltanto «Nel poster una sola specie di Larix» o
+«solo alcune specie», senza numeri né esempi; quando non conta nulla perché OTT
 colloca altrove i figli del poster comincia da questo («Open Tree colloca
-Lathyrus oleraceus in Pisum»); un figlio escluso dal conteggio (un ibrido) è
-detto escluso, senza darne la colpa a Open Tree. Avverte se i figli sono
-cambiati dopo la verifica; accanto, l'albero di sintesi e la tassonomia di Open
-Tree usati e la data della verifica. Dice anche quanti taxa nascondono i filtri
-e, per un ramo compresso, quanti taxa nasconde. Una specie da identificare
-(`???` nei dati) è mostrata come «Spathiphyllum sp.», anche nel percorso e nelle
-proposte, e la ricerca la trova con quel nome. La legenda spiega soltanto le
-codifiche visibili nella tela: relazioni sostenute e incerte, rastrelli,
-rastrelli non verificati (un gruppo modificato dopo la verifica; una
-biforcazione non verificata si disegna come le altre), rami compressi e
-collocazioni locali e, da vicino, altri membri del gruppo non nel poster e taxa
-nascosti dai filtri.
+Lathyrus oleraceus in Pisum»). Accanto a un conteggio, e soltanto lì, dice i
+figli esclusi dal conteggio (un ibrido, senza darne la colpa a Open Tree) e
+avverte se i figli sono cambiati dopo la verifica; accanto, l'albero di sintesi
+e la tassonomia di Open Tree usati e la data della verifica. I nomi volgari dei
+cladi prendono l'articolo («le commelinidi», «il clade COM», «delle
+Gimnosperme»), ripetuto con la preposizione («il gruppo di Austrobaileyales e
+delle mesangiosperme»), e un ibrido scritto con una x nei dati si legge col suo
+segno («Fragaria × ananassa»), che la ricerca trova anche con la x. Dice anche
+quanti taxa nascondono i filtri e, per un ramo compresso, quanti taxa nasconde.
+Una specie da identificare (`???` nei dati) è mostrata come «Spathiphyllum sp.»,
+anche nel percorso e nelle proposte, e la ricerca la trova con quel nome. La
+legenda spiega soltanto le codifiche visibili nella tela: relazioni sostenute (o
+date dalla classificazione), relazioni o posizioni incerte, rastrelli, rami
+compressi e collocazioni locali e, da vicino, rastrelli non verificati (un
+gruppo modificato dopo la verifica, con l'anello sullo snodo; da lontano
+l'anello non è disegnato e il rastrello è spiegato come gli altri; una
+biforcazione non verificata si disegna come le altre), altri membri del gruppo
+non nel poster e taxa nascosti dai filtri.

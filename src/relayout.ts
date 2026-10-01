@@ -1,7 +1,7 @@
 import type { Node } from '@xyflow/react';
-import { COVERAGE_DOTS } from './branchStroke';
-import { cladogramAnchorBox, type CladogramGeometry, type VisualNode } from './cladogram';
-import { cladogramAnchors, cladogramEdgePoints, type EdgeAnchors, type Point } from './edgePath';
+import { COVERAGE_DOTS, isDashedBranch } from './branchStroke';
+import { cladogramAnchorBox, type CladogramGeometry, type VisualNode, type VisualPlacement } from './cladogram';
+import { cladogramAnchors, cladogramEdgeLength, cladogramEdgePoints, type EdgeAnchors, type Point } from './edgePath';
 import { edgeScaleFor, LOD_NEAR_ZOOM, LONE_COVERAGE_EDGE_SCALE } from './viewport';
 
 /** Half a world pixel: float noise between two layouts, not a move. */
@@ -47,6 +47,14 @@ export interface DrawnBranch {
    * the lowest arm of a fork whose bar goes on into a coverage mark.
    */
   innerArm: boolean;
+  /** Drawn dashed (see isDashedBranch). */
+  dashed: boolean;
+  /**
+   * A dashed arm that shares its junction's bar with a longer dashed arm on the
+   * same side: that arm's drawn length, whose dashes this arm repeats down the bar
+   * as far as its T (see sharedBarDasharray), so the two coincide there.
+   */
+  barDashLength?: number;
 }
 
 /**
@@ -94,7 +102,10 @@ const MARK_CLEARANCE = 1.5 + 1;
  */
 export function drawnTree(
   nodes: readonly VisualNode[],
-  placements: readonly { id: string; parentId: string; childId: string }[],
+  placements: ReadonlyArray<
+    Pick<VisualPlacement, 'id' | 'parentId' | 'childId'> &
+      Partial<Pick<VisualPlacement, 'visualStroke' | 'visualPlacementUncertain'>>
+  >,
   layout: Pick<CladogramGeometry, 'positions' | 'nodeWidths' | 'metrics'>
 ): DrawnTree {
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -106,12 +117,14 @@ export function drawnTree(
   const branches = new Map<string, DrawnBranch>();
   // The span of each junction's arms: an arm strictly inside it is an inner arm.
   const armSpans = new Map<string, { top: number; bottom: number }>();
-  for (const { id, parentId, childId } of placements) {
+  for (const placement of placements) {
+    const { id, parentId, childId } = placement;
     const parent = boxOf(parentId);
     const child = boxOf(childId);
     if (!parent || !child) continue;
     const anchors = cladogramAnchors(parent, child);
-    branches.set(id, { parentId, childId, anchors, fromJunction: parent.junction, innerArm: false });
+    const dashed = isDashedBranch(placement);
+    branches.set(id, { parentId, childId, anchors, fromJunction: parent.junction, innerArm: false, dashed });
     if (!parent.junction) continue;
     const span = armSpans.get(parentId);
     armSpans.set(parentId, {
@@ -165,7 +178,42 @@ export function drawnTree(
   const drawnMarks = fitCoverageMarks(marks, branches, nodes, layout);
   // The bar goes on past a fork's lowest arm into its mark: that arm meets it in a T.
   for (const [edgeId, mark] of drawnMarks) if (!mark.lone) branches.get(edgeId)!.innerArm = true;
+  shareBarDashes(branches);
   return { positions: layout.positions, branches, coverageMarks: drawnMarks };
+}
+
+/** Length of a branch as the canvas draws it, an inner arm with its sharp corner. */
+const drawnLength = ({ anchors, fromJunction, innerArm }: DrawnBranch) =>
+  cladogramEdgeLength(anchors.sx, anchors.sy, anchors.tx, anchors.ty, fromJunction, innerArm ? 0 : undefined);
+
+/**
+ * The arms of a rake that leave its junction on the same side run down one bar,
+ * each as far as the T where it turns to its card. A dashed arm with a longer
+ * dashed arm on its side repeats that arm's dashes down the bar (barDashLength):
+ * from the junction, where each starts on half a dash, their dashes coincide, and
+ * the bar keeps one rhythm whichever arm draws it, in a selection's path too.
+ * From its T on, it fits its own run to the card, so it still ends on half a dash
+ * there (see sharedBarDasharray). A solid arm draws no dashes to share, and a
+ * fork's two arms leave on either side: nothing changes for them.
+ */
+function shareBarDashes(branches: ReadonlyMap<string, DrawnBranch>): void {
+  const outermost = new Map<string, DrawnBranch>();
+  const drop = ({ anchors }: DrawnBranch) => Math.abs(anchors.ty - anchors.sy);
+  const sideOf = (branch: DrawnBranch) =>
+    !branch.fromJunction || !branch.dashed || drop(branch) < STILL_TOLERANCE
+      ? null
+      : `${branch.parentId}:${Math.sign(branch.anchors.ty - branch.anchors.sy)}`;
+  for (const branch of branches.values()) {
+    const side = sideOf(branch);
+    if (!side) continue;
+    const longest = outermost.get(side);
+    if (!longest || drop(branch) > drop(longest)) outermost.set(side, branch);
+  }
+  for (const branch of branches.values()) {
+    const side = sideOf(branch);
+    const longest = side ? outermost.get(side) : undefined;
+    if (longest && longest !== branch) branch.barDashLength = drawnLength(longest);
+  }
 }
 
 /**

@@ -281,10 +281,16 @@ export function taxonRelations(nodeId: string, nodes: ScientificNode[], placemen
 /**
  * The name a card shows. A species still to identify, stored with question marks
  * for its epithet ('Spathiphyllum ???'), is shown as botanists write it,
- * 'Spathiphyllum sp.': the placeholder is never printed.
+ * 'Spathiphyllum sp.': the placeholder is never printed. A hybrid stored with an
+ * x for its sign ('Fragaria x ananassa') shows the sign, 'Fragaria × ananassa'.
  */
 export function taxonDisplayName(node: Pick<ScientificNode, 'canonicalName'>): string {
-  return node.canonicalName?.trim().replace(/\s+\?+$/, ' sp.') || 'Taxon senza nome';
+  return (
+    node.canonicalName
+      ?.trim()
+      .replace(/\s+\?+$/, ' sp.')
+      .replace(/^(\p{Lu}\p{Ll}+) x (?=\p{Ll})/u, '$1 × ') || 'Taxon senza nome'
+  );
 }
 
 /** What assistive technology announces for a card: its name, then its rank, as search results show them. */
@@ -293,11 +299,15 @@ export function cardAccessibleName(node: Pick<ScientificNode, 'canonicalName' | 
 }
 
 export function normalizeSearch(value: string): string {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
+  return (
+    value
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      // A hybrid's sign reads as the x it is typed with (see taxonDisplayName), one character for one.
+      .replace(/×/g, 'x')
+      .toLowerCase()
+      .trim()
+  );
 }
 
 /**

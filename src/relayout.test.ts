@@ -11,7 +11,7 @@ import {
 } from './cladogram';
 import { seed } from './db';
 import { visibleTree } from './domain';
-import { cladogramEdgePath, cladogramEdgePoints } from './edgePath';
+import { cladogramEdgeLength, cladogramEdgePath, cladogramEdgePoints } from './edgePath';
 import { carryMeasurements, drawnTree, movedBranches, type DrawnBranch } from './relayout';
 import type { NodeAppearance, ScientificNode } from './types';
 import { edgeScaleFor, LOD_NEAR_ZOOM, LONE_COVERAGE_EDGE_SCALE } from './viewport';
@@ -281,6 +281,75 @@ describe('bracci di un rastrello', () => {
           node.id
         ).toEqual([false, node.visualCoverage === 'partial']);
       }
+    }
+  });
+});
+
+describe('trattini sulla barra di un rastrello', () => {
+  const lengthOf = ({ anchors, fromJunction, innerArm }: DrawnBranch) =>
+    cladogramEdgeLength(anchors.sx, anchors.sy, anchors.tx, anchors.ty, fromJunction, innerArm ? 0 : undefined);
+
+  it('i bracci tratteggiati dalla stessa parte della barra ripetono i trattini del più esterno, che li contiene', () => {
+    const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter: null });
+    const visual = buildVisualCladogram(view.nodes, view.placements, view);
+    for (const appearance of ['compact', 'detailed'] satisfies NodeAppearance[]) {
+      const layout = calculateCladogramGeometry({
+        appearance,
+        nodes: visual.nodes,
+        placements: visual.placements,
+        ranks: seed.ranks
+      });
+      const drawn = drawnTree(visual.nodes, visual.placements, layout);
+      const branches = [...drawn.branches.entries()];
+      const rakes = visual.nodes.filter((node) => node.visualShape === 'rake');
+      expect(rakes.map((node) => node.id)).toContain('legacy-0357');
+      const sharing = new Set<string>();
+      for (const node of visual.nodes.filter((candidate) => candidate.kind === 'branch')) {
+        const arms = branches.filter(([, branch]) => branch.parentId === node.id);
+        for (const side of [-1, 1]) {
+          const onSide = arms.filter(([, arm]) => Math.sign(Math.round(arm.anchors.ty - arm.anchors.sy)) === side);
+          const dashed = onSide.filter(([, arm]) => arm.dashed);
+          // A solid arm draws no dashes to share, nor takes any.
+          for (const [, arm] of onSide.filter(([, candidate]) => !candidate.dashed)) {
+            expect(arm.barDashLength, `${appearance} · ${node.id}`).toBeUndefined();
+          }
+          if (!dashed.length) continue;
+          const [, outer] = dashed.reduce((best, entry) =>
+            Math.abs(entry[1].anchors.ty - entry[1].anchors.sy) > Math.abs(best[1].anchors.ty - best[1].anchors.sy)
+              ? entry
+              : best
+          );
+          expect(outer.barDashLength, `${appearance} · ${node.id}`).toBeUndefined();
+          for (const [edgeId, arm] of dashed.filter(([, candidate]) => candidate !== outer)) {
+            // The outer arm's run down the bar holds the inner arm's, up to the T where
+            // it turns, and the inner arm leaves the bar there in a sharp T.
+            expect(arm.barDashLength, `${appearance} · ${node.id}`).toBeCloseTo(lengthOf(outer), 6);
+            expect(Math.abs(arm.anchors.ty - arm.anchors.sy)).toBeLessThan(
+              Math.abs(outer.anchors.ty - outer.anchors.sy)
+            );
+            expect(arm.innerArm).toBe(true);
+            sharing.add(visual.placements.find((placement) => placement.id === edgeId)!.childId);
+          }
+        }
+        // An arm level with the junction has no bar to share; a fork's two arms leave on either side.
+        for (const [, arm] of arms.filter(
+          ([, candidate]) => Math.abs(candidate.anchors.ty - candidate.anchors.sy) < 0.5
+        )) {
+          expect(arm.barDashLength).toBeUndefined();
+        }
+        if (node.visualShape === 'fork')
+          expect(
+            arms.every(([, arm]) => arm.barDashLength === undefined),
+            node.id
+          ).toBe(true);
+      }
+      // The inner arms of the dashed rake of #0357, Bruniales and Paracryphiales, share its bar.
+      const nameOf = (id: string) => visual.nodes.find((node) => node.id === id)?.canonicalName;
+      expect([...sharing].map(nameOf), appearance).toEqual(expect.arrayContaining(['Bruniales', 'Paracryphiales']));
+      // Cards' own branches never share one.
+      expect(branches.filter(([, branch]) => !branch.fromJunction).every(([, branch]) => !branch.barDashLength)).toBe(
+        true
+      );
     }
   });
 });

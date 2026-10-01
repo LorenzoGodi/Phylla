@@ -286,6 +286,102 @@ describe('cladogramma planare', () => {
     expect(pinales.visualStroke).toBeUndefined();
   });
 
+  it('tratteggia il ramo entrante di ogni taxon che Open Tree colloca altrove, non la biforcazione che attraversa', () => {
+    const into = (visual: VisualCladogram, name: string) =>
+      visual.placements.find((placement) => placement.childId === idOfName(name))!;
+    // Every taxon of uncertainPlacements, and only those, has an uncertain arm in the default view.
+    const uncertain = visualTree.placements.filter((placement) => placement.visualPlacementUncertain);
+    expect(uncertain.map((placement) => placement.childId).sort()).toEqual(
+      Object.keys(BRANCH_SUPPORT.uncertainPlacements).sort()
+    );
+    expect(uncertain.every(isDashedBranch)).toBe(true);
+    // The lead's sanity checks: each fork solid, the arm into the taxon that crosses dashed.
+    for (const [name, forkOf] of [
+      ['Metteniusales', 'euasteridi I (lamiidi)'],
+      ['Pinales', 'Pinopsida'],
+      ['Dilleniales', 'Pentapetalae'],
+      ['Vitales', 'rosidi']
+    ]) {
+      expect(isDashedBranch(into(visualTree, name)), name).toBe(true);
+      const fork = nodeById.get(into(visualTree, forkOf).parentId)!;
+      expect(fork.visualStroke, forkOf).toBe('solid');
+      expect(isDashedBranch(into(visualTree, forkOf)), forkOf).toBe(false);
+    }
+
+    // A lone child's branch is dashed too: Pinales alone under Pinopsida.
+    const pinopsida = idOfName('Pinopsida');
+    const lone = seed.placements.filter(
+      (placement) => placement.parentId !== pinopsida || placement.childId === idOfName('Pinales')
+    );
+    const loneTree = buildVisualCladogram(seed.nodes, lone, { allActivePlacements: lone });
+    expect(into(loneTree, 'Pinales')).toMatchObject({ parentId: pinopsida, visualPlacementUncertain: true });
+    expect(isDashedBranch(into(loneTree, 'Pinales'))).toBe(true);
+
+    // Moved away from the group Open Tree judged it in, a taxon is no longer uncertain there.
+    const moved = seed.placements.map((placement) =>
+      placement.childId === idOfName('Pinales') ? { ...placement, parentId: idOfName('Cycadopsida') } : placement
+    );
+    expect(into(buildVisualCladogram(seed.nodes, moved), 'Pinales').visualPlacementUncertain).toBeUndefined();
+    // So is a taxon whose group moved away, with it inside: Pinopsida under Cycadopsida, Gnetopsida still under
+    // Gimnosperme. Open Tree judged Pinales within Pinopsida as a child of Gimnosperme, which it no longer is.
+    const groupMoved = seed.placements.map((placement) =>
+      placement.childId === idOfName('Pinopsida') ? { ...placement, parentId: idOfName('Cycadopsida') } : placement
+    );
+    const groupMovedTree = buildVisualCladogram(seed.nodes, groupMoved);
+    expect(into(groupMovedTree, 'Pinales').visualPlacementUncertain).toBeUndefined();
+    expect(describeBranches(idOfName('Pinales'), seed.nodes, groupMoved).uncertain).toEqual([]);
+    // With every sibling it is placed against hidden, the drawing claims nothing Open Tree disputes.
+    const withoutGnetopsida = seed.placements.filter((placement) => placement.childId !== idOfName('Gnetopsida'));
+    expect(
+      into(buildVisualCladogram(seed.nodes, withoutGnetopsida, { allActivePlacements: seed.placements }), 'Pinales')
+        .visualPlacementUncertain
+    ).toBeUndefined();
+    // The Inspector reads the same answer.
+    expect(describeBranches(idOfName('Pinales'), seed.nodes, seed.placements).uncertain).toEqual(
+      BRANCH_SUPPORT.uncertainPlacements[idOfName('Pinales')]
+    );
+    expect(describeBranches(idOfName('Gnetopsida'), seed.nodes, seed.placements).uncertain).toEqual([]);
+  });
+
+  it('dissolve nel rastrello sopra i raggruppamenti che gli studi respingono', () => {
+    // Every rejected grouping is gone from the drawing, its arms hang from the junction that absorbed it.
+    const absorbing = Object.values(BRANCH_SUPPORT.parents).flatMap((plan) =>
+      planJunctions(plan.root)
+        .filter((junction) => junction.dissolved?.length)
+        .map((junction) => ({ plan, junction }))
+    );
+    expect(absorbing.flatMap(({ junction }) => junction.dissolved!)).toHaveLength(
+      BRANCH_SUPPORT.counts.junctions.dissolved
+    );
+    const drawnRefs = new Set(
+      visualTree.nodes.flatMap((node) =>
+        node.visualPlanRef ? [`${node.visualPlanRef.parentId}:${node.visualPlanRef.junctionId}`] : []
+      )
+    );
+    for (const { plan, junction } of absorbing) {
+      const node = visualTree.nodes.find(
+        (candidate) =>
+          candidate.visualPlanRef?.parentId === plan.parentId && candidate.visualPlanRef.junctionId === junction.id
+      )!;
+      expect(node, junction.id).toMatchObject({ visualShape: 'rake', visualStroke: junction.stroke });
+      for (const grouping of junction.dissolved!) {
+        expect(drawnRefs.has(`${plan.parentId}:${grouping.id}`), grouping.id).toBe(false);
+        // Each of its children is still drawn, below the absorbing rake.
+        for (const childId of grouping.arms.flat()) {
+          let cursor = visualTree.placements.find((placement) => placement.childId === childId)?.parentId;
+          while (cursor && cursor !== node.id) {
+            cursor = visualTree.placements.find((placement) => placement.childId === cursor)?.parentId;
+          }
+          expect(cursor, `${grouping.id} · ${childId}`).toBe(node.id);
+        }
+      }
+    }
+    // The only dashed rake: #0357, which Open Tree contradicts.
+    expect(
+      visualTree.nodes.filter((node) => node.visualShape === 'rake' && node.visualStroke === 'dashed').map((n) => n.id)
+    ).toEqual(['legacy-0357']);
+  });
+
   it('porta la copertura del genitore dove partono i suoi rami: la giunzione radice o la scheda di un figlio solo', () => {
     const roots = visualTree.nodes.filter((node) => node.visualPlanRef?.junctionId === 'root');
     expect(roots).toHaveLength(Object.keys(BRANCH_SUPPORT.parents).length);
@@ -555,6 +651,16 @@ describe('cladogramma planare', () => {
     expect(drawnWith(nestedInside, ['c', 'd'])).toEqual({
       notation: '(A, B)',
       junctions: ['root:given:solid']
+    });
+    // Nor does a nested child keep an absorbed junction's dash: the displayed grouping is implied by the solid one.
+    const nestedDashed = plan('root', 'given', [
+      plan('j8', 'supported', [plan('j9', 'contested', [leaf('a'), leaf('b')], ['b']), leaf('c')]),
+      leaf('d')
+    ]);
+    expect(drawnWith(nestedDashed, []).junctions).toContain('j9:contested:dashed');
+    expect(drawnWith(nestedDashed, ['c'])).toEqual({
+      notation: '((A, B), D)',
+      junctions: ['j8:supported:solid', 'root:given:solid']
     });
     // A rake the view leaves with two arms is a fork.
     const rake = plan('root', 'given', [plan('j7', 'supported', [leaf('a'), leaf('b'), leaf('c')]), leaf('d')]);

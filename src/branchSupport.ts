@@ -208,8 +208,12 @@ export interface BranchSupportFile {
   contentSha256: string;
 }
 
-/** What the canvas reads of the file: each parent's plan and coverage. Tests pass synthetic ones. */
-export type BranchSupport = Pick<BranchSupportFile, 'parents' | 'coverage'>;
+/**
+ * What the canvas reads of the file: each parent's plan and coverage, and the taxa whose placement Open Tree disagrees
+ * with (none when a test leaves them out). Tests pass synthetic ones.
+ */
+export type BranchSupport = Pick<BranchSupportFile, 'parents' | 'coverage'> &
+  Partial<Pick<BranchSupportFile, 'uncertainPlacements'>>;
 
 /** The bundled verification (see `pnpm review:branch-support`). */
 export const BRANCH_SUPPORT = branchSupportJson as BranchSupportFile;
