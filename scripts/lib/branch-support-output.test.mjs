@@ -13,13 +13,14 @@ import {
   runtimeSchema,
   serializeRecording,
   serializeRuntime,
+  uncertainPlacementsOf,
   validateAudit,
   validateRuntime
 } from './branch-support-output.mjs';
 import { majorityShare } from './anchors.mjs';
 import { buildLocalTree, displayName } from './local-tree.mjs';
 import { canonicalPlan, parsePlan } from './plan-notation.mjs';
-import { shapeOf, strokeOf } from './policy.mjs';
+import { isRejected, shapeOf, strokeOf } from './policy.mjs';
 import { REPO_ROOT, disableNetwork, repoJson } from './test-support.mjs';
 
 beforeAll(disableNetwork);
@@ -54,19 +55,19 @@ const evidenceOf = (supporting, contesting, trees = 1) => {
 };
 
 describe('regola del tratto e della forma', () => {
-  // Hard-coded on purpose: the rule is the user's, not whatever strokeOf happens to return.
+  // Hard-coded on purpose: the rule is the user's, not whatever strokeOf happens to return. A child nested in a
+  // sibling no longer enters it: the incoming arm of the taxon that crosses is dashed instead (uncertainPlacements).
   const EXPECTED = [
-    ['given', 'solid', 'dashed'],
-    ['supported', 'solid', 'dashed'],
-    ['taxonomy_only', 'dashed', 'dashed'],
-    ['no_direct_support', 'dashed', 'dashed'],
-    ['contradicted', 'dashed', 'dashed'],
-    ['unresolved_in_synth', 'dashed', 'dashed'],
-    ['untestable', 'dashed', 'dashed']
+    ['given', 'solid'],
+    ['supported', 'solid'],
+    ['taxonomy_only', 'dashed'],
+    ['no_direct_support', 'dashed'],
+    ['contradicted', 'dashed'],
+    ['unresolved_in_synth', 'dashed'],
+    ['untestable', 'dashed']
   ];
-  it.each(EXPECTED)('%s: %s senza figli annidati, %s con un figlio annidato', (status, plain, nested) => {
-    expect(strokeOf(status, [], evidenceOf(8, 1))).toBe(plain);
-    expect(strokeOf(status, ['legacy-0015'], evidenceOf(8, 1))).toBe(nested);
+  it.each(EXPECTED)('%s: %s', (status, stroke) => {
+    expect(strokeOf(status, evidenceOf(8, 1))).toBe(stroke);
   });
 
   // [supporting studies, contesting studies, stroke]: dashed unless the supporting studies outnumber the contesting.
@@ -79,22 +80,43 @@ describe('regola del tratto e della forma', () => {
     [0, 1, 'dashed']
   ];
   it.each(CONTESTED)('contested, %i studi a favore e %i contro: %s', (supporting, contesting, stroke) => {
-    expect(strokeOf('contested', [], evidenceOf(supporting, contesting))).toBe(stroke);
-    expect(strokeOf('contested', ['legacy-0015'], evidenceOf(supporting, contesting))).toBe('dashed');
+    expect(strokeOf('contested', evidenceOf(supporting, contesting))).toBe(stroke);
   });
 
   it('contano gli studi distinti, non gli alberi, e senza evidenze un contested è tratteggiato', () => {
     // One study with three supporting trees against one contesting study is one against one.
-    expect(strokeOf('contested', [], evidenceOf(1, 1, 3))).toBe('dashed');
-    expect(strokeOf('contested', [], { ...evidenceOf(2, 1), supportingStudies: ['sup_1', 'sup_1'] })).toBe('dashed');
-    expect(strokeOf('contested', [])).toBe('dashed');
-    expect(strokeOf('supported', ['legacy-0015'], evidenceOf(9, 0))).toBe('dashed');
-    expect(strokeOf('contradicted', [], evidenceOf(9, 0))).toBe('dashed');
+    expect(strokeOf('contested', evidenceOf(1, 1, 3))).toBe('dashed');
+    expect(strokeOf('contested', { ...evidenceOf(2, 1), supportingStudies: ['sup_1', 'sup_1'] })).toBe('dashed');
+    expect(strokeOf('contested')).toBe('dashed');
+    expect(strokeOf('contradicted', evidenceOf(9, 0))).toBe('dashed');
   });
 
   it('un contested a maggioranza resta tratteggiato se chi lo sostiene non campiona un figlio', () => {
-    expect(strokeOf('contested', [], { ...evidenceOf(8, 1), unsampledUnits: [] })).toBe('solid');
-    expect(strokeOf('contested', [], { ...evidenceOf(8, 1), unsampledUnits: ['legacy-0015'] })).toBe('dashed');
+    expect(strokeOf('contested', { ...evidenceOf(8, 1), unsampledUnits: [] })).toBe('solid');
+    expect(strokeOf('contested', { ...evidenceOf(8, 1), unsampledUnits: ['legacy-0015'] })).toBe('dashed');
+  });
+
+  // [supporting studies, contesting studies, rejected]: contested with no supporter, or contested twice as often.
+  const REJECTED = [
+    [0, 1, true],
+    [0, 6, true],
+    [1, 2, true],
+    [1, 7, true],
+    [3, 6, true],
+    [1, 1, false],
+    [2, 3, false],
+    [3, 5, false],
+    [8, 1, false]
+  ];
+  it.each(REJECTED)('contested, %i studi a favore e %i contro: respinto %s', (supporting, contesting, rejected) => {
+    expect(isRejected('contested', evidenceOf(supporting, contesting))).toBe(rejected);
+  });
+
+  it('respinto è solo un contested, a studi distinti', () => {
+    for (const status of ['given', 'supported', 'taxonomy_only', 'no_direct_support', 'contradicted', 'untestable'])
+      expect(isRejected(status, evidenceOf(0, 6))).toBe(false);
+    expect(isRejected('contested', { ...evidenceOf(1, 2), contestingStudies: ['con_1', 'con_1'] })).toBe(false);
+    expect(isRejected('contested')).toBe(true);
   });
 
   it('due bracci fanno una biforcazione, tre o più un pettine', () => {
@@ -116,7 +138,7 @@ describe('file di runtime', () => {
     expect(Buffer.byteLength(text)).toBeLessThan(120_000);
     // Trees, witnesses, synth nodes, anchors and full references stay in the audit.
     expect(text).not.toMatch(
-      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits|withAnchors|outsideAnchors|outsideContext|withinContext|outsideParent|withinParent|shownElsewhere)"/
+      /"(supportingTrees|contestingTrees|synthNodeIds|leafIds|anchorLocalIds|placedVia|anchoring|cores|candidateTrees|reference|contextUnits|withAnchors|outsideAnchors|outsideContext|withinContext|outsideParent|withinParent|shownElsewhere|sunkIntoCounted|alsoHolding)"/
     );
     expect(Object.keys(runtime)).toEqual([
       'schemaVersion',
@@ -128,6 +150,7 @@ describe('file di runtime', () => {
       'provider',
       'counts',
       'parents',
+      'uncertainPlacements',
       'coverage',
       'clades',
       'studies',
@@ -141,7 +164,7 @@ describe('file di runtime', () => {
     const visit = (junction) => {
       junctions++;
       expect(junction.shape).toBe(shapeOf(junction.arms.length));
-      expect(junction.stroke).toBe(strokeOf(junction.status, junction.nestedMembers, junction.evidence));
+      expect(junction.stroke).toBe(strokeOf(junction.status, junction.evidence));
       const { supportingStudies = [], contestingStudies = [] } = junction.evidence ?? {};
       if (junction.status === 'contested' && junction.stroke === 'solid') {
         majority++;
@@ -150,11 +173,12 @@ describe('file di runtime', () => {
       junction.arms.filter((arm) => !arm.childId).forEach(visit);
     };
     for (const record of Object.values(runtime.parents)) visit(record.root);
-    expect(junctions).toBe(115);
+    // 115 before the rejected groupings dissolved.
+    expect(junctions).toBe(105);
     // 13 before the botanical review: #0177 and #0255 are contradicted by taxa from outside their context, and
     // Icacinales beside the core lamiids keeps no supporter that samples it once Zuntini et al. 2024 counts on neither
-    // side.
-    expect(majority).toBe(10);
+    // side. #0078, #0150 and #0174, dashed only for a nested child before, now count too.
+    expect(majority).toBe(13);
   });
 
   it('l’audit accetta la quota di un nucleo al limite della maggioranza stretta e rifiuta 0,5', () => {
@@ -207,8 +231,8 @@ describe('file di runtime', () => {
   it('il testo del file di runtime ha una riga per record e si rilegge uguale', () => {
     const text = serializeRuntime(runtime);
     expect(JSON.parse(text)).toEqual(runtime);
-    const records = text.split('\n').filter((line) => /^ {4}"[^"]+": \{".*\},?$/.test(line));
-    const expected = ['parents', 'coverage', 'clades', 'studies'].reduce(
+    const records = text.split('\n').filter((line) => /^ {4}"[^"]+": [{[].*[}\]],?$/.test(line));
+    const expected = ['parents', 'uncertainPlacements', 'coverage', 'clades', 'studies'].reduce(
       (n, key) => n + Object.keys(runtime[key]).length,
       0
     );
@@ -267,6 +291,53 @@ describe('file di runtime', () => {
       /legacy-0177\/root: mixedWith e stato contradicted non coincidono/
     );
     expect(problemsOf(edited((file) => delete file.studies.ot_3073))).toMatch(/ot_3073 manca/);
+    // R1: a grouping the studies reject is never drawn, and a dissolved one was rejected; its studies are cited.
+    // Asparagaceae's (Asparagoideae, Nolinoideae) is contested by one study against six supporting ones.
+    const asparagaceae = (file) => file.parents['legacy-0093'].root.arms[0];
+    expect(problemsOf(edited((file) => (asparagaceae(file).evidence.supportingStudies = [])))).toMatch(
+      /legacy-0093\/jef2305d3: raggruppamento respinto dagli studi non dissolto/
+    );
+    const lamiids = (file) => file.parents['legacy-0314'].root.arms[0].arms[0].arms[1];
+    expect(
+      problemsOf(edited((file) => (lamiids(file).dissolved[1].supportingStudies = ['s1', 's2', 's3', 's4'])))
+    ).toMatch(/jcd9253d9: j24b366dc dissolto senza essere respinto/);
+    expect(problemsOf(edited((file) => lamiids(file).dissolved[0].arms[0].reverse()))).toMatch(
+      /jcd9253d9: jc7c1c1c9 dissolto con un braccio non in ordine locale/
+    );
+    expect(problemsOf(edited((file) => (lamiids(file).dissolved[1].arms[1] = ['legacy-0316'])))).toMatch(
+      /jcd9253d9: id dissolto j24b366dc errato\n.*j24b366dc dissolto con figli che non sono dello snodo/
+    );
+    expect(problemsOf(edited((file) => (asparagaceae(file).dissolved = lamiids(file).dissolved)))).toMatch(
+      /jef2305d3: assorbe raggruppamenti ma non è un pettine/
+    );
+    expect(
+      problemsOf(edited((file) => lamiids(file).dissolved.push(structuredClone(lamiids(file).dissolved[0]))))
+    ).toMatch(/jcd9253d9: jc7c1c1c9 dissolto due volte/);
+    expect(problemsOf(edited((file) => delete file.studies.pg_1944))).toMatch(/pg_1944 manca/);
+    // R2: the uncertain placements are the plans' nested members' crossing taxa, and nothing else.
+    expect(problemsOf(edited((file) => delete file.uncertainPlacements['legacy-0316']))).toMatch(
+      /uncertainPlacements non coincide/
+    );
+    expect(
+      problemsOf(
+        edited((file) => {
+          file.parents['legacy-0158'].root.nestedVia[0].outside = ['legacy-0170'];
+          file.uncertainPlacements = {
+            ...file.uncertainPlacements,
+            'legacy-0170': file.uncertainPlacements['legacy-0169']
+          };
+          delete file.uncertainPlacements['legacy-0169'];
+        })
+      )
+    ).not.toMatch(/uncertainPlacements non coincide/);
+    // Each placement names a taxon within its member, and a junction of the plan with that member as an arm (Pinales,
+    // through Pinopsida at Gimnosperme's (Pinopsida, Gnetopsida)).
+    expect(problemsOf(edited((file) => (file.uncertainPlacements['legacy-0016'][0].member = 'legacy-0031')))).toMatch(
+      /uncertainPlacements: legacy-0016 non sta in legacy-0031/
+    );
+    expect(problemsOf(edited((file) => (file.uncertainPlacements['legacy-0016'][0].junctionRef = 'root')))).toMatch(
+      /uncertainPlacements: legacy-0016 rimanda a uno snodo senza legacy-0015/
+    );
     expect(problemsOf(edited((file) => (file.parents[pinopsida].root.arms[1].id = 'j00000000')))).toMatch(/id errato/);
     expect(
       problemsOf(edited((file) => (file.parents[pinopsida].children['legacy-0016'].integrity = 'entangled_nested')))
@@ -311,6 +382,24 @@ describe('file di runtime', () => {
     const extra = structuredClone(audit);
     extra.coverage['legacy-9999'] = { status: 'complete', reason: 'local_clade', evidence: {} };
     expect(validateAudit(extra, runtime).join('\n')).toMatch(/genitori assenti dal file di runtime: legacy-9999/);
+  });
+
+  it('l’audit ricalcola represented dalle unità dei figli, e i figli che un’unità riunisce', () => {
+    const araceae = 'legacy-0055';
+    expect(audit.coverage[araceae].mergedChildIds).toEqual({ Aroideae: ['legacy-0065', 'legacy-0069'] });
+    const children = (edit) => {
+      const copy = structuredClone(audit);
+      edit(copy.coverage[araceae].evidence.children);
+      return validateAudit(copy, runtime).join('\n');
+    };
+    // Zamioculcadoideae counted for Pothoideae, beside Monsteroideae: the record names the wrong lumping.
+    expect(children((entry) => (entry['legacy-0069'].units = [{ ottId: 1085575, name: 'Pothoideae' }]))).toMatch(
+      /legacy-0055: mergedChildIds non coincide con le unità contate da più figli/
+    );
+    // One more unit than `represented` says.
+    expect(children((entry) => entry['legacy-0069'].units.push({ ottId: 1, name: 'Altro' }))).toMatch(
+      /legacy-0055: represented non è il numero di unità contate dai figli/
+    );
   });
 
   it('l’audit decide unverified_species: tutte le specie mancanti solo nelle liste di nomi, e nessuna se parziale', () => {
@@ -424,5 +513,55 @@ describe('invarianti della copertura', () => {
     expect(check(lathyrus, notLed)).toMatch(/representedElsewhere se e solo se/);
     expect(check(lathyrus, { ...runtime.coverage[lathyrus], outsideIn: {} })).toMatch(/outsideIn non coincide/);
     expect(runtime.coverage[lathyrus].outsideIn).toEqual({ 'legacy-0196': 'Pisum' });
+  });
+
+  it('i figli che un’unità OTT riunisce sono due o più, figli contati del genitore, ciascuno una volta', () => {
+    const araceae = 'legacy-0055';
+    const base = runtime.coverage[araceae];
+    expect(renderCoverage(base)).toBe('partial 2/8 subfamily (riuniti)');
+    expect(check(araceae, { ...base, mergedChildIds: { Aroideae: ['legacy-0065'] } })).toMatch(
+      /mergedChildIds con un'unità che riunisce meno di due figli/
+    );
+    expect(check(araceae, { ...base, mergedChildIds: { Aroideae: ['legacy-0065', 'legacy-0001'] } })).toMatch(
+      /mergedChildIds con figli non contati/
+    );
+    expect(
+      check(araceae, {
+        ...base,
+        mergedChildIds: { Aroideae: ['legacy-0065', 'legacy-0069'], X: ['legacy-0069', 'legacy-0056'] }
+      })
+    ).toMatch(/un figlio in più unità di mergedChildIds/);
+    expect(check(araceae, { ...base, unmatchedChildIds: ['legacy-0069'] })).toMatch(
+      /mergedChildIds con figli non contati/
+    );
+    expect(
+      check(araceae, { status: 'unknown', reason: 'no_ott_mapping', mergedChildIds: base.mergedChildIds })
+    ).toMatch(/mergedChildIds senza un conto/);
+  });
+});
+
+describe('collocazioni incerte', () => {
+  it('ogni taxon che attraversa un annidamento, e il membro annidato stesso quando non ne nomina nessuno', () => {
+    const parents = {
+      p: {
+        root: {
+          id: 'root',
+          arms: [
+            {
+              id: 'j1',
+              arms: [{ childId: 'a' }, { childId: 'b' }],
+              nestedVia: [{ member: 'a', siblings: ['b'], with: [], outside: [] }]
+            },
+            { childId: 'c' }
+          ],
+          nestedVia: [{ member: 'c', siblings: ['a', 'b'], with: ['c1'], outside: ['c2'] }]
+        }
+      }
+    };
+    expect(uncertainPlacementsOf(parents)).toEqual({
+      a: [{ parentId: 'p', junctionRef: 'j1', kind: 'with', member: 'a', siblings: ['b'] }],
+      c1: [{ parentId: 'p', junctionRef: 'root', kind: 'with', member: 'c', siblings: ['a', 'b'] }],
+      c2: [{ parentId: 'p', junctionRef: 'root', kind: 'outside', member: 'c', siblings: ['a', 'b'] }]
+    });
   });
 });

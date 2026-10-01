@@ -52,10 +52,12 @@ const nameOf = (id) => displayName(tree, id);
 const idOf = (name) => [...tree.nodeById.values()].find((node) => node.canonicalName === name).id;
 
 // Expected plan of every parent, in the notation of `renderPlan` (arms in probe order; compared independently of
-// arm order).
+// arm order). A grouping the studies reject is not drawn: its arms are in the rake of the junction above (the
+// mesangiosperm backbone, Pentapetalae, Faboideae, the core lamiids and #0357). A nested child (^) no longer dashes the
+// fork that holds it.
 const EXPECTED_PLANS = `
 Spermatophyta = (Gimnosperme, Angiosperme)[given]
-Gimnosperme = ((Pinopsida^, Gnetopsida)~[supported], (Cycadopsida, Ginkgoopsida)[supported])[given]
+Gimnosperme = ((Pinopsida^, Gnetopsida)[supported], (Cycadopsida, Ginkgoopsida)[supported])[given]
 Pinopsida = ((Araucariales, Cupressales)[supported], Pinales)[given]
 Araucariales = (Araucariaceae, Podocarpaceae)[given]
 Cupressales = ((Cupressaceae, Taxaceae)[supported], Sciadopityaceae)[given]
@@ -63,7 +65,7 @@ Cupressaceae = (Cupressus, Juniperus)[given]
 Angiosperme = (Amborellales, #0035)[given]
 #0035 = (Nymphaeales, #0037)[contested: pg_1242]
 #0037 = (Austrobaileyales, mesangiosperme)[supported]
-mesangiosperme = ((((Chloranthales, magnoliidi)[contested: ot_2116 ot_311 pg_225], monocotiledoni)~[contested: ot_2116 ot_311 ot_502 ot_859 pg_225 pg_2539 pg_2820], Ceratophyllales)~[contested: ot_2116 ot_311 ot_502 ot_859 pg_2539 pg_2820 ±ot_2304], eudicotiledoni)[given]
+mesangiosperme = {(Chloranthales, magnoliidi)[contested: ot_2116 ot_311 pg_225], monocotiledoni, Ceratophyllales, eudicotiledoni}[given]
 magnoliidi = (#0042, #0045)[given]
 #0042 = (Canellales, Piperales)[contested: ot_311 pg_225]
 #0045 = (Laurales, Magnoliales)[supported]
@@ -75,7 +77,7 @@ Monstereae = (Monstera, Epipremnum)[given]
 #0072 = (Petrosaviales, #0074)[supported]
 #0074 = (#0075, #0078)[contested: ±ot_2304]
 #0075 = (Dioscoreales, Pandanales)[supported]
-#0078 = (Liliales, #0080^)~[contested: pg_2820]
+#0078 = (Liliales, #0080^)[contested: pg_2820]
 #0080 = (Asparagales, commelinidi)~[contradicted]
 Asparagales = ((((Amaryllidaceae, Asparagaceae)[supported], Asphodelaceae)[supported], Iridaceae)[contested: ot_1624], Orchidaceae)[given]
 Allium = (Allium sativum, Allium cepa)[given]
@@ -88,22 +90,22 @@ Poales = (Poaceae, Bromeliaceae)[given]
 Zingiberales = (Musaceae, Strelitziaceae)[given]
 eudicotiledoni = (Ranunculales, #0148)[given]
 #0148 = (Proteales, #0150)[contested: ot_311]
-#0150 = (Trochodendrales, #0152^)~[contested: ot_311]
+#0150 = (Trochodendrales, #0152^)[contested: ot_311]
 #0152 = (Buxales, eudicotiledoni centrali)~[contradicted]
-eudicotiledoni centrali = (Gunnerales, Pentapetalae^)~[given]
-Pentapetalae = ((superrosidi, superasteridi^)~[contested: ot_311 ot_502 ot_535 pg_2539 pg_2820], Dilleniales)[given]
-superrosidi = (Saxifragales, rosidi^)~[given]
+eudicotiledoni centrali = (Gunnerales, Pentapetalae^)[given]
+Pentapetalae = {superrosidi, superasteridi^, Dilleniales}[given]
+superrosidi = (Saxifragales, rosidi^)[given]
 Crassulaceae = (Kalanchoe, Crassula°)[given]
 Kalanchoe = (Kalanchoe delagoensis, Kalanchoe synsepala)[given]
 Crassula = {Crassula ovata, Crassula arborescens, Crassula undulatifolia?}[given]
 rosidi = (Vitales, #0174)[given]
-#0174 = (eurosidi I (fabidi)^, eurosidi II (malvidi)^)~[contested: ot_1417 ot_1489 ot_311]
+#0174 = (eurosidi I (fabidi)^, eurosidi II (malvidi)^)[contested: ot_1417 ot_1489 ot_311]
 eurosidi I (fabidi) = (Zygophyllales, #0177)[given]
 #0177 = (clade COM, clade azotofissatore)~[contradicted]
-clade COM = (Celastrales, #0180^)~[given]
+clade COM = (Celastrales, #0180^)[given]
 #0180 = (Oxalidales, Malpighiales)~[contradicted]
-clade azotofissatore = (Fabales, #0202^)~[given]
-Faboideae = ((Laburnum, Dalbergieae)~[contested: ot_1050 ot_1828 ot_311 ±ot_2372], Fabeae)[given]
+clade azotofissatore = (Fabales, #0202^)[given]
+Faboideae = {Laburnum, Dalbergieae, Fabeae}[given]
 #0202 = (Rosales, #0230^)~[contradicted]
 Rosales = ((Moraceae, Urticaceae)[supported], Rosaceae)[given]
 Rosaceae = (Rosoideae, Maleae)[given]
@@ -114,7 +116,7 @@ Urticaceae = (Pilea, Urtica)[given]
 #0230 = (Cucurbitales, Fagales)~[contradicted]
 Cucurbitaceae = (Cucumis, Cucurbiteae)[given]
 Fagales = (Juglandaceae, Betulaceae)[given]
-eurosidi II (malvidi) = (Geraniales, #0251^)~[given]
+eurosidi II (malvidi) = (Geraniales, #0251^)[given]
 #0251 = (Myrtales, #0253^)~[contradicted]
 #0253 = (Crossosomatales, #0255)~[contradicted]
 #0255 = (Picramniales, #0257)~[contradicted]
@@ -125,21 +127,21 @@ Brassicales = (Brassicaceae, Caricaceae)[given]
 Brassica = (Brassica oleracea, Brassica rapa)[given]
 Malvaceae = ((Malvoideae, Bombacoideae)[supported], Byttnerioideae)[given]
 Malvoideae = (Gossypium, Hibiscus)[given]
-superasteridi = (Berberidopsidales, #0285^)~[given]
+superasteridi = (Berberidopsidales, #0285^)[given]
 #0285 = (Santalales, #0287^)~[contradicted]
 #0287 = (Caryophyllales, asteridi)~[contradicted]
-asteridi = (Cornales, #0298^)~[given]
+asteridi = (Cornales, #0298^)[given]
 #0298 = (Ericales, #0313)~[contradicted]
 Ericales = ((Primulaceae, Ebenaceae)[contested: ot_311], (Theaceae, Actinidiaceae)[contested: ot_311])[given]
 Diospyros = (Diospyros mespiliformis, Diospyros kaki)[given]
-#0313 = (euasteridi I (lamiidi)^, euasteridi II (campanulidi)^)~[supported]
-euasteridi I (lamiidi) = (((Icacinales, (((Boraginales, Gentianales)~[contested: ot_1417 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820], (Vahliales, Solanales)~[contested: ot_311 ot_502 pg_2539 ±ot_2304])~[contested: ot_1417 ot_311 ot_502 ot_535 ot_859 pg_2539 pg_2820 ±ot_2304], Lamiales)[supported])~[contested: ot_311 ±ot_2304], Garryales)~[contradicted], Metteniusales)[given]
+#0313 = (euasteridi I (lamiidi)^, euasteridi II (campanulidi)^)[supported]
+euasteridi I (lamiidi) = (((Icacinales, {Boraginales, Gentianales, Vahliales, Solanales, Lamiales}[supported])~[contested: ot_311 ±ot_2304], Garryales)~[contradicted], Metteniusales)[given]
 Lamiales = (Lamiaceae, Oleaceae)[given]
 Solanaceae = (Solanoideae, Nicotianoideae)[given]
 Solanum = ((Solanum lycopersicum, Solanum tuberosum)[supported], Solanum melongena)[given]
 euasteridi II (campanulidi) = (Aquifoliales, #0351)[given]
-#0351 = (Asterales, #0357^)~[supported]
-#0357 = ((((Escalloniales, Paracryphiales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Dipsacales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Apiales)~[contested: ot_311 ot_502 pg_1944 pg_2539], Bruniales)~[contradicted]
+#0351 = (Asterales, #0357^)[supported]
+#0357 = {Escalloniales, Paracryphiales, Dipsacales, Apiales, Bruniales}~[contradicted]
 `;
 
 // Expected verdict of every anonymous clade: status, then the contesting studies (± for those with results both ways),
@@ -323,11 +325,11 @@ describe('risultati attesi per opentree16.1', () => {
     expect(runtime.counts).toEqual({
       parents: 86,
       clades: 32,
-      // Three more dashed forks after the botanical review: #0177 and #0255 (contradicted by taxa from outside their
-      // context) and Icacinales beside the core lamiids (no supporter samples it but Zuntini et al. 2024, mixed).
-      junctions: { total: 115, solid: 74, dashed: 41, rakes: 2 },
+      // 115 junctions, 41 of them dashed, before the ten groupings the studies reject dissolved into five rakes and the
+      // nested children stopped dashing their forks (13 forks). #0357 is a dashed rake.
+      junctions: { total: 105, solid: 87, dashed: 18, rakes: 7, dissolved: 10 },
       // Garryales with the core lamiids is contradicted by Aquifoliales, from outside the lamiids.
-      innerJunctionStatuses: { contested: 16, contradicted: 1, supported: 12 },
+      innerJunctionStatuses: { contested: 6, contradicted: 1, supported: 12 },
       cladeStatuses: { contested: 9, contradicted: 15, supported: 8 },
       children: { coherent: 180, entangled_nested: 20, entangled_unresolved: 1, unplaced: 2 },
       // Vitales is complete once Leeaceae counts as Vitaceae (APG IV).
@@ -483,7 +485,25 @@ describe('risultati attesi per opentree16.1', () => {
       junction.arms.filter((arm) => !arm.childId).forEach(walk);
     };
     walk(record.root);
-    expect(rakes).toEqual([]);
+    // The core lamiid orders: the studies reject both pairs and the group of four, so none is drawn.
+    expect(rakes).toEqual(['jcd9253d9']);
+    const [core] = withIcacinales.arms.slice(1);
+    expect(core.arms.map((arm) => nameOf(arm.childId))).toEqual([
+      'Boraginales',
+      'Gentianales',
+      'Vahliales',
+      'Lamiales',
+      'Solanales'
+    ]);
+    expect(core).toMatchObject({ status: 'supported', stroke: 'solid', shape: 'rake' });
+    expect(core.dissolved.map((entry) => entry.arms.map((arm) => arm.map(nameOf)))).toEqual([
+      [
+        ['Boraginales', 'Gentianales'],
+        ['Vahliales', 'Solanales']
+      ],
+      [['Boraginales'], ['Gentianales']],
+      [['Vahliales'], ['Solanales']]
+    ]);
   });
 
   it('#0177 (clade COM, clade azotofissatore): il sintetico mette le malvidi dentro, accanto a COM', () => {
@@ -626,6 +646,8 @@ describe('risultati attesi per opentree16.1', () => {
     };
     const visit = (junction, isRoot) => {
       if (!isRoot && junction.status === 'contested') note(junction.evidence);
+      // The groupings the studies reject keep their studies where they dissolved.
+      (junction.dissolved ?? []).forEach(note);
       junction.arms.filter((arm) => !arm.childId).forEach((arm) => visit(arm, false));
     };
     for (const record of Object.values(runtime.parents)) visit(record.root, true);
@@ -641,6 +663,116 @@ describe('risultati attesi per opentree16.1', () => {
     expect(counts.ot_2304).toBeUndefined();
     expect(runtime.studies.ot_2304.shortLabel).toBe('Zuntini et al. 2024');
     expect(runtime.studies.ot_2372.shortLabel).toBe('Cai et al. 2024');
+  });
+});
+
+describe('pettini per i raggruppamenti respinti e annidamenti sul ramo giusto', () => {
+  const junctionsOf = (junction) => [
+    junction,
+    ...junction.arms.flatMap((arm) => (arm.childId ? [] : junctionsOf(arm)))
+  ];
+  const all = Object.values(runtime.parents).flatMap((record) =>
+    junctionsOf(record.root).map((junction) => ({ parent: record.parentId, junction }))
+  );
+
+  it('i raggruppamenti che gli studi respingono si sciolgono nel pettine sopra, con i loro studi', () => {
+    const dissolved = all.flatMap(({ parent, junction }) =>
+      (junction.dissolved ?? []).map((entry) => {
+        const studies = `${entry.supportingStudies.length} contro ${entry.contestingStudies.length}`;
+        return `${nameOf(parent)}/${junction.id}: ${entry.arms.map((arm) => arm.map(nameOf).join(' + ')).join(' | ')} (${studies})`;
+      })
+    );
+    expect(dissolved).toEqual([
+      'mesangiosperme/root: Chloranthales + magnoliidi + monocotiledoni | Ceratophyllales (0 contro 6)',
+      'mesangiosperme/root: Chloranthales + magnoliidi | monocotiledoni (1 contro 7)',
+      'Pentapetalae/root: superrosidi | superasteridi (1 contro 5)',
+      'Faboideae/root: Laburnum | Dalbergieae (1 contro 3)',
+      'euasteridi I (lamiidi)/jcd9253d9: Boraginales + Gentianales | Vahliales + Solanales (1 contro 7)',
+      'euasteridi I (lamiidi)/jcd9253d9: Boraginales | Gentianales (1 contro 7)',
+      'euasteridi I (lamiidi)/jcd9253d9: Vahliales | Solanales (0 contro 3)',
+      '#0357/root: Escalloniales + Paracryphiales + Dipsacales | Apiales (1 contro 4)',
+      '#0357/root: Escalloniales + Paracryphiales | Dipsacales (1 contro 4)',
+      '#0357/root: Escalloniales | Paracryphiales (1 contro 4)'
+    ]);
+    // Zuntini et al. 2024 and Cai et al. 2024 keep counting on neither side where they dissolved.
+    const mixed = all.flatMap(({ junction }) =>
+      (junction.dissolved ?? []).flatMap((entry) => entry.mixedStudies ?? [])
+    );
+    expect(mixed.sort()).toEqual(['ot_2304', 'ot_2304', 'ot_2304', 'ot_2372']);
+    // The audit keeps each one's full evidence.
+    const mesangiosperms = audit.parents[idOf('mesangiosperme')].root.dissolved;
+    expect(mesangiosperms[0]).toMatchObject({ id: 'jc4249dd6', status: 'contested' });
+    expect(mesangiosperms[0].evidence.contestingTrees.length).toBeGreaterThanOrEqual(6);
+  });
+
+  it('un pettine può essere tratteggiato: #0357, contraddetto da Open Tree', () => {
+    const rakes = all
+      .filter(({ junction }) => junction.shape === 'rake')
+      .map(({ parent, junction }) => `${nameOf(parent)}/${junction.id} ${junction.stroke}`);
+    expect(rakes).toEqual([
+      'mesangiosperme/root solid',
+      'Pentapetalae/root solid',
+      'Crassula/root solid',
+      'Faboideae/root solid',
+      'Rubus/root solid',
+      'euasteridi I (lamiidi)/jcd9253d9 solid',
+      '#0357/root dashed'
+    ]);
+  });
+
+  it('un annidamento lascia la biforcazione al tratto delle sue evidenze e tratteggia il ramo di chi attraversa', () => {
+    // Every fork that holds a nested child is drawn as its evidence says: thirteen were dashed for nesting alone.
+    const nested = all.filter(({ junction }) => junction.nestedMembers.length);
+    expect(nested.filter(({ junction }) => junction.stroke === 'solid').map(({ parent }) => nameOf(parent))).toEqual([
+      'Gimnosperme',
+      '#0078',
+      '#0150',
+      'eudicotiledoni centrali',
+      'Pentapetalae',
+      'superrosidi',
+      '#0174',
+      'clade COM',
+      'clade azotofissatore',
+      'eurosidi II (malvidi)',
+      'superasteridi',
+      'asteridi',
+      '#0313',
+      '#0351'
+    ]);
+    const placements = Object.entries(runtime.uncertainPlacements).map(
+      ([id, list]) =>
+        `${nameOf(id)}: ${list.map((item) => `${item.kind} ${item.siblings.map(nameOf).join(', ')}`).join('; ')}`
+    );
+    expect(placements).toEqual([
+      'Pinales: outside Gnetopsida',
+      'commelinidi: outside Liliales',
+      'Buxales: with Trochodendrales',
+      'Dilleniales: with Gunnerales',
+      'Vitales: outside Saxifragales',
+      'Zygophyllales: with eurosidi II (malvidi)',
+      'clade COM: with eurosidi II (malvidi)',
+      'Malpighiales: with Celastrales',
+      'Fagales: with Fabales; outside Rosales',
+      'Geraniales: outside eurosidi I (fabidi)',
+      'Myrtales: with eurosidi I (fabidi)',
+      'Crossosomatales: outside eurosidi I (fabidi); with Geraniales; outside Myrtales',
+      'Picramniales: with eurosidi I (fabidi)',
+      'Huerteales: with eurosidi I (fabidi); outside Sapindales',
+      'Santalales: with superrosidi; outside Berberidopsidales',
+      'Caryophyllales: with superrosidi; outside Berberidopsidales; with Santalales',
+      'Ericales: with Cornales',
+      'Metteniusales: with euasteridi II (campanulidi)',
+      'Garryales: with euasteridi II (campanulidi)',
+      'Aquifoliales: with euasteridi I (lamiidi)',
+      'Bruniales: outside Asterales'
+    ]);
+  });
+
+  it('due autori si nominano entrambi', () => {
+    expect(runtime.studies.pg_1944.shortLabel).toBe('Tank & Donoghue 2010');
+    expect(runtime.studies.ot_1391.shortLabel).toBe('Eguchi & Tamura 2016');
+    expect(audit.studies.pg_283.shortLabel).toBe('Zhang & Simmons 2006');
+    expect(runtime.studies.ot_311.shortLabel).toBe('Zanne et al. 2013');
   });
 });
 
@@ -805,7 +937,7 @@ describe('copertura del child-set (ott3.7draft3)', () => {
     };
     expect(
       ['Orchidaceae', 'Poaceae', 'Asteraceae', 'Rosaceae', 'Asparagaceae', 'Pinaceae'].map((name) => numbers(name))
-    ).toEqual(['1/5 subfamily', '1/12 subfamily', '1/15 subfamily', '2/3 subfamily', '3/6 subfamily', '1/11 genus']);
+    ).toEqual(['1/5 subfamily', '1/12 subfamily', '1/15 subfamily', '2/3 subfamily', '3/7 subfamily', '1/11 genus']);
     expect(coverageOf('Rosaceae').missingExamples).toEqual(['Dryadoideae']);
     expect(evidenceOf('Rosaceae').excludedUnits).toMatchObject({ no_ncbi_source: 18 });
   });
@@ -884,6 +1016,72 @@ describe('copertura secondo APG IV e conti affidabili (revisione botanica)', () 
     // Chenopodiaceae is Amaranthaceae.
     expect(coverageOf('Caryophyllales')).toMatchObject({ represented: 1, total: 33 });
     expect(coverageOf('Caryophyllales').missingExamples).not.toContain('Chenopodiaceae');
+  });
+
+  it('una famiglia inclusa conta fra le sottofamiglie di quella che la include, col nome di APG IV', () => {
+    // APG IV's seven subfamilies of Asparagaceae: Hyacinthaceae is Scilloideae; Laxmanniaceae is OTT's Lomandroideae.
+    expect(coverageOf('Asparagaceae')).toEqual({
+      status: 'partial',
+      represented: 3,
+      total: 7,
+      childRank: 'subfamily',
+      missingExamples: ['Scilloideae', 'Lomandroideae', 'Brodiaeoideae', 'Aphyllanthoideae']
+    });
+    // Leeaceae is Leeoideae, beside OTT's tribes of Vitoideae.
+    expect(coverageOf('Vitaceae')).toMatchObject({ represented: 1, total: 6, ranks: { tribe: 5, subfamily: 1 } });
+    expect(coverageOf('Vitaceae').missingExamples).toContain('Leeoideae');
+    // The list of missing units is complete when it holds all of them (total − represented).
+    const asparagaceae = coverageOf('Asparagaceae');
+    expect(asparagaceae.missingExamples).toHaveLength(asparagaceae.total - asparagaceae.represented);
+  });
+
+  it('ogni figlio del poster conta per un solo figlio OTT: Lathyrus non conta anche Pisum', () => {
+    // OTT files Lathyrus oleraceus in Pisum (Pisum sativum): Pisum is part of Lathyrus here, neither shown nor missing.
+    expect(coverageOf('Fabeae')).toEqual({
+      status: 'partial',
+      represented: 1,
+      total: 4,
+      childRank: 'genus',
+      missingExamples: ['Vicia', 'Lens', 'Vavilovia']
+    });
+    expect(evidenceOf('Fabeae').children[idOf('Lathyrus')]).toEqual({
+      units: [{ ottId: 1036594, name: 'Lathyrus' }],
+      alsoHolding: [{ ottId: 825832, name: 'Pisum' }]
+    });
+    expect(evidenceOf('Fabeae').sunkIntoCounted).toEqual([
+      { ottId: 825832, name: 'Pisum', localIds: [idOf('Lathyrus oleraceus')] }
+    ]);
+    // The same in Araceae: the poster's Aroideae holds Philodendreae, which OTT puts in Philodendroideae (Cusimano et
+    // al. 2011 put it inside Aroideae).
+    expect(evidenceOf('Araceae').sunkIntoCounted.map((unit) => unit.name)).toEqual(['Philodendroideae']);
+    // No other parent changes: each child counted for one unit everywhere else already.
+    const sunk = Object.entries(audit.coverage)
+      .filter(([, entry]) => entry.evidence.sunkIntoCounted)
+      .map(([id]) => nameOf(id));
+    expect(sunk).toEqual(['Araceae', 'Fabeae']);
+  });
+
+  it('un figlio OTT che conta due figli del poster li riunisce: le Araceae non hanno un rapporto', () => {
+    // OTT 3.7 knows neither Zamioculcadoideae nor Monsteroideae: Zamioculcas sits in its Aroideae (Caladieae), the
+    // unit of the poster's Aroideae, and Monstera in its Pothoideae. Three cards count two of OTT's subfamilies, so
+    // the ratio and the missing units are OTT's: the record names the lumped children, and the app gives neither.
+    expect(coverageOf('Araceae')).toMatchObject({
+      status: 'partial',
+      represented: 2,
+      total: 8,
+      mergedChildIds: { Aroideae: [idOf('Aroideae'), idOf('Zamioculcadoideae')] }
+    });
+    expect(evidenceOf('Araceae').children[idOf('Monsteroideae')].units).toEqual([
+      { ottId: 1085575, name: 'Pothoideae' }
+    ]);
+    // Generic: a unit two children count; nowhere else in this release. Elsewhere represented ≥ counted children.
+    const merged = Object.entries(runtime.coverage).filter(([, entry]) => entry.mergedChildIds);
+    expect(merged.map(([id]) => nameOf(id))).toEqual(['Araceae']);
+    for (const [id, entry] of Object.entries(audit.coverage)) {
+      if (entry.represented == null || entry.mergedChildIds) continue;
+      const counted = Object.values(entry.evidence.children).filter((child) => child.units.length).length;
+      expect(entry.represented, nameOf(id)).toBeGreaterThanOrEqual(counted);
+    }
   });
 
   it('un figlio che il poster mostra altrove non manca: Spathiphyllum non manca alle Monstereae', () => {

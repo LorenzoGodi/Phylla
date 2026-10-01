@@ -353,7 +353,7 @@ export function placementLines(
   if (junction.shape === 'rake' || junction.status === 'unresolved_in_synth') lines.push([RAKE_LEGEND]);
   const status = statusLine(above, data, nameOf);
   const nested = nestedLine(above, data, nameOf);
-  const statusDashes = strokeOf(junction.status, [], planned?.evidence) === 'dashed';
+  const statusDashes = strokeOf(junction.status, planned?.evidence) === 'dashed';
   lines.push(...(statusDashes ? [status, nested] : [nested, status]));
   lines.push(mixedLine(junction, planned, nameOf), mixedStudiesLine(planned, data));
   return lines.filter((line): line is VerdictLine => line !== null);
@@ -451,11 +451,13 @@ function ofThe(count: number, noun: RankNoun): string {
  * children in Open Tree's taxonomy the poster shows and some that it does not,
  * or that it shows them all; then local children Open Tree places elsewhere,
  * does not count or does not know. Species lists hold synonyms and hybrids, so
- * at that level there are neither numbers nor examples; and when nothing is
- * counted because Open Tree files the poster's children elsewhere, that leads,
- * with no '0 of N'. An anonymous clade is complete by construction, and an
- * unknown count says nothing (Ginkgo's 104 species are almost all fossils):
- * neither has a line of its own.
+ * at that level there are neither numbers nor examples; when nothing is counted
+ * because Open Tree files the poster's children elsewhere, that leads, with no
+ * '0 of N'; and when Open Tree lumps poster children into one of its groups
+ * (Aroideae and Zamioculcadoideae), that leads too, with neither the count nor
+ * the missing groups, which are Open Tree's and not the cards'. An anonymous
+ * clade is complete by construction, and an unknown count says nothing
+ * (Ginkgo's 104 species are almost all fossils): neither has a line of its own.
  */
 export function coverageLines(
   parentId: string,
@@ -466,10 +468,16 @@ export function coverageLines(
   const coverage = data.coverage[parentId];
   if (!coverage || coverage.reason === 'local_clade') return [];
   const lines: VerdictLine[] = [];
+  const named = (ids: string[] | undefined) => listOf((ids ?? []).map(nameOf));
+  const lumped = Object.entries(coverage.mergedChildIds ?? {});
+  for (const [unit, ids] of lumped) lines.push([`Open Tree riunisce ${named(ids)} in un solo gruppo, ${unit}`]);
   const { represented, total } = coverage;
   if (represented !== undefined && total !== undefined && !coverage.representedElsewhere) {
     const memberRanks = nameOf.membersOf(parentId).map(posterRankOf);
-    if (coverage.status === 'partial' && coverage.countsReliable === false) {
+    if (coverage.status === 'partial' && lumped.length) {
+      const noun = rankNoun(coverage, memberRanks);
+      lines.push([`Nel poster solo ${noun.feminine ? 'alcune' : 'alcuni'} ${noun.many} di ${parentName}`]);
+    } else if (coverage.status === 'partial' && coverage.countsReliable === false) {
       // A poster species Open Tree does not know, or a hybrid left out of the count, is still one of the genus'.
       if (represented > 0 || coverage.unmatchedChildIds?.length || coverage.excludedChildIds?.length) {
         lines.push([`Nel poster solo alcune specie di ${parentName}`]);
@@ -491,7 +499,6 @@ export function coverageLines(
       ]);
     }
   }
-  const named = (ids: string[] | undefined) => listOf((ids ?? []).map(nameOf));
   if (coverage.outsideChildIds?.length) {
     const where = coverage.outsideChildIds.map((id) => {
       const taxon = coverage.outsideIn?.[id];

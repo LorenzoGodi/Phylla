@@ -53,9 +53,11 @@ describe('verdetti di Open Tree nell’inspector', () => {
       label: 'Laurin-Lemay et al. 2012',
       url: 'https://tree.opentreeoflife.org/curator/study/view/pg_1242'
     });
-    // Contested by a majority: uncertain, dashed; every count with its noun.
+    // The groupings among the core lamiid orders that the studies reject are not drawn: Boraginales hangs from the
+    // rake of the group they share with Lamiales, which six studies support.
     expect(text(placementOf('Boraginales'))).toEqual([
-      'Incerto: contestato da 7 studi (Barber et al. 2016, Zanne et al. 2013, Magallón et al. 2015 e altri 4), sostenuto da 1 studio'
+      'Ordine di divergenza non noto',
+      'Raggruppamento sostenuto da 6 studi (Zuntini et al. 2024, Zanne et al. 2013, Magallón et al. 2015 e altri 3)'
     ]);
   });
 
@@ -145,8 +147,9 @@ describe('verdetti di Open Tree nell’inspector', () => {
       'L’albero di sintesi di Open Tree raggruppa invece Sapindales e il gruppo di Huerteales, Brassicales e Malvales con Oxalidales',
       'Per l’albero di sintesi di Open Tree, Huerteales sta fuori sia da Sapindales sia da Brassicales e Malvales: i due gruppi non sono separati'
     ]);
+    // Pentapetalae is a rake now that the studies reject (superrosidi, superasteridi).
     expect(text(placementOf('superrosidi'))[1]).toBe(
-      'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales si raggruppano con superrosidi: i due gruppi non sono separati'
+      'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales si raggruppano con superrosidi: i gruppi non sono separati'
     );
     expect(text(placementOf('Berberidopsidales'))[0]).toBe(
       'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales stanno fuori sia da Berberidopsidales sia da asteridi: i due gruppi non sono separati'
@@ -155,7 +158,7 @@ describe('verdetti di Open Tree nell’inspector', () => {
     expect(text(placementOf('Liliales'))[0]).toBe(
       'Per l’albero di sintesi di Open Tree, commelinidi stanno fuori sia da Liliales sia da Asparagales: i due gruppi non sono separati'
     );
-    // Under a rank filter superrosidi's fork absorbs the one whose crossing taxa the plan records: they still lead.
+    // Under a rank filter, with Dilleniales hidden, Pentapetalae's rake is a fork: its crossing taxa still lead.
     const families = visibleTree({
       nodes: seed.nodes,
       placements: seed.placements,
@@ -163,7 +166,7 @@ describe('verdetti di Open Tree nell’inspector', () => {
       rankFilter: 'famiglia'
     });
     const filtered = describeBranches(idOf('superrosidi'), families.nodes, families.placements, families).above!;
-    expect(filtered.planned?.nestedVia ?? []).toEqual([]);
+    expect(filtered.planned?.nestedVia?.map((via) => via.member)).toEqual([idOf('superasteridi')]);
     expect(text(placementLines(filtered, nameOf))).toContain(
       'Per l’albero di sintesi di Open Tree, Santalales e Caryophyllales si raggruppano con superrosidi: i due gruppi non sono separati'
     );
@@ -259,6 +262,12 @@ describe('verdetti di Open Tree nell’inspector', () => {
     // Nothing counted because Open Tree files the poster's children elsewhere: that leads, with no '0 di N'.
     expect(coverageOf('Lathyrus')).toEqual(['Open Tree colloca Lathyrus oleraceus in Pisum']);
     expect(coverageOf('Aroideae')).toEqual(['Open Tree colloca Philodendreae in Philodendroideae']);
+    // Open Tree counts two of the three subfamily cards as one of its own: that leads, and its count and missing
+    // subfamilies, which are not the cards', are not given.
+    expect(coverageOf('Araceae')).toEqual([
+      'Open Tree riunisce Aroideae e Zamioculcadoideae in un solo gruppo, Aroideae',
+      'Nel poster solo alcune sottofamiglie di Araceae'
+    ]);
     // A species still to identify is named as the poster names it, never by its placeholder.
     expect(coverageOf('Spathiphyllum')).toEqual([
       'Nel poster solo alcune specie di Spathiphyllum',
@@ -272,7 +281,8 @@ describe('verdetti di Open Tree nell’inspector', () => {
     for (const [parentId, coverage] of Object.entries(BRANCH_SUPPORT.coverage)) {
       const lines = text(coverageLines(parentId, 'X', nameOf));
       expect(lines.join('\n'), parentId).not.toMatch(/\?\?|\b0 (di|dei|degli|delle)\b/);
-      if (coverage.countsReliable === false) expect(lines.join('\n'), parentId).not.toMatch(/\d|Mancano/);
+      if (coverage.countsReliable === false || coverage.mergedChildIds)
+        expect(lines.join('\n'), parentId).not.toMatch(/\d|Mancano/);
     }
   });
 
@@ -287,7 +297,8 @@ describe('verdetti di Open Tree nell’inspector', () => {
     // Only partial coverage has a mark on the canvas; complete says so here, in words.
     for (const [parentId, coverage] of Object.entries(BRANCH_SUPPORT.coverage)) {
       const lines = text(coverageLines(parentId, 'X', nameOf));
-      if (coverage.status === 'partial' && coverage.countsReliable !== false && !coverage.representedElsewhere) {
+      const counted = coverage.countsReliable !== false && !coverage.representedElsewhere && !coverage.mergedChildIds;
+      if (coverage.status === 'partial' && counted) {
         expect(lines[0], parentId).toMatch(/^Nel poster \d+ (dei|degli|delle|dell’unic[ao]) /);
       } else
         expect(
@@ -502,6 +513,25 @@ describe('verdetti di Open Tree nell’inspector', () => {
       expect(
         text(coverageLines(idOf('Larix'), 'Larix', nameOf, data({ unmatchedChildIds: [idOf('Larix decidua')] })))
       ).toEqual(['Nel poster solo alcune specie di Larix', 'Senza un taxon proprio in Open Tree: Larix decidua']);
+    });
+
+    it('quando Open Tree riunisce figli del poster comincia da questo, senza conto né mancanti', () => {
+      const cupressaceae = idOf('Cupressaceae');
+      const merged = { mergedChildIds: { Cupressus: [idOf('Cupressus'), idOf('Juniperus')] } };
+      const data = (extra: object): VerdictData => ({
+        ...BRANCH_SUPPORT,
+        coverage: { [cupressaceae]: { ...BRANCH_SUPPORT.coverage[cupressaceae], ...extra } }
+      });
+      expect(text(coverageLines(cupressaceae, 'Cupressaceae', nameOf, data(merged)))).toEqual([
+        'Open Tree riunisce Cupressus e Juniperus in un solo gruppo, Cupressus',
+        'Nel poster solo alcuni generi di Cupressaceae'
+      ]);
+      // Every unit shown: the count stays, after the disagreement.
+      const complete = { ...merged, status: 'complete', represented: 30, missingExamples: undefined };
+      expect(text(coverageLines(cupressaceae, 'Cupressaceae', nameOf, data(complete)))).toEqual([
+        'Open Tree riunisce Cupressus e Juniperus in un solo gruppo, Cupressus',
+        'Tutti i generi di Cupressaceae sono nel poster'
+      ]);
     });
 
     it('non dà numeri per un clade anonimo, anche se misurato', () => {

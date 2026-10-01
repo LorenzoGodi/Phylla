@@ -68,17 +68,65 @@ const pinFields = (about, taxonomy) => ({
   numSourceStudies: about.numSourceStudies
 });
 
-/** Short citation label: surname of the first author (initials skipped) + "et al." + year. */
+/** An initial or a run of initials in an author's name: `L.`, `N.A.`, `J.-M.`, `DC`. */
+const isInitial = (word) => /^(?:\p{Lu}\.?-?)+$/u.test(word) || /^\p{Lu}{1,3}\.?$/u.test(word);
+
+/**
+ * Short citation label (`POLICY.studyLabel`): the surname of the first author (initials skipped), joined by "&" to the
+ * second's when there are exactly two ("Tank & Donoghue 2010"), followed by "et al." when there are more, then the year.
+ * The authors are read from the reference up to the year; when it does not show them plainly, the label falls back to
+ * "et al." rather than drop a co-author.
+ */
 export function shortLabelOf(studyId, reference, year) {
-  const head = String(reference ?? '')
-    .split(',')[0]
-    .replace(/\s+/g, ' ')
-    .trim();
-  const isInitials = (word) => /^(?:\p{Lu}\.?-?)+$/u.test(word) || /^\p{Lu}{1,3}\.?$/u.test(word);
-  const words = head.split(' ').filter((word) => word && !isInitials(word));
-  const surname = words.length ? words[words.length - 1] : null;
+  const text = String(reference ?? '').replace(/\s+/g, ' ');
+  const authors = year ? authorsOf(text, year) : null;
+  const head = (authors ? authors[0] : text.split(',')[0]).trim();
+  // The surname of an author written "Surname, Given" (kept whole) leads; otherwise it is the last name word.
+  const words = head.split(' ').filter((word) => word && !isInitial(word));
+  const surname = words.length ? words[authors?.inverted ? 0 : words.length - 1] : null;
   if (!surname || /\d/.test(surname)) return studyId;
-  return year ? `${surname} et al. ${year}` : `${surname} et al.`;
+  const yearPart = year ? ` ${year}` : '';
+  if (authors?.length === 1) return `${surname}${yearPart}`;
+  if (authors?.length === 2) {
+    const second = authors[1].split(' ').filter((word) => !isInitial(word));
+    if (second.length && !/\d/.test(second.at(-1))) return `${surname} & ${second.at(-1)}${yearPart}`;
+  }
+  return `${surname} et al.${yearPart}`;
+}
+
+/**
+ * The authors of a reference, as written before its year: "Surname, I." and "Given Surname" pieces split on commas,
+ * "&" and "and", initials joined to the name before them, and a first author written "Surname, Given" kept whole
+ * (`inverted`). Null when the year is not in the text, nothing precedes it or the list ends in "et al.".
+ */
+function authorsOf(text, year) {
+  const at = text.search(new RegExp(`(?<!\\d)${year}(?!\\d)`));
+  if (at < 0) return null;
+  const segment = text.slice(0, at);
+  if (/\bet al\b/i.test(segment)) return null;
+  const pieces = segment
+    .replace(/[\s.,;:([]+$/u, '')
+    .split(/\s*(?:,|;|&|\band\b)\s*/u)
+    .map((piece) => piece.trim())
+    .filter(Boolean);
+  if (!pieces.length) return null;
+  const wordsOf = (piece) => piece.split(' ').filter(Boolean);
+  const onlyInitials = (piece) => wordsOf(piece).every(isInitial);
+  // "Särkinen, Tiina, Lynn Bohs": the first author's given names follow the surname after a comma.
+  const inverted =
+    pieces.length > 1 &&
+    wordsOf(pieces[0]).length === 1 &&
+    !onlyInitials(pieces[1]) &&
+    (wordsOf(pieces[1]).length === 1 || isInitial(wordsOf(pieces[1]).at(-1)));
+  // "Smith, Jones" could be one author written "Surname, Given" or two surnames: not plain, so "et al.".
+  if (inverted && pieces.length === 2 && wordsOf(pieces[1]).length === 1) return null;
+  if (inverted) pieces.splice(0, 2, `${pieces[0]} ${pieces[1]}`);
+  const authors = [];
+  for (const piece of pieces) {
+    if (onlyInitials(piece) && authors.length) authors[authors.length - 1] += ` ${piece}`;
+    else authors.push(piece);
+  }
+  return Object.assign(authors, { inverted });
 }
 
 /**

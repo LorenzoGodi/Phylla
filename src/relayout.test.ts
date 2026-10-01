@@ -274,7 +274,7 @@ describe('bracci di un rastrello', () => {
       }
       // A fork of two has an inner arm only below a coverage mark: its lowest.
       const forks = visual.nodes.filter((node) => node.visualShape === 'fork');
-      expect(forks.length).toBeGreaterThan(100);
+      expect(forks.length).toBeGreaterThan(90);
       for (const node of forks) {
         expect(
           armsOf(node.id).map((arm) => arm.innerArm),

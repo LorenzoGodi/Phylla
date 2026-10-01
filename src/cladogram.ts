@@ -40,7 +40,7 @@ export interface DrawnJunction {
   stroke: ForkStroke;
   /** `rake` from three arms up: they all leave one bar, in no known order. */
   shape: ForkShape;
-  /** Children the view still shows that Open Tree nests in a sibling arm: while any is, the junction is dashed. */
+  /** Children the view still shows that Open Tree nests in a sibling arm (they do not change the stroke). */
   nestedMembers: string[];
 }
 
@@ -263,11 +263,11 @@ const syntheticPlacement = (
 /**
  * A plan junction pruned to the `visible` children: hidden children are dropped,
  * a junction left with no arm goes, and one left with a single arm is replaced by
- * that arm, and a rake left with two arms is a fork. A stroke is derived again
- * from the nested members still visible, as the generator derives it (strokeOf).
- * A junction that replaces another stands for the same visible children. While
- * the inner one nests a visible child in a sibling, it stays as it is, dashed:
- * nesting is about the arms drawn, which the outer grouping does not settle.
+ * that arm, and a rake left with two arms is a fork. Its stroke follows its
+ * evidence, as the generator derives it (strokeOf); it keeps the nested members
+ * still visible. A junction that replaces another stands for the same visible
+ * children. While the inner one nests a visible child in a sibling, it stays as
+ * it is: nesting is about the arms drawn, which the outer grouping does not settle.
  * Otherwise the displayed grouping is implied by either: it is solid when either
  * is, and takes the verdict of the solid one (the inner one when both agree).
  */
@@ -278,7 +278,7 @@ function prunedJunction(junction: Junction, visible: ReadonlySet<string>): Drawn
   });
   if (!arms.length) return null;
   const nestedMembers = junction.nestedMembers.filter((id) => visible.has(id));
-  const stroke = strokeOf(junction.status, nestedMembers, junction.evidence);
+  const stroke = strokeOf(junction.status, junction.evidence);
   if (arms.length > 1) {
     return { id: junction.id, arms, status: junction.status, stroke, shape: shapeOf(arms.length), nestedMembers };
   }
@@ -328,7 +328,7 @@ function classifyFork(
           nestedMembers: []
         };
   // A named parent's root is the parent, whatever junction pruning left there. It
-  // keeps that junction's visible nested members, so a nesting still dashes it.
+  // keeps that junction's stroke and visible nested members.
   if (root.id !== 'root' && parent.kind !== 'branch') root = { ...root, id: 'root', status: 'given' };
   return { root, coverage: support.coverage[parent.id]?.status ?? null };
 }

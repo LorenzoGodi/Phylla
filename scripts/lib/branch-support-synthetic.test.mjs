@@ -20,7 +20,7 @@ import {
 import { canonicalJson, seedTopologyHash } from './canonical-json.mjs';
 import { indexTree, parseNewick } from './newick.mjs';
 import { createClient, createRecorder } from './opentree-client.mjs';
-import { restrict } from './split-analysis.mjs';
+import { junctionId, restrict } from './split-analysis.mjs';
 import { runPipeline } from './stages.mjs';
 import { disableNetwork } from './test-support.mjs';
 
@@ -36,7 +36,8 @@ afterAll(() => {
 //         ├─ Pales ─ Paaceae, Pbaceae, Pcaceae  ((Pa, Pb) only in the taxonomy: taxonomy_only)
 //         ├─ Qales ─ Qaaceae, Qbaceae, Qcaceae  ((Qa, Qb) in a tree without Qc: no_direct_support)
 //         └─ Sales ─ Saaceae … Sdaceae          ((Sa, Sb) supported by a tree that never samples Sd)
-// Seconda ┬─ Tales ─ Taaceae, Tbaceae, Tcaceae  ((Ta, Tb) conflicts with a tree whose file is gone: contested)
+// Seconda ┬─ Tales ─ Taaceae, Tbaceae, Tcaceae  ((Ta, Tb) conflicts with a tree whose file is gone: contested 0
+//         │                                     against 1, rejected, dissolved into a rake of Tales)
 //         ├─ Vales ─ Vaaceae, Vbaceae, Vcaceae  (the synth puts Vc outside Vales: outside_parent)
 //         └─ Wales ─ Waaceae, Wbaceae           (induced_subtree rejects Wb: not_in_induced_tree)
 // Terza ──┬─ Xgruppo ─ Xaaceae, Xbaceae, Xcaceae  ((Xa, Xb), but the synth puts Yales beside Xa: contradicted)
@@ -361,7 +362,8 @@ describe('mondo sintetico dal vivo', () => {
     expect(pair).toMatchObject({ leafIds: ['s1', 's2'], status: 'no_direct_support', stroke: 'dashed' });
     expect(pair.evidence).toMatchObject({ supportingTrees: ['ot_2@tree1'], unsampledUnits: ['s4'] });
     expect(outer).toMatchObject({ leafIds: ['s1', 's2', 's3'], status: 'no_direct_support', stroke: 'dashed' });
-    expect(runtime.studies.ot_2).toMatchObject({ shortLabel: 'Rossi et al. 2020' });
+    // One author: no "et al." (shortLabelOf).
+    expect(runtime.studies.ot_2).toMatchObject({ shortLabel: 'Rossi 2020' });
   });
 
   it('clade irrisolto nel sintetico e clade non verificabile: radici tratteggiate senza evidenze', () => {
@@ -382,8 +384,8 @@ describe('mondo sintetico dal vivo', () => {
   it('la radice nominata resta un pettine continuo: il sintetico non ordina i cinque figli', () => {
     expect(renderPlan(runtime.parents.r, result.tree)).toBe('Radice = {#b1°, #b2, Pales, Qales, Sales}[given]');
     expect(runtime.parents.r.root).toMatchObject({ stroke: 'solid', shape: 'rake', unresolvedMembers: ['b1'] });
+    // (Ta, Tb), the only contested grouping, is rejected and dissolved.
     expect(runtime.counts.innerJunctionStatuses).toEqual({
-      contested: 1,
       contradicted: 1,
       no_direct_support: 3,
       taxonomy_only: 3,
@@ -415,13 +417,31 @@ describe('mondo sintetico dal vivo', () => {
   });
 
   it('un albero in conflitto il cui file non c’è più contesta il raggruppamento (S10–S11)', () => {
-    const [junction] = inner(audit.parents.t);
-    expect(junction).toMatchObject({ leafIds: ['t1', 't2'], status: 'contested', stroke: 'dashed' });
-    expect(junction.evidence.contestingTrees).toEqual([
+    // Contested by that tree alone, with no supporting study: the studies reject (Ta, Tb), which dissolves into a rake
+    // of Tales; the audit keeps its evidence where it dissolved.
+    expect(inner(audit.parents.t)).toEqual([]);
+    const [dissolved] = audit.parents.t.root.dissolved;
+    expect(dissolved).toMatchObject({ arms: [['t1'], ['t2']], status: 'contested' });
+    expect(dissolved.evidence.contestingTrees).toEqual([
       { tree: 'ot_3@tree1', witness: null, inside: [], excluded: [], tier2: 'unavailable' }
     ]);
     expect(result.sourceTrees.get('ot_3@tree1')).toMatchObject({ unavailable: true });
-    expect(runtime.studies.ot_3).toMatchObject({ shortLabel: 'Rossi et al. 2020' });
+    expect(runtime.studies.ot_3).toMatchObject({ shortLabel: 'Rossi 2020' });
+  });
+
+  it('un raggruppamento respinto dagli studi si scioglie nel pettine sopra, che lo nomina (R1)', () => {
+    expect(renderPlan(runtime.parents.t, result.tree)).toBe('Tales = {Taaceae, Tbaceae, Tcaceae}[given]');
+    expect(runtime.parents.t.root).toMatchObject({
+      status: 'given',
+      stroke: 'solid',
+      shape: 'rake',
+      dissolved: [
+        { id: junctionId(['t1', 't2']), arms: [['t1'], ['t2']], supportingStudies: [], contestingStudies: ['ot_3'] }
+      ]
+    });
+    expect(runtime.counts.junctions).toMatchObject({ dissolved: 1 });
+    // Its study stays cited.
+    expect(Object.keys(runtime.studies)).toContain('ot_3');
   });
 
   it('un albero citato ma assente (404) non passa in silenzio: avviso e voce in audit.warnings', async () => {

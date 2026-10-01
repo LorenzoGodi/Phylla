@@ -317,10 +317,11 @@ test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco e
     };
   };
   const swatch = await dashedKey.locator('line').evaluate(strokeOf);
-  // Near, with nothing selected, so the branches show their own colour.
+  // Near a dashed fork (Poales with Commelinales and Zingiberales, contested by four
+  // studies against three), with nothing selected, so the branches show their own colour.
   await openSearch(page);
-  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Pinopsida');
-  await page.getByRole('button', { name: /^Pinopsida classe/ }).click();
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Poales');
+  await page.getByRole('button', { name: /^Poales ordine/ }).click();
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
@@ -990,6 +991,20 @@ test('ogni giunzione disegnata segue il piano verificato su Open Tree', async ({
   const crassula = junctions.find((junction) => junction.parent === 'legacy-0164' && junction.junction === 'root')!;
   expect(crassula.shape).toBe('rake');
   expect(crassula.arms.map((arm) => arm.rounded).sort()).toEqual([false, false, true]);
+
+  // The groupings the studies reject are not drawn: their arms hang from the rake
+  // above, the mesangiosperm backbone's four, the core lamiid orders' five, and
+  // the core campanulids', a dashed rake (Open Tree contradicts #0357).
+  const drawn = (parent: string, junction = 'root') =>
+    junctions.find((item) => item.parent === parent && item.junction === junction)!;
+  const summary = ({ shape, stroke, arms }: (typeof junctions)[number]) => ({ shape, stroke, arms: arms.length });
+  expect(summary(drawn('legacy-0039'))).toEqual({ shape: 'rake', stroke: 'solid', arms: 4 });
+  expect(summary(drawn('legacy-0314', 'jcd9253d9'))).toEqual({ shape: 'rake', stroke: 'solid', arms: 5 });
+  expect(summary(drawn('legacy-0357'))).toEqual({ shape: 'rake', stroke: 'dashed', arms: 5 });
+  // A child Open Tree nests in a sibling leaves the fork as its evidence draws it:
+  // the euasterids (ten studies, none against) and (Pinopsida, Gnetopsida) are solid.
+  expect(summary(drawn('legacy-0313'))).toEqual({ shape: 'fork', stroke: 'solid', arms: 2 });
+  expect(summary(drawn('legacy-0007', 'ja5be5cd7'))).toEqual({ shape: 'fork', stroke: 'solid', arms: 2 });
 });
 
 /**

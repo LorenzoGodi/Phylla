@@ -58,8 +58,8 @@ export function CladogramEdge({ id, sourceX, sourceY, targetX, targetY, data }: 
   const path = cladogramEdgePath(...ends);
   // Colour, width and caps come from CSS classes (canvas.css), so selection can
   // restyle them. The dash stays inline, fitted to this arm's length: fine for a
-  // fork, but not for a rake, whose arms share a bar (no rake is dashed; see
-  // branchSupport.test.ts).
+  // fork, but not for a rake, whose arms share a bar and overlap out of phase
+  // there (a dashed rake exists since rejected groupings dissolve).
   const style = data?.dashed ? { strokeDasharray: branchDasharray(cladogramEdgeLength(...ends)) } : undefined;
 
   // Branches are inert drawing (see TreeCanvas): no hit area, and nothing to

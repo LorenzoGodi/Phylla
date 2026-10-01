@@ -171,6 +171,24 @@ altre rosidi, Bruniales accanto ad Asterales e alle altre campanulidi, Pinales
 accanto a Gnetales e alle altre conifere). I taxa sono i nodi nominati più alti
 del figlio le cui ancore attraversano tutte.
 
+L'incertezza sta nella collocazione di quei taxa, non nella divisione: la
+biforcazione che contiene il figlio annidato prende il tratto che le danno le
+sue evidenze (decisione del 1° ottobre 2026), e il file elenca in
+`uncertainPlacements`, per ogni taxon che attraversa, il piano e lo snodo dove
+è annidato il figlio del piano che lo contiene, se il taxon si raggruppa con i
+fratelli di quel figlio (`with`) o sta fuori (`outside`), il figlio e i
+fratelli. La tela tratteggia il ramo entrante di quel
+taxon, che può stare nel piano di un altro genitore o essere il ramo di un
+figlio unico. Con opentree16.1 le biforcazioni che il solo annidamento
+tratteggiava tornano continue: sono 13, fra cui le euasteridi (10 studi, nessuno
+contro), (Pinopsida, Gnetopsida), le eudicotiledoni centrali, le superrosidi e
+#0174 (fabidi e malvidi, 8 contro 3). Sono invece incerti i rami di 21 taxa, fra
+cui Metteniusales, Garryales e Aquifoliales (che il sintetico mette con l'altro
+gruppo delle euasteridi), Pinales (fuori da Gnetopsida e dalle altre conifere),
+Dilleniales (con Gunnerales) e Vitales (fuori da Saxifragales e dalle altre
+rosidi). Un figlio annidato che non nomina taxa che attraversano rende incerto
+il proprio ramo (con opentree16.1 non succede).
+
 Ogni raggruppamento viene poi riverificato, a livello dei figli locali, sugli
 alberi sorgente esatti usati dalla sintesi (quelli che Open Tree indica a
 sostegno o in conflitto sui nodi del sintetico). In ciascun albero una punta
@@ -197,13 +215,12 @@ alla lettera le annotazioni di Open Tree, che segnano `ot_2089` in conflitto
 con 43 delle 44 affermazioni che tocca, dieci raggruppamenti oggi continui e
 senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
 
-- **Biforcazione continua**: nessun figlio è annidato in un fratello nel
-  sintetico e il raggruppamento è sostenuto da almeno uno studio: o nessuno
-  studio lo contraddice e quelli che lo sostengono campionano insieme tutti i
-  figli collocati (`supported`), o qualcuno lo contraddice ma gli studi a
-  favore sono di più e campionano anch'essi tutti i figli (`contested` a
-  maggioranza). La radice di un taxon
-  nominato è data per assunta e segue la stessa regola sull'annidamento.
+- **Biforcazione continua**: il raggruppamento è sostenuto da almeno uno
+  studio: o nessuno studio lo contraddice e quelli che lo sostengono campionano
+  insieme tutti i figli collocati (`supported`), o qualcuno lo contraddice ma
+  gli studi a favore sono di più e campionano anch'essi tutti i figli
+  (`contested` a maggioranza). La radice di un taxon nominato è data per
+  assunta. Un figlio annidato in un fratello non cambia il tratto (vedi sopra).
   Uno studio con alberi da entrambe le parti (Zuntini et al. 2024, `ot_2304`,
   i cui alberi di geni non concordano, in sei raggruppamenti; Cai et al. 2024,
   `ot_2372`, in uno) non conta né a favore né contro: esce da entrambi gli
@@ -212,9 +229,8 @@ senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
 - **Biforcazione tratteggiata**: il raggruppamento è incerto, perché gli studi
   che lo contraddicono sono almeno quanti quelli che lo sostengono, lo sostiene
   solo la tassonomia, nessuno studio lo mette alla prova o nessuno che lo
-  sostiene campiona uno dei figli, è un raggruppamento locale che il sintetico
-  non conferma, oppure un figlio non è monofiletico rispetto a un fratello nel
-  sintetico (annidato in esso, segnato `^`).
+  sostiene campiona uno dei figli, oppure è un raggruppamento locale che il
+  sintetico non conferma.
 - **Rastrello**: l'ordine di divergenza non è noto (il sintetico lascia i figli
   irrisolti o un figlio non è collocabile); tutti i rami partono dalla stessa
   barra e nessun annidamento viene inventato. Un figlio non collocabile
@@ -223,32 +239,58 @@ senza studi contrari diventerebbero contestati, ma nessuno tratteggiato.
   collocabile nell'albero di Open Tree. Un figlio irrisolto (`°`) ha i suoi
   membri sparsi in una politomia del sintetico insieme a un fratello (Crassula
   accanto a Kalanchoe dentro Crassulaceae): non inventa un ordine e non
-  tratteggia, e l'Inspector dice che i loro membri sono mescolati.
+  tratteggia, e l'Inspector dice che Open Tree non ne risolve l'ordine. Un
+  raggruppamento che gli studi respingono non viene disegnato (decisione del 1°
+  ottobre 2026): uno snodo interno di un piano `contested` senza studi a favore,
+  o con almeno il doppio di studi contro che a favore (contati dopo aver tolto
+  quelli con risultati in entrambi i sensi), si scioglie e i suoi bracci
+  passano allo snodo sopra, che da tre bracci in su è un rastrello; si ripete
+  finché ne resta qualcuno, perché un raggruppamento sciolto può contenerne
+  altri respinti. Una radice, un taxon nominato o un clade anonimo del poster
+  non si sciolgono mai, soltanto gli snodi di un piano. Lo snodo che riceve i
+  bracci registra in `dissolved` i raggruppamenti sciolti, dal più esterno: l'id
+  che avevano, i figli di ciascun braccio e gli studi a favore, contro e in
+  entrambi i sensi, così l'Inspector può dire che gli studi respingono, per
+  esempio, Boraginales con Gentianales (1 contro 7) e che l'ordine di quei rami
+  non è noto.
 
 La soglia è la maggioranza degli studi distinti (più alberi dello stesso studio
 contano una volta): se bastasse un solo studio contrario, relazioni da manuale
 risulterebbero incerte per un dissenso isolato contro molti studi concordi (le
 Amborellales prime fra le angiosperme, `pg_1242` contro 8 studi; le
 Orchidaceae prime fra le Asparagales, `ot_1624` contro 7; le due coppie delle
-Ericales, `ot_311` contro 4). Con opentree16.1 restano così continue 10
+Ericales, `ot_311` contro 4). Con opentree16.1 restano così continue 13
 biforcazioni contestate, da 9 contro 2 a 5 contro 3 (e #0074, 8 contro
-nessuno una volta tolto Zuntini et al. 2024); restano tratteggiate quelle a
-parità o in minoranza (Garryales accanto alle lamiidi, 1 contro 1), le tre con
-un figlio annidato anche se a maggioranza (#0078, #0150 e #0174) e Icacinales
-accanto alle lamiidi principali (4 contro 1, ma soltanto Zuntini et al. 2024,
-da entrambe le parti, campiona Icacinales e Metteniusales; APG IV lascia aperto
-l'ordine fra Icacinales, Metteniusales e Garryales). Delle 113 biforcazioni ne
-restano tratteggiate 41 (erano 51 senza la soglia, 38 prima della revisione
-botanica, che ha aggiunto Icacinales, #0177 e #0255); i due rastrelli sono
-continui. Stato ed evidenze restano quelli verificati: la soglia decide
-soltanto il tratto.
+nessuno una volta tolto Zuntini et al. 2024), comprese #0078, #0150 e #0174,
+che prima tratteggiava soltanto un figlio annidato; resta tratteggiata, fra le
+contestate, Icacinales accanto alle lamiidi principali (4 contro 1, ma soltanto
+Zuntini et al. 2024, da entrambe le parti, campiona Icacinales e
+Metteniusales; APG IV lascia aperto l'ordine fra Icacinales, Metteniusales e
+Garryales), oltre a #0119 (Poales con Commelinales e Zingiberales, 3 contro 4).
 
-Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato, dai
-figli annidati e, per un raggruppamento contestato, dal conto degli studi;
-`shape` soltanto dal numero di bracci (rastrello da tre in su), quindi un
-rastrello può essere tratteggiato se il suo stato non è continuo. La tela però
-non sa ancora tratteggiare un rastrello, i cui bracci condividono la barra: un
-test fallisce se una rigenerazione ne produce uno.
+I raggruppamenti che gli studi respingono e che si sciolgono sono 10, in
+cinque rastrelli: la spina dorsale delle mesangiosperme (Ceratophyllales con
+Chloranthales, magnoliidi e monocotiledoni, 0 contro 6; le monocotiledoni con
+Chloranthales e magnoliidi, 1 contro 7), che diventa un rastrello di
+(Chloranthales, magnoliidi), monocotiledoni, Ceratophyllales ed eudicotiledoni;
+superrosidi con superasteridi (1 contro 5) sotto le Pentapetalae, accanto a
+Dilleniales; Laburnum con Dalbergieae (1 contro 3) sotto le Faboideae, accanto
+a Fabeae; i tre raggruppamenti degli ordini principali delle lamiidi
+(Boraginales con Gentianales, 1 contro 7; Vahliales con Solanales, 0 contro 3;
+le due coppie insieme, 1 contro 7), che pendono con Lamiales da un rastrello
+sostenuto da 6 studi; e i tre delle campanulidi principali sotto #0357
+(Escalloniales con Paracryphiales, poi Dipsacales, poi Apiales, ciascuno 1
+contro 4). Restano 105 snodi: 87 continui e 18 tratteggiati, con 7 rastrelli
+(Crassula, Rubus e i cinque nuovi). Stato ed evidenze restano quelli
+verificati: la soglia decide soltanto il tratto, e i raggruppamenti sciolti
+conservano i loro studi in `dissolved` (e tutte le evidenze nell'audit).
+
+Tratto e forma sono indipendenti: `stroke` dipende soltanto dallo stato e, per
+un raggruppamento contestato, dal conto degli studi; `shape` soltanto dal numero
+di bracci (rastrello da tre in su), quindi un rastrello può essere
+tratteggiato se il suo stato non è continuo. Con opentree16.1 lo è uno solo:
+#0357, il clade delle campanulidi principali con Bruniales, che Open Tree
+contraddice e i cui cinque ordini pendono dalla stessa barra.
 
 ### Copertura dei figli
 
@@ -310,10 +352,17 @@ Il seed segue APG IV, OTT a volte no: una piccola tabella della politica
 (`POLICY.coverage.apgSunk`) elenca le famiglie di OTT che APG IV (2016) include
 in un'altra, limitata a quelle che in questa release contano davvero:
 Hyacinthaceae e Laxmanniaceae nelle Asparagaceae (Scilloideae e
-Lomandroideae), Chenopodiaceae nelle Amaranthaceae, Leeaceae nelle Vitaceae.
+Lomandroideae), Chenopodiaceae nelle Amaranthaceae, Leeaceae nelle Vitaceae
+(Leeoideae).
 Una famiglia inclusa non è un figlio a sé del suo genitore (`apg_sunk` fra gli
 esclusi dell'audit) e un figlio locale che vi cade conta per la famiglia che la
-include. Le altre che APG IV include (Agavaceae, Ruscaceae, Themidaceae,
+include. Nella famiglia che la include, invece, conta fra i figli con il nome
+che ha in APG IV: le Asparagaceae hanno così le sette sottofamiglie di APG IV
+(Scilloideae compresa; Laxmanniaceae sono le Lomandroideae che OTT già elenca,
+quindi non si contano due volte) e le Vitaceae le Leeoideae accanto alle tribù
+di OTT. Per le Chenopodiaceae la tabella non dà un nome: contano le loro
+sottofamiglie in OTT, ma il poster non ha le Amaranthaceae e in questa release
+non succede. Le altre che APG IV include (Agavaceae, Ruscaceae, Themidaceae,
 Hemerocallidaceae, Aceraceae, Hippocastanaceae, Myrsinaceae, Turneraceae…) sono
 già escluse, vuote in OTT o nel sintetico. Un figlio OTT che il poster disegna
 altrove, fuori dal genitore, non manca e non conta (`shown_elsewhere`): le
@@ -321,6 +370,25 @@ Monstereae di OTT contengono il genere Spathiphyllum, che il poster tiene nelle
 Spathiphylleae. Deve trattarsi proprio di quel figlio: Zamioculcas, che OTT
 mette nelle Caladieae, non toglie le Caladieae dai mancanti delle Aroideae,
 perché Caladium e i suoi parenti nel poster non ci sono.
+
+Ogni figlio locale conta per un solo figlio OTT: quello in cui cade il suo
+taxon, se c'è; i suoi membri decidono soltanto quando il suo taxon non cade in
+nessun figlio che conta (un contenitore di OTT, come Pinopsida). Un figlio OTT
+che contiene soltanto membri del poster di figli già contati altrove è un
+sinonimo di OTT, non un gruppo che manca: non conta e non manca
+(`held_by_child_counted_elsewhere` fra gli esclusi, `sunkIntoCounted`
+nell'audit). Così le Fabeae mostrano 1 dei 4 generi (Lathyrus), non 2 di 5,
+benché OTT metta Lathyrus oleraceus in Pisum; e le Philodendroideae di OTT, che
+contengono le Philodendreae che il poster tiene nelle Aroideae, non sono una
+sottofamiglia delle Araceae che manca (Cusimano et al. 2011 le mettono nelle
+Aroideae). Quando invece due o più figli locali contano per lo stesso figlio
+OTT, OTT riunisce gruppi che il poster tiene distinti: il conto e i mancanti
+seguono i suoi ranghi, non le schede. Il record nomina i figli riuniti
+(`mergedChildIds`) e l'app non mostra né il rapporto né i mancanti, ma
+comincia dal disaccordo. È il caso delle Araceae: OTT 3.7 non conosce né le
+Zamioculcadoideae né le Monsteroideae, mette Zamioculcas nelle sue Aroideae
+(che contano anche per le Aroideae del poster) e Monstera nelle Pothoideae,
+così le tre sottofamiglie del poster contano per due delle otto di OTT.
 
 Ogni voce di `coverage` ha uno di quattro stati:
 
@@ -346,7 +414,8 @@ Con i numeri vengono il rango prevalente dei figli OTT (`childRank`) e, se sono
 misti, il conto per rango (`ranks`, da mostrare nell'Inspector: le Rosoideae
 contano 3 tribù e 3 generi), fino a cinque figli mancanti (`missingExamples`:
 prima i taxa sopra la specie, i più grandi per punte nel sintetico, poi le
-specie, prima quelle note anche fuori dalle liste di nomi) e i figli locali che
+specie, prima quelle note anche fuori dalle liste di nomi; l'elenco è completo
+quando `total` − `represented` è al più 5) e i figli locali che
 OTT colloca fuori dal nodo (`outsideChildIds`: Lathyrus oleraceus, che per OTT è
 Pisum sativum, con il taxon OTT in cui li colloca, `outsideIn`: Pisum) o solo
 fra figli che non contano (`excludedChildIds`: Fragaria × ananassa, un
@@ -372,13 +441,18 @@ com'è e non entra nel file.
 Il file di runtime porta soltanto ciò che l'app legge (circa 100 KB, un record
 per riga): per ogni nodo con più figli i bracci con stato, tratto, forma,
 figli annidati, irrisolti o non collocabili, i taxa che legano un figlio
-annidato ai fratelli (`nestedVia`) e gli studi distinti a favore e contro (più
+annidato ai fratelli (`nestedVia`), i raggruppamenti respinti che lo snodo ha
+assorbito (`dissolved`) e gli studi distinti a favore e contro (più
 `unsampledUnits`, che la regola del tratto legge, e `mixedStudies`, gli studi
-con risultati in entrambi i sensi), e l'integrità di ogni figlio; la copertura,
-con `outsideIn`, `countsReliable` e `representedElsewhere`; per ogni clade
-anonimo lo stato e, se il sintetico lo contraddice, il raggruppamento che
-propone o i taxa esterni che vi mette dentro (`mixedWith`); per ogni studio
-citato etichetta, anno, DOI e link. Tutto il resto sta nell'audit
+con risultati in entrambi i sensi), e l'integrità di ogni figlio; per ogni
+taxon che attraversa un annidamento la sua collocazione incerta
+(`uncertainPlacements`); la copertura, con `outsideIn`, `countsReliable`,
+`representedElsewhere` e `mergedChildIds`; per ogni clade anonimo lo stato e, se
+il sintetico lo contraddice, il raggruppamento che propone o i taxa esterni che
+vi mette dentro (`mixedWith`); per ogni studio citato etichetta, anno, DOI e
+link. L'etichetta nomina il primo autore per cognome, i due autori se sono due
+(«Tank & Donoghue 2010») e il primo seguito da «et al.» se sono di più. Tutto il
+resto sta nell'audit
 `data/opentree/branch-support.audit.json`: alberi sorgente e testimoni, nodi del
 sintetico, ancore, nuclei e famiglie tipo (`children[*].anchoring` conta le
 foglie locali di un figlio che hanno un'ancora), conteggi degli alberi

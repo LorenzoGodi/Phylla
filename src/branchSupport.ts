@@ -44,6 +44,12 @@ export interface Junction {
    */
   mixedWith?: string[];
   /**
+   * The inner groupings the studies reject (contested with no supporting study, or contesting at least twice the
+   * supporting ones), not drawn: their arms joined this junction, which claims no order among them (a rake).
+   * Outermost first.
+   */
+  dissolved?: Dissolved[];
+  /**
    * Distinct studies (keys of `studies`); absent at the root of a named parent. A study with results both ways is in
    * neither list but in `mixedStudies` (only when there is one), and counts on neither side.
    */
@@ -53,6 +59,33 @@ export interface Junction {
     unsampledUnits: string[];
     mixedStudies?: string[];
   };
+}
+
+/** A grouping the studies reject (`isRejected` in scripts/lib/policy.mjs), dissolved into the junction above. */
+export interface Dissolved {
+  /** The junction id it had: `j` + 8 hex digits of the hash of its children. */
+  id: string;
+  /** The children of each of its arms, in local order (two arms or more). */
+  arms: string[][];
+  supportingStudies: string[];
+  contestingStudies: string[];
+  /** Only when there is one: studies with results both ways, counted on neither side. */
+  mixedStudies?: string[];
+}
+
+/**
+ * A poster taxon whose placement Open Tree disagrees with: a member of it, or the taxon itself, is nested in a sibling
+ * of `member` at junction `junctionRef` of `parentId`'s plan (`nestedVia`). Its incoming arm is dashed, not that fork.
+ * `with`: the taxon groups with `siblings` (Metteniusales with the campanulids); `outside`: it sits outside them and the
+ * rest of `member` (Vitales beside Saxifragales and the other rosids). A nested member that names no such taxon is
+ * itself the taxon, `with`.
+ */
+export interface UncertainPlacement {
+  parentId: string;
+  junctionRef: string;
+  kind: 'with' | 'outside';
+  member: string;
+  siblings: string[];
 }
 
 /**
@@ -109,7 +142,7 @@ export interface Coverage {
   childRank?: string;
   /** Units per OTT rank, only when mixed. */
   ranks?: Record<string, number>;
-  /** Up to 5 units not represented, largest first. */
+  /** Up to 5 units not represented, largest first: every one when `total − represented` ≤ 5, else a selection. */
   missingExamples?: string[];
   /** Local children OTT places outside the parent. */
   outsideChildIds?: string[];
@@ -123,6 +156,11 @@ export interface Coverage {
   countsReliable?: false;
   /** Nothing represented because OTT files the poster's children elsewhere: lead with that, not with "0 of N". */
   representedElsewhere?: true;
+  /**
+   * By OTT unit, the local children (two or more) it lumps together (Aroideae: the poster's Aroideae and
+   * Zamioculcadoideae): the ratio and the missing units are OTT's, not the cards', so lead with that and show neither.
+   */
+  mergedChildIds?: Record<string, string[]>;
 }
 
 export interface CladeVerdict {
@@ -153,7 +191,8 @@ export interface BranchSupportFile {
   counts: {
     parents: number;
     clades: number;
-    junctions: { total: number; solid: number; dashed: number; rakes: number };
+    /** `dissolved`: rejected groupings whose arms joined the junction above (not among `total`). */
+    junctions: { total: number; solid: number; dashed: number; rakes: number; dissolved: number };
     innerJunctionStatuses: Partial<Record<JunctionStatus, number>>;
     cladeStatuses: Partial<Record<JunctionStatus, number>>;
     children: Record<ChildIntegrity, number>;
@@ -161,6 +200,8 @@ export interface BranchSupportFile {
   };
   /** One per parent with two or more children. */
   parents: Record<string, ParentPlan>;
+  /** By poster taxon: why Open Tree places it elsewhere, from every plan's `nestedVia`. */
+  uncertainPlacements: Record<string, UncertainPlacement[]>;
   coverage: Record<string, Coverage>;
   clades: Record<string, CladeVerdict>;
   studies: Record<string, StudyRef>;
@@ -174,19 +215,14 @@ export type BranchSupport = Pick<BranchSupportFile, 'parents' | 'coverage'>;
 export const BRANCH_SUPPORT = branchSupportJson as BranchSupportFile;
 
 /**
- * Stroke of a junction, as `strokeOf` in scripts/lib/policy.mjs decides it: dashed when the grouping is uncertain.
- * That is when a child is nested in a sibling, when the status is anything but given, supported or contested, or
- * when the distinct studies that contest the grouping are at least as many as those that support it (and a
- * contested grouping stays dashed while its supporters leave a placed child unsampled). A study with results both
- * ways is in neither list, so it counts on neither side. The canvas calls it with the nested members a view still
- * shows, so hiding them can make a junction solid.
+ * Stroke of a junction, as `strokeOf` in scripts/lib/policy.mjs decides it: dashed when the grouping is uncertain on
+ * the evidence. That is when the status is anything but given, supported or contested, or when the distinct studies
+ * that contest the grouping are at least as many as those that support it (and a contested grouping stays dashed while
+ * its supporters leave a placed child unsampled). A study with results both ways is in neither list, so it counts on
+ * neither side. A child nested in a sibling does not dash the fork: the incoming arm of each poster taxon that crosses
+ * is uncertain instead (`uncertainPlacements`).
  */
-export function strokeOf(
-  status: JunctionStatus,
-  nestedMembers: readonly string[],
-  evidence?: Junction['evidence']
-): Junction['stroke'] {
-  if (nestedMembers.length) return 'dashed';
+export function strokeOf(status: JunctionStatus, evidence?: Junction['evidence']): Junction['stroke'] {
   if (status === 'given' || status === 'supported') return 'solid';
   if (status !== 'contested') return 'dashed';
   if (evidence?.unsampledUnits.length) return 'dashed';

@@ -373,6 +373,103 @@ describe('copertura di un genitore', () => {
     expect(alone.detail.excluded).toEqual({ apg_sunk: 1, extinct: 1 });
   });
 
+  it('una famiglia inclusa da APG IV conta fra i figli di quella che la include, col nome di APG IV', () => {
+    // Genus is Asparagaceae here, with Hyacinthaceae beside it in OTT (under Superclado): APG IV's Scilloideae.
+    const scilloideae = withTaxa(
+      {
+        20: { name: 'Asparagaceae', rank: 'family', parent: 2 },
+        25: { name: 'Hyacinthaceae', rank: 'family', parent: 2 },
+        26: { name: 'Hyacinthus', rank: 'genus', parent: 25 }
+      },
+      () =>
+        measure('genus', { ott: (id) => (id === 'sb' ? 26 : ottOf(id)), loaded: [10, 11, 12, 13, 14, 20, 21, 26, 30] })
+    );
+    // The siblings of Asparagaceae, then the state of the new unit, are asked for.
+    expect(scilloideae.rounds).toEqual([
+      { children: [2], synth: [] },
+      { children: [], synth: [25] }
+    ]);
+    // Genus b sits in Hyacinthaceae: it counts for Scilloideae.
+    expect(scilloideae.record).toMatchObject({
+      status: 'partial',
+      represented: 2,
+      total: 4,
+      childRank: 'species',
+      ranks: { species: 3, subfamily: 1 },
+      missingExamples: ['Genus c', 'Genus d']
+    });
+    expect(scilloideae.detail.children.sb.units).toEqual([{ ottId: 25, name: 'Scilloideae' }]);
+    // A unit of that name OTT already lists is the same unit (Laxmanniaceae is Lomandroideae).
+    const lomandroideae = withTaxa(
+      {
+        20: { name: 'Asparagaceae', rank: 'family', parent: 2 },
+        25: { name: 'Laxmanniaceae', rank: 'family', parent: 2 },
+        26: { name: 'Lomandra', rank: 'genus', parent: 25 },
+        27: { name: 'Lomandroideae', rank: 'subfamily', parent: 20 }
+      },
+      () =>
+        measure('genus', { ott: (id) => (id === 'sb' ? 26 : ottOf(id)), loaded: [10, 11, 12, 13, 14, 20, 21, 26, 30] })
+    );
+    expect(lomandroideae.record).toMatchObject({ represented: 2, total: 4, missingExamples: ['Genus c', 'Genus d'] });
+    expect(lomandroideae.detail.children.sb.units).toEqual([{ ottId: 27, name: 'Lomandroideae' }]);
+    // Without an APG IV name, the sunk family's own OTT children count (the subfamilies of Chenopodiaceae).
+    const chenopodiaceae = withTaxa(
+      {
+        20: { name: 'Amaranthaceae', rank: 'family', parent: 2 },
+        25: { name: 'Chenopodiaceae', rank: 'family', parent: 2 },
+        26: { name: 'Chenopodioideae', rank: 'subfamily', parent: 25 },
+        27: { name: 'Betoideae', rank: 'subfamily', parent: 25 },
+        28: { name: 'Chenopodium', rank: 'genus', parent: 26 }
+      },
+      () =>
+        measure('genus', { ott: (id) => (id === 'sb' ? 28 : ottOf(id)), loaded: [10, 11, 12, 13, 14, 20, 21, 28, 30] })
+    );
+    expect(chenopodiaceae.record).toMatchObject({ represented: 2, total: 5, ranks: { species: 3, subfamily: 2 } });
+    expect(chenopodiaceae.detail.children.sb.units).toEqual([{ ottId: 26, name: 'Chenopodioideae' }]);
+  });
+
+  it('un figlio locale conta per un solo figlio OTT: il suo, se il suo taxon vi cade', () => {
+    // Genus is OTT's Fame, but OTT files its species Genus a in Famf (as Lathyrus oleraceus is Pisum sativum).
+    const synonymy = withTaxa(
+      { 18: { name: 'Famf', rank: 'family', parent: 10 }, 21: { name: 'Genus a', rank: 'species', parent: 18 } },
+      () => measure('ordo', { ott: (id) => (id === 'genus' ? 16 : ottOf(id)) })
+    );
+    // Genus counts for Fame alone; Famf, which holds only a poster member of Genus, is neither counted nor missing.
+    expect(synonymy.record).toMatchObject({ status: 'complete', represented: 4, total: 4 });
+    expect(synonymy.detail.children.genus).toMatchObject({
+      units: [{ ottId: 16, name: 'Fame' }],
+      alsoHolding: [{ ottId: 18, name: 'Famf' }]
+    });
+    expect(synonymy.detail.excluded).toEqual({ extinct: 1, held_by_child_counted_elsewhere: 1 });
+    expect(synonymy.detail.sunkIntoCounted).toEqual([{ ottId: 18, name: 'Famf', localIds: ['sa'] }]);
+    // When the child's own taxon lies in no unit (an OTT container), its members decide, as for Pinopsida.
+    const container = withTaxa({ 21: { name: 'Genus a', rank: 'species', parent: 16 } }, () =>
+      measure('ordo', { ott: (id) => (id === 'genus' ? 17 : ottOf(id)) })
+    );
+    expect(container.record).toMatchObject({ status: 'complete', represented: 4, total: 4 });
+    expect(container.detail.children.genus.units).toEqual([{ ottId: 16, name: 'Fame' }]);
+  });
+
+  it('un figlio OTT che conta due figli locali li riunisce: il record li nomina', () => {
+    // OTT files Famb inside Fama (as it files Zamioculcas in its Aroideae): Fama counts both poster children.
+    const nested = withTaxa({ 12: { name: 'Famb', rank: 'genus', parent: 11 } }, () => measure('ordo'));
+    expect(nested.record).toMatchObject({
+      status: 'partial',
+      represented: 2,
+      total: 3,
+      missingExamples: ['Fame'],
+      mergedChildIds: { Fama: ['fama', 'famb'] }
+    });
+    // A child without a taxon of its own reaches the unit through its members (Famc and Famd, in Fama here).
+    const members = withTaxa(
+      { 13: { name: 'Famc', rank: 'genus', parent: 11 }, 14: { name: 'Famd', rank: 'genus', parent: 11 } },
+      () => measure('ordo')
+    );
+    expect(members.record.mergedChildIds).toEqual({ Fama: ['fama', 'x'] });
+    // Each child in a unit of its own: nothing lumped.
+    expect(measure('ordo').record.mergedChildIds).toBeUndefined();
+  });
+
   it('un figlio OTT che il poster disegna fuori dal genitore non manca, né conta', () => {
     // Altro, outside Ordo in the poster, is OTT's Fame (as Spathiphyllum is a genus of OTT's Monstereae).
     const elsewhere = measure('ordo', { ott: (id) => (id === 'altro' ? 16 : ottOf(id)) });

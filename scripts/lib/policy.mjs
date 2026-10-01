@@ -23,19 +23,25 @@ const COVERAGE_EXCLUDED_FLAGS = Object.freeze([
  * `coverage.mjs`). Only entries that occur among the counted units of ott3.7draft3 are kept; others APG IV also sinks
  * (Agavaceae, Ruscaceae, Themidaceae, Hemerocallidaceae, Aceraceae, Hippocastanaceae, Myrsinaceae…) are `barren` in
  * OTT, and Turneraceae is empty in the synthesis: they are already left out.
+ *
+ * `as` names what the sunk family is within the absorbing one, which counts it among its own units: the APG IV
+ * subfamily it became (a unit of that name OTT already lists, Lomandroideae, is the same unit), or, as `null`, the
+ * sunk family's own OTT children (its subfamilies). `null` is for Chenopodiaceae, whose seven subfamilies (Betoideae,
+ * Camphorosmoideae, Chenopodioideae, Corispermoideae, Salicornioideae, Salsoloideae, Suaedoideae; Hernández-Ledesma et
+ * al. 2015) join those of Amaranthaceae s.str.; the poster has no Amaranthaceae, so this release never counts them.
  */
 const APG_SUNK_FAMILIES = Object.freeze({
   // APG IV: Asparagaceae s.l., with Scilloideae (Hyacinthaceae) and Lomandroideae (Laxmanniaceae).
-  Hyacinthaceae: 'Asparagaceae',
-  Laxmanniaceae: 'Asparagaceae',
+  Hyacinthaceae: Object.freeze({ into: 'Asparagaceae', as: 'Scilloideae' }),
+  Laxmanniaceae: Object.freeze({ into: 'Asparagaceae', as: 'Lomandroideae' }),
   // APG IV: Amaranthaceae includes Chenopodiaceae.
-  Chenopodiaceae: 'Amaranthaceae',
-  // APG IV: Vitaceae includes Leea (Leeaceae).
-  Leeaceae: 'Vitaceae'
+  Chenopodiaceae: Object.freeze({ into: 'Amaranthaceae', as: null }),
+  // APG IV: Vitaceae includes Leea (Leeaceae), as subfamily Leeoideae beside Vitoideae.
+  Leeaceae: Object.freeze({ into: 'Vitaceae', as: 'Leeoideae' })
 });
 
 export const POLICY = Object.freeze({
-  id: 'unit-majority-5+coverage-3',
+  id: 'unit-majority-6+coverage-4',
   tnrs: { contextName: 'Land plants', synonymRanks: ['specie', 'sottospecie', 'cultivar'] },
   anchors: {
     includeInternalNamedNodes: true,
@@ -61,7 +67,11 @@ export const POLICY = Object.freeze({
     tier2: 'on'
   },
   stroke:
-    'solid iff nestedMembers=∅ and (status∈{given,supported} or (status=contested and unsampledUnits=∅ and |supportingStudies|>|contestingStudies|)); shape rake iff arms≥3',
+    'solid iff status∈{given,supported} or (status=contested and unsampledUnits=∅ and |supportingStudies|>|contestingStudies|); shape rake iff arms≥3',
+  // An inner grouping most studies reject is not drawn: its arms join the junction above (owner's decision of
+  // 2026-10-01). Counts after the mixed studies leave both lists; a root is never dissolved.
+  dissolve:
+    'inner junction with status=contested and (|supportingStudies|=0 or |contestingStudies|≥2×|supportingStudies|)',
   // A study with trees on both sides of a grouping counts on neither: it leaves both lists for `mixedStudies`, and
   // the supporting trees of a mixed study do not sample the units either.
   mixedStudies: 'neither-side',
@@ -70,6 +80,11 @@ export const POLICY = Object.freeze({
   outsideContext: 'mrca-holds-foreign-anchor⇒contradicted',
   // A nested member names the taxa that cross: its anchors outside its largest clade free of the siblings it holds.
   nestedVia: 'anchors-outside-the-largest-sibling-free-clade',
+  // Nesting dashes the incoming arm of each crossing poster taxon, not the fork (lead's correction of 2026-10-01); a
+  // nested member that names no crossing taxon has its own placement uncertain.
+  uncertainPlacements: 'nestedVia.with∪nestedVia.outside, else the member',
+  // Study labels: one author by surname, two joined by "&", more as the first one "et al.".
+  studyLabel: 'surname|surname-&-surname|surname-et-al. + year',
   coverage: {
     source: 'ott-taxon_info-children',
     members: 'mapped-named-nodes-of-the-child-subtree+type-family-of-barren-order',
@@ -88,6 +103,14 @@ export const POLICY = Object.freeze({
     nameListSources: ['gbif', 'irmng', 'worms'],
     hybridName: '×|(?:^|\\s)x\\s',
     apgSunk: APG_SUNK_FAMILIES,
+    // A local child counts for one unit: its own OTT taxon's when that lies in a unit, its members' otherwise (a
+    // container OTT does not count, as for Pinopsida). A unit holding only poster members of a child counted elsewhere
+    // is OTT's synonymy (Pisum, for Lathyrus oleraceus in Lathyrus): sunk into that child's unit, neither counted nor
+    // missing.
+    childUnit: 'own-taxon-unit-else-members; unit-holding-only-members-of-children-counted-elsewhere-is-sunk',
+    // A unit two or more local children count lumps groups the poster keeps apart (OTT's Aroideae holds the poster's
+    // Aroideae and Zamioculcadoideae): the record names them, and the app shows no ratio and no missing units.
+    lumpedChildren: 'unit-counted-by-≥2-children⇒mergedChildIds',
     shownElsewhere: 'a-unit-the-poster-draws-outside-the-parent-does-not-count',
     speciesCounts: 'unreliable',
     elsewhereOnly: 'represented=0-and-outsideChildIds≠∅',
@@ -99,7 +122,7 @@ export const POLICY = Object.freeze({
 });
 
 export const COVERAGE_FLAGS = POLICY.coverage.excludedFlags;
-/** OTT family → the APG IV family that absorbs it (`POLICY.coverage.apgSunk`). */
+/** OTT family → `{into, as}`: the APG IV family that absorbs it, and what it is there (`POLICY.coverage.apgSunk`). */
 export const APG_SUNK = new Map(Object.entries(POLICY.coverage.apgSunk));
 /** OTT's name-list sources: a taxon known only to them may be a fossil, a synonym or a misspelling (`coverage.mjs`). */
 export const NAME_LIST_SOURCES = new Set(POLICY.coverage.nameListSources);
@@ -109,7 +132,7 @@ export const SPECIES_LEVEL_RANKS = new Set(['species', 'subspecies', 'varietas',
 export const TIP_RANKS = new Set(POLICY.tnrs.synonymRanks);
 export const CORE_MAX_DEPTH = POLICY.anchors.coreMaxDepth;
 
-export const ALGORITHM_VERSION = 'phylla-branch-support-6';
+export const ALGORITHM_VERSION = 'phylla-branch-support-7';
 export const GENERATOR = 'scripts/review-branch-support.mjs';
 export const SCHEMA_VERSION = 2;
 export const FILE_KIND = 'phylla-branch-support';
@@ -123,16 +146,16 @@ export const studyUrl = (studyId) => `https://tree.opentreeoflife.org/curator/st
 export const TAXONOMY_KEY = /^ott\d/;
 
 /**
- * Stroke of a junction: dashed when the grouping is uncertain. That is when a child is nested in a sibling, when the
- * status is anything but given, supported or contested, or when the distinct studies that contest the grouping are at
- * least as many as those that support it. A contested grouping that most of its studies recover stays solid, so a
- * single dissenting study does not dash a textbook relationship, but only when its supporters sample every placed
- * child, as `supported` requires. `evidence` carries `supportingStudies`, `contestingStudies` and `unsampledUnits`
- * (the clade's evidence for the root of an anonymous clade); a study with results both ways is in neither list
- * (`mixedStudies`), so it counts on neither side.
+ * Stroke of a junction: dashed when the grouping is uncertain on the evidence. That is when the status is anything but
+ * given, supported or contested, or when the distinct studies that contest the grouping are at least as many as those
+ * that support it. A contested grouping that most of its studies recover stays solid, so a single dissenting study does
+ * not dash a textbook relationship, but only when its supporters sample every placed child, as `supported` requires.
+ * `evidence` carries `supportingStudies`, `contestingStudies` and `unsampledUnits` (the clade's evidence for the root of
+ * an anonymous clade); a study with results both ways is in neither list (`mixedStudies`), so it counts on neither
+ * side. A child nested in a sibling does not dash the fork: the incoming arm of each poster taxon that crosses is
+ * dashed instead (`uncertainPlacements`).
  */
-export function strokeOf(status, nestedMembers, evidence) {
-  if (nestedMembers.length) return 'dashed';
+export function strokeOf(status, evidence) {
   if (status === 'given' || status === 'supported') return 'solid';
   if (status !== 'contested') return 'dashed';
   const supporting = new Set(evidence?.supportingStudies ?? []).size;
@@ -141,3 +164,15 @@ export function strokeOf(status, nestedMembers, evidence) {
   return supporting > contesting ? 'solid' : 'dashed';
 }
 export const shapeOf = (armCount) => (armCount >= 3 ? 'rake' : 'fork');
+
+/**
+ * Whether the studies reject an inner grouping (`POLICY.dissolve`): contested with no supporting study, or with at
+ * least twice as many contesting as supporting ones. Such a grouping dissolves into the junction above, which then
+ * claims no order among the arms it receives.
+ */
+export function isRejected(status, evidence) {
+  if (status !== 'contested') return false;
+  const supporting = new Set(evidence?.supportingStudies ?? []).size;
+  const contesting = new Set(evidence?.contestingStudies ?? []).size;
+  return supporting === 0 || contesting >= 2 * supporting;
+}

@@ -193,11 +193,18 @@ describe('cladogramma planare', () => {
       else expect(junction.id).toBe(ref.parentId);
     }
 
-    // The gymnosperms' four classes: two supported pairs, the second uncertain
-    // (Open Tree nests Gnetopsida's relatives inside Pinopsida).
+    // The gymnosperms' four classes: two supported pairs. Open Tree puts Pinales
+    // outside Gnetopsida and the other conifers, which leaves the pair solid: the
+    // uncertainty is Pinales' placement (uncertainPlacements).
     expect(drawnNotation(visualTree, idOfName('Gimnosperme'))).toBe(
-      '((Cycadopsida, Ginkgoopsida), (Pinopsida, Gnetopsida)~)'
+      '((Cycadopsida, Ginkgoopsida), (Pinopsida, Gnetopsida))'
     );
+    // The groupings the studies reject are not drawn: their arms hang from the
+    // rake above (the mesangiosperm backbone, Faboideae, the core campanulids).
+    expect(drawnNotation(visualTree, idOfName('mesangiosperme'))).toBe(
+      '((Chloranthales, magnoliidi), monocotiledoni, Ceratophyllales, eudicotiledoni)'
+    );
+    expect(drawnNotation(visualTree, idOfName('Faboideae'))).toBe('(Fabeae, Laburnum, Dalbergieae)');
   });
 
   it('disegna come rastrelli i figli di Crassula e di Rubus, senza ordine di divergenza', () => {
@@ -265,10 +272,11 @@ describe('cladogramma planare', () => {
     const arms = visualTree.placements.filter((placement) => placement.parentId === trunk.childId);
     expect(arms.map((arm) => arm.visualStroke)).toEqual(['solid', 'solid']);
 
-    // (Pinopsida, Gnetopsida) is dashed: both its arms are, and the arm into it is not.
-    const pinopsida = visualTree.placements.find((placement) => placement.childId === idOfName('Pinopsida'))!;
-    const uncertain = nodeById.get(pinopsida.parentId)!;
-    expect(uncertain).toMatchObject({ visualStroke: 'dashed', visualStatus: 'supported' });
+    // (Poales, (Commelinales, Zingiberales)) is dashed, contested by four studies
+    // against three: both its arms are, and the arm into it is not.
+    const poales = visualTree.placements.find((placement) => placement.childId === idOfName('Poales'))!;
+    const uncertain = nodeById.get(poales.parentId)!;
+    expect(uncertain).toMatchObject({ visualStroke: 'dashed', visualStatus: 'contested' });
     expect(
       visualTree.placements.filter((placement) => placement.parentId === uncertain.id).map(isDashedBranch)
     ).toEqual([true, true]);
@@ -407,13 +415,13 @@ describe('cladogramma planare', () => {
       const view = visibleTree({ nodes: seed.nodes, placements: seed.placements, collapsedIds: [], rankFilter });
       return drawnNotation(buildVisualCladogram(view.nodes, view.placements, view), idOfName(name));
     };
-    // With the families only, Boraginales and Vahliales leave one arm each in
-    // their dashed pairs, and the dashed pair of pairs joins what is left.
-    expect(drawnIn('famiglia', 'euasteridi I (lamiidi)')).toBe('((Gentianales, Solanales)~, Lamiales)');
-    // (superrosidi, superasteridi) becomes Pentapetalae's own fork once
-    // Dilleniales is hidden: the given grouping of its children, still dashed,
-    // since Open Tree nests superasteridi inside superrosidi.
-    expect(drawnIn('clade', 'Pentapetalae')).toBe('(superrosidi, superasteridi)~');
+    // With the families only, the rake of the core lamiid orders keeps the three
+    // that show a family, and the junctions above it, left with that one arm, go.
+    expect(drawnIn('famiglia', 'euasteridi I (lamiidi)')).toBe('(Gentianales, Lamiales, Solanales)');
+    // Pentapetalae's rake is a fork once Dilleniales is hidden: the given
+    // grouping of its children, solid, though Open Tree nests superasteridi in
+    // superrosidi (Santalales and Caryophyllales are the uncertain arms).
+    expect(drawnIn('clade', 'Pentapetalae')).toBe('(superrosidi, superasteridi)');
     // The fork described to the Inspector says which child is nested.
     const clades = visibleTree({
       nodes: seed.nodes,
@@ -424,7 +432,8 @@ describe('cladogramma planare', () => {
     expect(describeFork(idOfName('Pentapetalae'), clades.nodes, clades.placements, clades)?.root).toMatchObject({
       id: 'root',
       status: 'given',
-      stroke: 'dashed',
+      stroke: 'solid',
+      shape: 'fork',
       nestedMembers: [idOfName('superasteridi')]
     });
     expect(drawnIn('famiglia', 'Gimnosperme')).toBe('(Ginkgoopsida, Pinopsida)');
@@ -436,7 +445,7 @@ describe('cladogramma planare', () => {
         id,
         arms,
         status,
-        stroke: strokeOf(status, nestedMembers, {
+        stroke: strokeOf(status, {
           supportingStudies: ['s1'],
           contestingStudies: ['s2'],
           unsampledUnits: []
@@ -526,28 +535,26 @@ describe('cladogramma planare', () => {
       notation: '(A, B)',
       junctions: ['root:given:solid']
     });
-    // A junction dashed because Open Tree nests a child in a sibling is solid
-    // once the view hides that child.
+    // A child Open Tree nests in a sibling does not dash the fork, whose stroke
+    // follows its evidence, shown or hidden.
     const nested = plan('root', 'given', [
       plan('j3', 'supported', [plan('j4', 'supported', [leaf('a'), leaf('c')]), leaf('b')], ['c']),
       leaf('d')
     ]);
-    expect(drawnWith(nested, []).notation).toBe('(((A, C), B)~, D)');
+    expect(drawnWith(nested, []).notation).toBe('(((A, C), B), D)');
     expect(drawnWith(nested, ['c']).notation).toBe('((A, B), D)');
-    // Nesting is about the arms drawn: a solid junction that absorbs one dashed
-    // only because Open Tree nests B inside A leaves it dashed, with its verdict.
+    // A junction with a nested child that another absorbs keeps its verdict.
     const nestedInside = plan('root', 'given', [
       plan('j5', 'supported', [plan('j6', 'supported', [leaf('a'), leaf('b')], ['b']), leaf('c')]),
       leaf('d')
     ]);
     expect(drawnWith(nestedInside, ['c'])).toEqual({
-      notation: '((A, B)~, D)',
-      junctions: ['j6:supported:dashed', 'root:given:solid']
+      notation: '((A, B), D)',
+      junctions: ['j6:supported:solid', 'root:given:solid']
     });
-    // The parent's own fork too, as the generator dashes a given root whose children nest.
     expect(drawnWith(nestedInside, ['c', 'd'])).toEqual({
-      notation: '(A, B)~',
-      junctions: ['root:given:dashed']
+      notation: '(A, B)',
+      junctions: ['root:given:solid']
     });
     // A rake the view leaves with two arms is a fork.
     const rake = plan('root', 'given', [plan('j7', 'supported', [leaf('a'), leaf('b'), leaf('c')]), leaf('d')]);
@@ -1179,7 +1186,7 @@ describe('diramazioni descritte', () => {
     expect(forkJunctions(gymnosperms.root).map(shape)).toEqual([
       { id: 'root', status: 'given', stroke: 'solid' },
       { id: 'j7570fdcf', status: 'supported', stroke: 'solid' },
-      { id: 'ja5be5cd7', status: 'supported', stroke: 'dashed' }
+      { id: 'ja5be5cd7', status: 'supported', stroke: 'solid' }
     ]);
     // An anonymous clade is its own root: Open Tree's verdict on the clade.
     expect(shape(fork('legacy-0357')!.root)).toEqual({ id: 'root', status: 'contradicted', stroke: 'dashed' });
@@ -1230,9 +1237,11 @@ describe('diramazioni descritte', () => {
             .map(({ id, status, stroke, shape }) => ({ id, status, stroke, shape }))
             .sort(byId)
         );
-        // A child Open Tree nests in a sibling dashes its junction, whatever junctions the view merged.
+        // A child Open Tree nests in a sibling does not dash its junction, whatever junctions the view merged: a
+        // given or supported grouping stays solid (the arm of the taxon that crosses is the uncertain one).
         for (const junction of forkJunctions(described!.root)) {
-          if (junction.nestedMembers.length) expect(junction.stroke, `${label} · ${junction.id}`).toBe('dashed');
+          if (junction.nestedMembers.length && ['given', 'supported'].includes(junction.status))
+            expect(junction.stroke, `${label} · ${junction.id}`).toBe('solid');
         }
       }
     }

@@ -2,11 +2,11 @@
   "schemaVersion": 2,
   "kind": "phylla-branch-support-audit",
   "generator": "scripts/review-branch-support.mjs",
-  "algorithmVersion": "phylla-branch-support-6",
+  "algorithmVersion": "phylla-branch-support-7",
   "policy": {
-    "id": "unit-majority-5+coverage-3",
+    "id": "unit-majority-6+coverage-4",
     "tier2": "on",
-    "sha256": "6d7373d3117668530115fdf2e388f1844d25a7a175c64dafe85ed5c55bb3aa31"
+    "sha256": "cdd05e83e03fbd3c9af7670eb2bcad2a61c04f16c926005edce4e5cdd1af74ad"
   },
   "provider": {
     "name": "Open Tree of Life",
@@ -33,7 +33,7 @@
     "syntheticTreeMetadataHash": "14266aa18503c408442c7cc8cdc62b4844c69df9c7abb5dcf4d6a49a0f1d6c73",
     "taxonomyMetadataHash": "84168258f67cee6531d79421e65f9ca35f9f13963ac2d9f8c4aa8f79d290c048"
   },
-  "runtimeContentSha256": "2dbc2a11209757f5ac99e62e9502a19aaea37ee681f56b4c4988817c31a3aa69",
+  "runtimeContentSha256": "87ec23bcb122df093dd63c492b3daff20694e573072de7f69fbbbdd7e65754d0",
   "warnings": [],
   "mappings": [
     {
@@ -8091,7 +8091,7 @@
             ],
             "unresolvedMembers": [],
             "unplacedMembers": [],
-            "stroke": "dashed",
+            "stroke": "solid",
             "shape": "fork",
             "nestedVia": [
               {
@@ -17103,252 +17103,17 @@
         ],
         "arms": [
           {
-            "id": "jc4249dd6",
+            "id": "jfbc46dd4",
             "leafIds": [
               "legacy-0040",
-              "legacy-0041",
-              "legacy-0051",
-              "legacy-0141"
+              "legacy-0041"
             ],
             "arms": [
               {
-                "id": "j299e4281",
-                "leafIds": [
-                  "legacy-0040",
-                  "legacy-0041",
-                  "legacy-0051"
-                ],
-                "arms": [
-                  {
-                    "id": "jfbc46dd4",
-                    "leafIds": [
-                      "legacy-0040",
-                      "legacy-0041"
-                    ],
-                    "arms": [
-                      {
-                        "childId": "legacy-0040"
-                      },
-                      {
-                        "childId": "legacy-0041"
-                      }
-                    ],
-                    "status": "contested",
-                    "reasons": [],
-                    "nestedMembers": [],
-                    "unresolvedMembers": [],
-                    "unplacedMembers": [],
-                    "stroke": "solid",
-                    "shape": "fork",
-                    "evidence": {
-                      "synthNodeIds": [
-                        "mrcaott890ott70553"
-                      ],
-                      "supportingTrees": [
-                        "ot_2304@tree2",
-                        "ot_2304@tree4",
-                        "ot_502@tree1",
-                        "ot_859@tree1",
-                        "pg_2539@tree6294",
-                        "pg_2820@tree6566"
-                      ],
-                      "unsampledUnits": [],
-                      "contestingTrees": [
-                        {
-                          "tree": "ot_2116@tree1",
-                          "witness": "node141",
-                          "inside": [
-                            "legacy-0040",
-                            "legacy-0142"
-                          ],
-                          "excluded": [
-                            "legacy-0041"
-                          ],
-                          "tier2": "done"
-                        },
-                        {
-                          "tree": "ot_311@tree1",
-                          "witness": "node2659",
-                          "inside": [
-                            "legacy-0041",
-                            "legacy-0051",
-                            "legacy-0141",
-                            "legacy-0142"
-                          ],
-                          "excluded": [
-                            "legacy-0040"
-                          ],
-                          "tier2": "done"
-                        },
-                        {
-                          "tree": "pg_225@tree5991",
-                          "witness": "node1018109",
-                          "inside": [
-                            "legacy-0041",
-                            "legacy-0141"
-                          ],
-                          "excluded": [
-                            "legacy-0040"
-                          ],
-                          "tier2": "done"
-                        }
-                      ],
-                      "supportingStudies": [
-                        "ot_2304",
-                        "ot_502",
-                        "ot_859",
-                        "pg_2539",
-                        "pg_2820"
-                      ],
-                      "contestingStudies": [
-                        "ot_2116",
-                        "ot_311",
-                        "pg_225"
-                      ],
-                      "mixedStudies": [],
-                      "candidateTrees": 11,
-                      "uninformativeTrees": 2,
-                      "silentTrees": 0
-                    }
-                  },
-                  {
-                    "childId": "legacy-0051"
-                  }
-                ],
-                "status": "contested",
-                "reasons": [],
-                "nestedMembers": [],
-                "unresolvedMembers": [],
-                "unplacedMembers": [],
-                "stroke": "dashed",
-                "shape": "fork",
-                "evidence": {
-                  "synthNodeIds": [
-                    "mrcaott121ott890"
-                  ],
-                  "supportingTrees": [
-                    "ot_2304@tree2",
-                    "ot_2304@tree4"
-                  ],
-                  "unsampledUnits": [],
-                  "contestingTrees": [
-                    {
-                      "tree": "ot_2116@tree1",
-                      "witness": "node140",
-                      "inside": [
-                        "legacy-0040",
-                        "legacy-0041",
-                        "legacy-0142"
-                      ],
-                      "excluded": [
-                        "legacy-0051"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "ot_311@tree1",
-                      "witness": "node2659",
-                      "inside": [
-                        "legacy-0041",
-                        "legacy-0051",
-                        "legacy-0141",
-                        "legacy-0142"
-                      ],
-                      "excluded": [
-                        "legacy-0040"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "ot_502@tree1",
-                      "witness": "node97",
-                      "inside": [
-                        "legacy-0051",
-                        "legacy-0141",
-                        "legacy-0142"
-                      ],
-                      "excluded": [
-                        "legacy-0040",
-                        "legacy-0041"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "ot_859@tree1",
-                      "witness": "node6",
-                      "inside": [
-                        "legacy-0051",
-                        "legacy-0141",
-                        "legacy-0142"
-                      ],
-                      "excluded": [
-                        "legacy-0040",
-                        "legacy-0041"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "pg_225@tree5991",
-                      "witness": "node1018109",
-                      "inside": [
-                        "legacy-0041",
-                        "legacy-0141"
-                      ],
-                      "excluded": [
-                        "legacy-0040",
-                        "legacy-0051"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "pg_2539@tree6294",
-                      "witness": "node1094385",
-                      "inside": [
-                        "legacy-0051",
-                        "legacy-0141",
-                        "legacy-0142"
-                      ],
-                      "excluded": [
-                        "legacy-0040",
-                        "legacy-0041"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "pg_2820@tree6566",
-                      "witness": "node1140201",
-                      "inside": [
-                        "legacy-0051",
-                        "legacy-0141",
-                        "legacy-0142"
-                      ],
-                      "excluded": [
-                        "legacy-0040",
-                        "legacy-0041"
-                      ],
-                      "tier2": "done"
-                    }
-                  ],
-                  "supportingStudies": [
-                    "ot_2304"
-                  ],
-                  "contestingStudies": [
-                    "ot_2116",
-                    "ot_311",
-                    "ot_502",
-                    "ot_859",
-                    "pg_225",
-                    "pg_2539",
-                    "pg_2820"
-                  ],
-                  "mixedStudies": [],
-                  "candidateTrees": 15,
-                  "uninformativeTrees": 6,
-                  "silentTrees": 0
-                }
+                "childId": "legacy-0040"
               },
               {
-                "childId": "legacy-0141"
+                "childId": "legacy-0041"
               }
             ],
             "status": "contested",
@@ -17356,8 +17121,110 @@
             "nestedMembers": [],
             "unresolvedMembers": [],
             "unplacedMembers": [],
-            "stroke": "dashed",
+            "stroke": "solid",
             "shape": "fork",
+            "evidence": {
+              "synthNodeIds": [
+                "mrcaott890ott70553"
+              ],
+              "supportingTrees": [
+                "ot_2304@tree2",
+                "ot_2304@tree4",
+                "ot_502@tree1",
+                "ot_859@tree1",
+                "pg_2539@tree6294",
+                "pg_2820@tree6566"
+              ],
+              "unsampledUnits": [],
+              "contestingTrees": [
+                {
+                  "tree": "ot_2116@tree1",
+                  "witness": "node141",
+                  "inside": [
+                    "legacy-0040",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0041"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "ot_311@tree1",
+                  "witness": "node2659",
+                  "inside": [
+                    "legacy-0041",
+                    "legacy-0051",
+                    "legacy-0141",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0040"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_225@tree5991",
+                  "witness": "node1018109",
+                  "inside": [
+                    "legacy-0041",
+                    "legacy-0141"
+                  ],
+                  "excluded": [
+                    "legacy-0040"
+                  ],
+                  "tier2": "done"
+                }
+              ],
+              "supportingStudies": [
+                "ot_2304",
+                "ot_502",
+                "ot_859",
+                "pg_2539",
+                "pg_2820"
+              ],
+              "contestingStudies": [
+                "ot_2116",
+                "ot_311",
+                "pg_225"
+              ],
+              "mixedStudies": [],
+              "candidateTrees": 11,
+              "uninformativeTrees": 2,
+              "silentTrees": 0
+            }
+          },
+          {
+            "childId": "legacy-0051"
+          },
+          {
+            "childId": "legacy-0141"
+          },
+          {
+            "childId": "legacy-0142"
+          }
+        ],
+        "status": "given",
+        "reasons": [],
+        "nestedMembers": [],
+        "unresolvedMembers": [],
+        "unplacedMembers": [],
+        "stroke": "solid",
+        "shape": "rake",
+        "dissolved": [
+          {
+            "id": "jc4249dd6",
+            "arms": [
+              [
+                "legacy-0040",
+                "legacy-0041",
+                "legacy-0051"
+              ],
+              [
+                "legacy-0141"
+              ]
+            ],
+            "status": "contested",
             "evidence": {
               "synthNodeIds": [
                 "mrcaott121ott10930"
@@ -17483,16 +17350,143 @@
             }
           },
           {
-            "childId": "legacy-0142"
+            "id": "j299e4281",
+            "arms": [
+              [
+                "legacy-0040",
+                "legacy-0041"
+              ],
+              [
+                "legacy-0051"
+              ]
+            ],
+            "status": "contested",
+            "evidence": {
+              "synthNodeIds": [
+                "mrcaott121ott890"
+              ],
+              "supportingTrees": [
+                "ot_2304@tree2",
+                "ot_2304@tree4"
+              ],
+              "unsampledUnits": [],
+              "contestingTrees": [
+                {
+                  "tree": "ot_2116@tree1",
+                  "witness": "node140",
+                  "inside": [
+                    "legacy-0040",
+                    "legacy-0041",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0051"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "ot_311@tree1",
+                  "witness": "node2659",
+                  "inside": [
+                    "legacy-0041",
+                    "legacy-0051",
+                    "legacy-0141",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0040"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "ot_502@tree1",
+                  "witness": "node97",
+                  "inside": [
+                    "legacy-0051",
+                    "legacy-0141",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0040",
+                    "legacy-0041"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "ot_859@tree1",
+                  "witness": "node6",
+                  "inside": [
+                    "legacy-0051",
+                    "legacy-0141",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0040",
+                    "legacy-0041"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_225@tree5991",
+                  "witness": "node1018109",
+                  "inside": [
+                    "legacy-0041",
+                    "legacy-0141"
+                  ],
+                  "excluded": [
+                    "legacy-0040",
+                    "legacy-0051"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_2539@tree6294",
+                  "witness": "node1094385",
+                  "inside": [
+                    "legacy-0051",
+                    "legacy-0141",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0040",
+                    "legacy-0041"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_2820@tree6566",
+                  "witness": "node1140201",
+                  "inside": [
+                    "legacy-0051",
+                    "legacy-0141",
+                    "legacy-0142"
+                  ],
+                  "excluded": [
+                    "legacy-0040",
+                    "legacy-0041"
+                  ],
+                  "tier2": "done"
+                }
+              ],
+              "supportingStudies": [
+                "ot_2304"
+              ],
+              "contestingStudies": [
+                "ot_2116",
+                "ot_311",
+                "ot_502",
+                "ot_859",
+                "pg_225",
+                "pg_2539",
+                "pg_2820"
+              ],
+              "mixedStudies": [],
+              "candidateTrees": 15,
+              "uninformativeTrees": 6,
+              "silentTrees": 0
+            }
           }
-        ],
-        "status": "given",
-        "reasons": [],
-        "nestedMembers": [],
-        "unresolvedMembers": [],
-        "unplacedMembers": [],
-        "stroke": "solid",
-        "shape": "fork"
+        ]
       }
     },
     "legacy-0041": {
@@ -21436,7 +21430,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -28395,7 +28389,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -31230,7 +31224,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -32639,52 +32633,57 @@
             "childId": "legacy-0157"
           },
           {
-            "id": "j7b52e5ac",
-            "leafIds": [
-              "legacy-0158",
-              "legacy-0283"
+            "childId": "legacy-0158"
+          },
+          {
+            "childId": "legacy-0283"
+          }
+        ],
+        "status": "given",
+        "reasons": [
+          "members_nested"
+        ],
+        "nestedMembers": [
+          "legacy-0283"
+        ],
+        "unresolvedMembers": [],
+        "unplacedMembers": [],
+        "stroke": "solid",
+        "shape": "rake",
+        "nestedVia": [
+          {
+            "member": "legacy-0283",
+            "siblings": [
+              "legacy-0158"
             ],
+            "with": [
+              "legacy-0286",
+              "legacy-0288"
+            ],
+            "outside": [],
+            "withAnchors": [
+              "ott216628",
+              "ott227063",
+              "ott345477",
+              "ott584111",
+              "ott648888",
+              "ott7591826"
+            ],
+            "outsideAnchors": []
+          }
+        ],
+        "dissolved": [
+          {
+            "id": "j7b52e5ac",
             "arms": [
-              {
-                "childId": "legacy-0158"
-              },
-              {
-                "childId": "legacy-0283"
-              }
+              [
+                "legacy-0158"
+              ],
+              [
+                "legacy-0283"
+              ]
             ],
             "status": "contested",
-            "reasons": [
-              "members_nested"
-            ],
-            "nestedMembers": [
-              "legacy-0283"
-            ],
-            "unresolvedMembers": [],
-            "unplacedMembers": [],
-            "stroke": "dashed",
-            "shape": "fork",
-            "nestedVia": [
-              {
-                "member": "legacy-0283",
-                "siblings": [
-                  "legacy-0158"
-                ],
-                "with": [
-                  "legacy-0286",
-                  "legacy-0288"
-                ],
-                "outside": [],
-                "withAnchors": [
-                  "ott216628",
-                  "ott227063",
-                  "ott345477",
-                  "ott584111",
-                  "ott648888",
-                  "ott7591826"
-                ],
-                "outsideAnchors": []
-              }
-            ],
             "evidence": {
               "synthNodeIds": [
                 "mrcaott2ott248"
@@ -32772,14 +32771,7 @@
               "silentTrees": 0
             }
           }
-        ],
-        "status": "given",
-        "reasons": [],
-        "nestedMembers": [],
-        "unresolvedMembers": [],
-        "unplacedMembers": [],
-        "stroke": "solid",
-        "shape": "fork"
+        ]
       }
     },
     "legacy-0158": {
@@ -33643,7 +33635,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -35624,7 +35616,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -37030,7 +37022,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -37694,7 +37686,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -37939,26 +37931,31 @@
             "childId": "legacy-0194"
           },
           {
+            "childId": "legacy-0197"
+          },
+          {
+            "childId": "legacy-0199"
+          }
+        ],
+        "status": "given",
+        "reasons": [],
+        "nestedMembers": [],
+        "unresolvedMembers": [],
+        "unplacedMembers": [],
+        "stroke": "solid",
+        "shape": "rake",
+        "dissolved": [
+          {
             "id": "j9e428462",
-            "leafIds": [
-              "legacy-0197",
-              "legacy-0199"
-            ],
             "arms": [
-              {
-                "childId": "legacy-0197"
-              },
-              {
-                "childId": "legacy-0199"
-              }
+              [
+                "legacy-0197"
+              ],
+              [
+                "legacy-0199"
+              ]
             ],
             "status": "contested",
-            "reasons": [],
-            "nestedMembers": [],
-            "unresolvedMembers": [],
-            "unplacedMembers": [],
-            "stroke": "dashed",
-            "shape": "fork",
             "evidence": {
               "synthNodeIds": [
                 "mrcaott3942ott5473",
@@ -38047,14 +38044,7 @@
               "silentTrees": 0
             }
           }
-        ],
-        "status": "given",
-        "reasons": [],
-        "nestedMembers": [],
-        "unresolvedMembers": [],
-        "unplacedMembers": [],
-        "stroke": "solid",
-        "shape": "fork"
+        ]
       }
     },
     "legacy-0202": {
@@ -40581,7 +40571,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -43498,7 +43488,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -45223,7 +45213,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -46690,7 +46680,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -47359,259 +47349,42 @@
                     ],
                     "arms": [
                       {
+                        "childId": "legacy-0318"
+                      },
+                      {
+                        "childId": "legacy-0319"
+                      },
+                      {
+                        "childId": "legacy-0325"
+                      },
+                      {
+                        "childId": "legacy-0326"
+                      },
+                      {
+                        "childId": "legacy-0337"
+                      }
+                    ],
+                    "status": "supported",
+                    "reasons": [],
+                    "nestedMembers": [],
+                    "unresolvedMembers": [],
+                    "unplacedMembers": [],
+                    "stroke": "solid",
+                    "shape": "rake",
+                    "dissolved": [
+                      {
                         "id": "jc7c1c1c9",
-                        "leafIds": [
-                          "legacy-0318",
-                          "legacy-0319",
-                          "legacy-0325",
-                          "legacy-0337"
-                        ],
                         "arms": [
-                          {
-                            "id": "j24b366dc",
-                            "leafIds": [
-                              "legacy-0318",
-                              "legacy-0319"
-                            ],
-                            "arms": [
-                              {
-                                "childId": "legacy-0318"
-                              },
-                              {
-                                "childId": "legacy-0319"
-                              }
-                            ],
-                            "status": "contested",
-                            "reasons": [],
-                            "nestedMembers": [],
-                            "unresolvedMembers": [],
-                            "unplacedMembers": [],
-                            "stroke": "dashed",
-                            "shape": "fork",
-                            "evidence": {
-                              "synthNodeIds": [
-                                "mrcaott2108ott2192"
-                              ],
-                              "supportingTrees": [
-                                "ot_2304@tree2",
-                                "ot_2304@tree4"
-                              ],
-                              "unsampledUnits": [],
-                              "contestingTrees": [
-                                {
-                                  "tree": "ot_1417@Tr94055",
-                                  "witness": "Tn13857050",
-                                  "inside": [
-                                    "legacy-0318",
-                                    "legacy-0326"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0319"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "ot_311@tree1",
-                                  "witness": "node55709",
-                                  "inside": [
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0318"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "ot_502@tree1",
-                                  "witness": "node1057",
-                                  "inside": [
-                                    "legacy-0319",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0318"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "ot_535@tree1",
-                                  "witness": "node109",
-                                  "inside": [
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0318"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "ot_859@tree1",
-                                  "witness": "node175",
-                                  "inside": [
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0318"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "pg_2539@tree6294",
-                                  "witness": "node1094706",
-                                  "inside": [
-                                    "legacy-0319",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0318"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "pg_2820@tree6566",
-                                  "witness": "node1140544",
-                                  "inside": [
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0318"
-                                  ],
-                                  "tier2": "done"
-                                }
-                              ],
-                              "supportingStudies": [
-                                "ot_2304"
-                              ],
-                              "contestingStudies": [
-                                "ot_1417",
-                                "ot_311",
-                                "ot_502",
-                                "ot_535",
-                                "ot_859",
-                                "pg_2539",
-                                "pg_2820"
-                              ],
-                              "mixedStudies": [],
-                              "candidateTrees": 10,
-                              "uninformativeTrees": 1,
-                              "silentTrees": 0
-                            }
-                          },
-                          {
-                            "id": "j56642686",
-                            "leafIds": [
-                              "legacy-0325",
-                              "legacy-0337"
-                            ],
-                            "arms": [
-                              {
-                                "childId": "legacy-0325"
-                              },
-                              {
-                                "childId": "legacy-0337"
-                              }
-                            ],
-                            "status": "contested",
-                            "reasons": [],
-                            "nestedMembers": [],
-                            "unresolvedMembers": [],
-                            "unplacedMembers": [],
-                            "stroke": "dashed",
-                            "shape": "fork",
-                            "evidence": {
-                              "synthNodeIds": [
-                                "mrcaott1191ott26035"
-                              ],
-                              "supportingTrees": [
-                                "ot_2304@tree4"
-                              ],
-                              "unsampledUnits": [],
-                              "contestingTrees": [
-                                {
-                                  "tree": "ot_2304@tree2",
-                                  "witness": "node8591",
-                                  "inside": [
-                                    "legacy-0325",
-                                    "legacy-0326"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0337"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "ot_311@tree1",
-                                  "witness": "node55137",
-                                  "inside": [
-                                    "legacy-0318",
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0325"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "ot_502@tree1",
-                                  "witness": "node981",
-                                  "inside": [
-                                    "legacy-0318",
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0325"
-                                  ],
-                                  "tier2": "done"
-                                },
-                                {
-                                  "tree": "pg_2539@tree6294",
-                                  "witness": "node1094705",
-                                  "inside": [
-                                    "legacy-0318",
-                                    "legacy-0319",
-                                    "legacy-0326",
-                                    "legacy-0337"
-                                  ],
-                                  "excluded": [
-                                    "legacy-0325"
-                                  ],
-                                  "tier2": "done"
-                                }
-                              ],
-                              "supportingStudies": [],
-                              "contestingStudies": [
-                                "ot_311",
-                                "ot_502",
-                                "pg_2539"
-                              ],
-                              "mixedStudies": [
-                                "ot_2304"
-                              ],
-                              "candidateTrees": 10,
-                              "uninformativeTrees": 5,
-                              "silentTrees": 0
-                            }
-                          }
+                          [
+                            "legacy-0318",
+                            "legacy-0319"
+                          ],
+                          [
+                            "legacy-0325",
+                            "legacy-0337"
+                          ]
                         ],
                         "status": "contested",
-                        "reasons": [],
-                        "nestedMembers": [],
-                        "unresolvedMembers": [],
-                        "unplacedMembers": [],
-                        "stroke": "dashed",
-                        "shape": "fork",
                         "evidence": {
                           "synthNodeIds": [
                             "mrcaott1191ott2108"
@@ -47758,16 +47531,223 @@
                         }
                       },
                       {
-                        "childId": "legacy-0326"
+                        "id": "j24b366dc",
+                        "arms": [
+                          [
+                            "legacy-0318"
+                          ],
+                          [
+                            "legacy-0319"
+                          ]
+                        ],
+                        "status": "contested",
+                        "evidence": {
+                          "synthNodeIds": [
+                            "mrcaott2108ott2192"
+                          ],
+                          "supportingTrees": [
+                            "ot_2304@tree2",
+                            "ot_2304@tree4"
+                          ],
+                          "unsampledUnits": [],
+                          "contestingTrees": [
+                            {
+                              "tree": "ot_1417@Tr94055",
+                              "witness": "Tn13857050",
+                              "inside": [
+                                "legacy-0318",
+                                "legacy-0326"
+                              ],
+                              "excluded": [
+                                "legacy-0319"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "ot_311@tree1",
+                              "witness": "node55709",
+                              "inside": [
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0318"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "ot_502@tree1",
+                              "witness": "node1057",
+                              "inside": [
+                                "legacy-0319",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0318"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "ot_535@tree1",
+                              "witness": "node109",
+                              "inside": [
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0318"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "ot_859@tree1",
+                              "witness": "node175",
+                              "inside": [
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0318"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "pg_2539@tree6294",
+                              "witness": "node1094706",
+                              "inside": [
+                                "legacy-0319",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0318"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "pg_2820@tree6566",
+                              "witness": "node1140544",
+                              "inside": [
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0318"
+                              ],
+                              "tier2": "done"
+                            }
+                          ],
+                          "supportingStudies": [
+                            "ot_2304"
+                          ],
+                          "contestingStudies": [
+                            "ot_1417",
+                            "ot_311",
+                            "ot_502",
+                            "ot_535",
+                            "ot_859",
+                            "pg_2539",
+                            "pg_2820"
+                          ],
+                          "mixedStudies": [],
+                          "candidateTrees": 10,
+                          "uninformativeTrees": 1,
+                          "silentTrees": 0
+                        }
+                      },
+                      {
+                        "id": "j56642686",
+                        "arms": [
+                          [
+                            "legacy-0325"
+                          ],
+                          [
+                            "legacy-0337"
+                          ]
+                        ],
+                        "status": "contested",
+                        "evidence": {
+                          "synthNodeIds": [
+                            "mrcaott1191ott26035"
+                          ],
+                          "supportingTrees": [
+                            "ot_2304@tree4"
+                          ],
+                          "unsampledUnits": [],
+                          "contestingTrees": [
+                            {
+                              "tree": "ot_2304@tree2",
+                              "witness": "node8591",
+                              "inside": [
+                                "legacy-0325",
+                                "legacy-0326"
+                              ],
+                              "excluded": [
+                                "legacy-0337"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "ot_311@tree1",
+                              "witness": "node55137",
+                              "inside": [
+                                "legacy-0318",
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0325"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "ot_502@tree1",
+                              "witness": "node981",
+                              "inside": [
+                                "legacy-0318",
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0325"
+                              ],
+                              "tier2": "done"
+                            },
+                            {
+                              "tree": "pg_2539@tree6294",
+                              "witness": "node1094705",
+                              "inside": [
+                                "legacy-0318",
+                                "legacy-0319",
+                                "legacy-0326",
+                                "legacy-0337"
+                              ],
+                              "excluded": [
+                                "legacy-0325"
+                              ],
+                              "tier2": "done"
+                            }
+                          ],
+                          "supportingStudies": [],
+                          "contestingStudies": [
+                            "ot_311",
+                            "ot_502",
+                            "pg_2539"
+                          ],
+                          "mixedStudies": [
+                            "ot_2304"
+                          ],
+                          "candidateTrees": 10,
+                          "uninformativeTrees": 5,
+                          "silentTrees": 0
+                        }
                       }
                     ],
-                    "status": "supported",
-                    "reasons": [],
-                    "nestedMembers": [],
-                    "unresolvedMembers": [],
-                    "unplacedMembers": [],
-                    "stroke": "solid",
-                    "shape": "fork",
                     "evidence": {
                       "synthNodeIds": [
                         "mrcaott248ott1191"
@@ -48888,7 +48868,7 @@
         ],
         "unresolvedMembers": [],
         "unplacedMembers": [],
-        "stroke": "dashed",
+        "stroke": "solid",
         "shape": "fork",
         "nestedVia": [
           {
@@ -49202,230 +49182,42 @@
         ],
         "arms": [
           {
+            "childId": "legacy-0358"
+          },
+          {
+            "childId": "legacy-0359"
+          },
+          {
+            "childId": "legacy-0360"
+          },
+          {
+            "childId": "legacy-0365"
+          },
+          {
+            "childId": "legacy-0366"
+          }
+        ],
+        "status": "contradicted",
+        "reasons": [],
+        "nestedMembers": [],
+        "unresolvedMembers": [],
+        "unplacedMembers": [],
+        "stroke": "dashed",
+        "shape": "rake",
+        "dissolved": [
+          {
             "id": "jb26d00b3",
-            "leafIds": [
-              "legacy-0358",
-              "legacy-0360",
-              "legacy-0365",
-              "legacy-0366"
-            ],
             "arms": [
-              {
-                "id": "j32fc140e",
-                "leafIds": [
-                  "legacy-0358",
-                  "legacy-0365",
-                  "legacy-0366"
-                ],
-                "arms": [
-                  {
-                    "id": "j8b6d6460",
-                    "leafIds": [
-                      "legacy-0358",
-                      "legacy-0365"
-                    ],
-                    "arms": [
-                      {
-                        "childId": "legacy-0358"
-                      },
-                      {
-                        "childId": "legacy-0365"
-                      }
-                    ],
-                    "status": "contested",
-                    "reasons": [],
-                    "nestedMembers": [],
-                    "unresolvedMembers": [],
-                    "unplacedMembers": [],
-                    "stroke": "dashed",
-                    "shape": "fork",
-                    "evidence": {
-                      "synthNodeIds": [
-                        "mrcaott128307ott362923"
-                      ],
-                      "supportingTrees": [
-                        "ot_2304@tree2",
-                        "ot_2304@tree4"
-                      ],
-                      "unsampledUnits": [],
-                      "contestingTrees": [
-                        {
-                          "tree": "ot_311@tree1",
-                          "witness": "node48126",
-                          "inside": [
-                            "legacy-0359",
-                            "legacy-0360",
-                            "legacy-0365",
-                            "legacy-0366"
-                          ],
-                          "excluded": [
-                            "legacy-0358"
-                          ],
-                          "tier2": "done"
-                        },
-                        {
-                          "tree": "ot_502@tree1",
-                          "witness": "node738",
-                          "inside": [
-                            "legacy-0359",
-                            "legacy-0360",
-                            "legacy-0365",
-                            "legacy-0366"
-                          ],
-                          "excluded": [
-                            "legacy-0358"
-                          ],
-                          "tier2": "done"
-                        },
-                        {
-                          "tree": "pg_1944@tree3959",
-                          "witness": "node740797",
-                          "inside": [
-                            "legacy-0359",
-                            "legacy-0360",
-                            "legacy-0365",
-                            "legacy-0366"
-                          ],
-                          "excluded": [
-                            "legacy-0358"
-                          ],
-                          "tier2": "done"
-                        },
-                        {
-                          "tree": "pg_2539@tree6294",
-                          "witness": "node1094898",
-                          "inside": [
-                            "legacy-0359",
-                            "legacy-0360",
-                            "legacy-0365",
-                            "legacy-0366"
-                          ],
-                          "excluded": [
-                            "legacy-0358"
-                          ],
-                          "tier2": "done"
-                        }
-                      ],
-                      "supportingStudies": [
-                        "ot_2304"
-                      ],
-                      "contestingStudies": [
-                        "ot_311",
-                        "ot_502",
-                        "pg_1944",
-                        "pg_2539"
-                      ],
-                      "mixedStudies": [],
-                      "candidateTrees": 6,
-                      "uninformativeTrees": 0,
-                      "silentTrees": 0
-                    }
-                  },
-                  {
-                    "childId": "legacy-0366"
-                  }
-                ],
-                "status": "contested",
-                "reasons": [],
-                "nestedMembers": [],
-                "unresolvedMembers": [],
-                "unplacedMembers": [],
-                "stroke": "dashed",
-                "shape": "fork",
-                "evidence": {
-                  "synthNodeIds": [
-                    "mrcaott2128ott128307",
-                    "mrcaott2128ott77310"
-                  ],
-                  "supportingTrees": [
-                    "ot_2304@tree2",
-                    "ot_2304@tree4"
-                  ],
-                  "unsampledUnits": [],
-                  "contestingTrees": [
-                    {
-                      "tree": "ot_311@tree1",
-                      "witness": "node48126",
-                      "inside": [
-                        "legacy-0359",
-                        "legacy-0360",
-                        "legacy-0365",
-                        "legacy-0366"
-                      ],
-                      "excluded": [
-                        "legacy-0358"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "ot_502@tree1",
-                      "witness": "node738",
-                      "inside": [
-                        "legacy-0359",
-                        "legacy-0360",
-                        "legacy-0365",
-                        "legacy-0366"
-                      ],
-                      "excluded": [
-                        "legacy-0358"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "pg_1944@tree3959",
-                      "witness": "node740797",
-                      "inside": [
-                        "legacy-0359",
-                        "legacy-0360",
-                        "legacy-0365",
-                        "legacy-0366"
-                      ],
-                      "excluded": [
-                        "legacy-0358"
-                      ],
-                      "tier2": "done"
-                    },
-                    {
-                      "tree": "pg_2539@tree6294",
-                      "witness": "node1094898",
-                      "inside": [
-                        "legacy-0359",
-                        "legacy-0360",
-                        "legacy-0365",
-                        "legacy-0366"
-                      ],
-                      "excluded": [
-                        "legacy-0358"
-                      ],
-                      "tier2": "done"
-                    }
-                  ],
-                  "supportingStudies": [
-                    "ot_2304"
-                  ],
-                  "contestingStudies": [
-                    "ot_311",
-                    "ot_502",
-                    "pg_1944",
-                    "pg_2539"
-                  ],
-                  "mixedStudies": [],
-                  "candidateTrees": 8,
-                  "uninformativeTrees": 2,
-                  "silentTrees": 0
-                }
-              },
-              {
-                "childId": "legacy-0360"
-              }
+              [
+                "legacy-0358",
+                "legacy-0365",
+                "legacy-0366"
+              ],
+              [
+                "legacy-0360"
+              ]
             ],
             "status": "contested",
-            "reasons": [],
-            "nestedMembers": [],
-            "unresolvedMembers": [],
-            "unplacedMembers": [],
-            "stroke": "dashed",
-            "shape": "fork",
             "evidence": {
               "synthNodeIds": [
                 "mrcaott1673ott2128",
@@ -49511,16 +49303,194 @@
             }
           },
           {
-            "childId": "legacy-0359"
+            "id": "j32fc140e",
+            "arms": [
+              [
+                "legacy-0358",
+                "legacy-0365"
+              ],
+              [
+                "legacy-0366"
+              ]
+            ],
+            "status": "contested",
+            "evidence": {
+              "synthNodeIds": [
+                "mrcaott2128ott128307",
+                "mrcaott2128ott77310"
+              ],
+              "supportingTrees": [
+                "ot_2304@tree2",
+                "ot_2304@tree4"
+              ],
+              "unsampledUnits": [],
+              "contestingTrees": [
+                {
+                  "tree": "ot_311@tree1",
+                  "witness": "node48126",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "ot_502@tree1",
+                  "witness": "node738",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_1944@tree3959",
+                  "witness": "node740797",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_2539@tree6294",
+                  "witness": "node1094898",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                }
+              ],
+              "supportingStudies": [
+                "ot_2304"
+              ],
+              "contestingStudies": [
+                "ot_311",
+                "ot_502",
+                "pg_1944",
+                "pg_2539"
+              ],
+              "mixedStudies": [],
+              "candidateTrees": 8,
+              "uninformativeTrees": 2,
+              "silentTrees": 0
+            }
+          },
+          {
+            "id": "j8b6d6460",
+            "arms": [
+              [
+                "legacy-0358"
+              ],
+              [
+                "legacy-0365"
+              ]
+            ],
+            "status": "contested",
+            "evidence": {
+              "synthNodeIds": [
+                "mrcaott128307ott362923"
+              ],
+              "supportingTrees": [
+                "ot_2304@tree2",
+                "ot_2304@tree4"
+              ],
+              "unsampledUnits": [],
+              "contestingTrees": [
+                {
+                  "tree": "ot_311@tree1",
+                  "witness": "node48126",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "ot_502@tree1",
+                  "witness": "node738",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_1944@tree3959",
+                  "witness": "node740797",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                },
+                {
+                  "tree": "pg_2539@tree6294",
+                  "witness": "node1094898",
+                  "inside": [
+                    "legacy-0359",
+                    "legacy-0360",
+                    "legacy-0365",
+                    "legacy-0366"
+                  ],
+                  "excluded": [
+                    "legacy-0358"
+                  ],
+                  "tier2": "done"
+                }
+              ],
+              "supportingStudies": [
+                "ot_2304"
+              ],
+              "contestingStudies": [
+                "ot_311",
+                "ot_502",
+                "pg_1944",
+                "pg_2539"
+              ],
+              "mixedStudies": [],
+              "candidateTrees": 6,
+              "uninformativeTrees": 0,
+              "silentTrees": 0
+            }
           }
-        ],
-        "status": "contradicted",
-        "reasons": [],
-        "nestedMembers": [],
-        "unresolvedMembers": [],
-        "unplacedMembers": [],
-        "stroke": "dashed",
-        "shape": "fork"
+        ]
       }
     }
   },
@@ -73934,8 +73904,8 @@
     },
     "legacy-0055": {
       "status": "partial",
-      "represented": 3,
-      "total": 9,
+      "represented": 2,
+      "total": 8,
       "childRank": "subfamily",
       "missingExamples": [
         "Schismatoglottidoideae",
@@ -73944,6 +73914,12 @@
         "Orontioideae",
         "Calloideae"
       ],
+      "mergedChildIds": {
+        "Aroideae": [
+          "legacy-0065",
+          "legacy-0069"
+        ]
+      },
       "evidence": {
         "ott": {
           "ottId": 481972,
@@ -73954,6 +73930,7 @@
         "excludedUnits": {
           "barren": 71,
           "extinct": 5,
+          "held_by_child_counted_elsewhere": 1,
           "no_ncbi_source": 5,
           "not_otu": 1,
           "placeholder_name": 9,
@@ -74014,6 +73991,16 @@
             ]
           }
         ],
+        "sunkIntoCounted": [
+          {
+            "ottId": 413471,
+            "name": "Philodendroideae",
+            "localIds": [
+              "legacy-0066",
+              "legacy-0067"
+            ]
+          }
+        ],
         "children": {
           "legacy-0056": {
             "units": [
@@ -74026,12 +74013,14 @@
           "legacy-0065": {
             "units": [
               {
-                "ottId": 413471,
-                "name": "Philodendroideae"
-              },
-              {
                 "ottId": 1085574,
                 "name": "Aroideae"
+              }
+            ],
+            "alsoHolding": [
+              {
+                "ottId": 413471,
+                "name": "Philodendroideae"
               }
             ]
           },
@@ -75559,9 +75548,10 @@
     "legacy-0093": {
       "status": "partial",
       "represented": 3,
-      "total": 6,
+      "total": 7,
       "childRank": "subfamily",
       "missingExamples": [
+        "Scilloideae",
         "Lomandroideae",
         "Brodiaeoideae",
         "Aphyllanthoideae"
@@ -75582,9 +75572,20 @@
           "suppressed_from_synth": 5,
           "was_container": 1
         },
-        "missing": 3,
+        "missing": 4,
         "unverifiedMissing": 0,
         "largestMissing": [
+          {
+            "ottId": 47206,
+            "name": "Scilloideae",
+            "rank": "subfamily",
+            "numTips": 6004,
+            "synthState": "broken",
+            "sources": [
+              "gbif",
+              "ncbi"
+            ]
+          },
           {
             "ottId": 361626,
             "name": "Lomandroideae",
@@ -79222,12 +79223,17 @@
     "legacy-0170": {
       "status": "partial",
       "represented": 1,
-      "total": 5,
+      "total": 6,
       "childRank": "tribe",
+      "ranks": {
+        "tribe": 5,
+        "subfamily": 1
+      },
       "missingExamples": [
         "Cayratieae",
         "Cisseae",
         "Ampelopsideae",
+        "Leeoideae",
         "Parthenocisseae"
       ],
       "evidence": {
@@ -79247,7 +79253,7 @@
           "suppressed_from_synth": 1,
           "was_container": 1
         },
-        "missing": 4,
+        "missing": 5,
         "unverifiedMissing": 0,
         "largestMissing": [
           {
@@ -79276,6 +79282,16 @@
             "rank": "tribe",
             "numTips": 61,
             "synthState": "broken",
+            "sources": [
+              "ncbi"
+            ]
+          },
+          {
+            "ottId": 7050107,
+            "name": "Leeoideae",
+            "rank": "subfamily",
+            "numTips": 49,
+            "synthState": "in_synth",
             "sources": [
               "ncbi"
             ]
@@ -80453,8 +80469,8 @@
     },
     "legacy-0194": {
       "status": "partial",
-      "represented": 2,
-      "total": 5,
+      "represented": 1,
+      "total": 4,
       "childRank": "genus",
       "missingExamples": [
         "Vicia",
@@ -80468,7 +80484,9 @@
           "via": "mapping"
         },
         "expanded": [],
-        "excludedUnits": {},
+        "excludedUnits": {
+          "held_by_child_counted_elsewhere": 1
+        },
         "missing": 3,
         "unverifiedMissing": 0,
         "largestMissing": [
@@ -80510,16 +80528,27 @@
             ]
           }
         ],
+        "sunkIntoCounted": [
+          {
+            "ottId": 825832,
+            "name": "Pisum",
+            "localIds": [
+              "legacy-0196"
+            ]
+          }
+        ],
         "children": {
           "legacy-0195": {
             "units": [
               {
-                "ottId": 825832,
-                "name": "Pisum"
-              },
-              {
                 "ottId": 1036594,
                 "name": "Lathyrus"
+              }
+            ],
+            "alsoHolding": [
+              {
+                "ottId": 825832,
+                "name": "Pisum"
               }
             ]
           }
@@ -89576,7 +89605,7 @@
     },
     "ot_1391": {
       "studyId": "ot_1391",
-      "shortLabel": "Eguchi et al. 2016",
+      "shortLabel": "Eguchi & Tamura 2016",
       "reference": "Satoshi Eguchi, Minoru N. Tamura, 2016, 'Evolutionary timescale of monocots determined by the fossilized birth-death model using a large number of fossil records', Evolution, vol. 70, no. 5, pp. 1136-1144",
       "year": 2016,
       "doi": "https://doi.org/10.1111/evo.12911",
@@ -89720,7 +89749,7 @@
     },
     "pg_1944": {
       "studyId": "pg_1944",
-      "shortLabel": "Tank et al. 2010",
+      "shortLabel": "Tank & Donoghue 2010",
       "reference": "Tank, D., M. Donoghue. 2010. Phylogeny and phylogenetic nomenclature of the Campanulidae based on an expanded set of genes and taxa. Systematic Botany 35 (2): 425-441.",
       "year": 2010,
       "doi": "http://dx.doi.org/10.1600/036364410791638306",
@@ -89776,7 +89805,7 @@
     },
     "pg_283": {
       "studyId": "pg_283",
-      "shortLabel": "Zhang et al. 2006",
+      "shortLabel": "Zhang & Simmons 2006",
       "reference": "Zhang, L. B., & Simmons, M. P. (2006). Phylogeny and delimitation of the Celastrales inferred from nuclear and plastid genes. Systematic Botany, 31(1), 122-137.",
       "year": 2006,
       "doi": "http://dx.doi.org/10.1600/036364406775971778",

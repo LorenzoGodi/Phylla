@@ -205,7 +205,6 @@ export function coverageOf(parentId, ctx) {
     return done({ status: 'unknown', reason: ctx.skipOf(parentId) ?? 'no_ott_mapping' });
   }
   const { chainOf, infoOf, childrenOf } = ctx.taxa;
-  const named = (ottId) => ({ ottId, name: infoOf(ottId)?.name ?? null });
   const detail = {
     ottId: parentOtt,
     ottName: infoOf(parentOtt)?.name ?? null,
@@ -216,10 +215,17 @@ export function coverageOf(parentId, ctx) {
     return done(null, detail);
   }
 
+  const chainFor = (ottId) => {
+    const chain = chainOf(ottId);
+    if (!chain) throw new Error(`Lignaggio OTT assente per ott${ottId}`);
+    return chain;
+  };
   // Units: the comparable OTT children, intermediate ones replaced by their own children.
   const units = new Set();
   // The child record of each unit (with its sources), which `infoOf` may lack when the unit was also asked for itself.
   const unitInfo = new Map();
+  // A unit by its name here: the APG IV name of a sunk family (Scilloideae), OTT's otherwise.
+  const named = (ottId) => ({ ottId, name: unitInfo.get(ottId)?.name ?? infoOf(ottId)?.name ?? null });
   const expanded = new Set();
   // Units APG IV sinks: the unit that absorbs each (null when it is not a unit of the parent).
   const sunk = new Map();
@@ -236,6 +242,46 @@ export function coverageOf(parentId, ctx) {
     }
   };
   addChildrenOf(parentOtt);
+  // R4: a family APG IV sinks into this one counts among its units, under the name it has here (Hyacinthaceae is
+  // Scilloideae in Asparagaceae; Laxmanniaceae is the Lomandroideae OTT already lists), or as its own OTT children when
+  // the table names none. OTT keeps it beside this family, among the children of the taxon above. `apgUnits` maps the
+  // sunk family (null when its children stand for it) and those children to the unit they count for.
+  const apgUnits = new Map();
+  const parentName = infoOf(parentOtt)?.name;
+  for (const [family, { into, as }] of APG_SUNK) {
+    if (into !== parentName) continue;
+    const above = chainFor(parentOtt)[1];
+    if (!childrenOf(above)) {
+      needs.children.push(above);
+      return done(null, detail);
+    }
+    const taxon = childrenOf(above).find((child) => child.name === family);
+    if (!taxon || exclusionOf(taxon)) continue;
+    if (as == null) {
+      if (!childrenOf(taxon.ott_id)) {
+        needs.children.push(taxon.ott_id);
+        return done(null, detail);
+      }
+      apgUnits.set(taxon.ott_id, null);
+      for (const child of childrenOf(taxon.ott_id)) {
+        const why = exclusionOf(child);
+        if (why) exclude(why);
+        else {
+          units.add(child.ott_id);
+          unitInfo.set(child.ott_id, child);
+          apgUnits.set(child.ott_id, child.ott_id);
+        }
+      }
+      continue;
+    }
+    const same = [...units].find((unit) => unitInfo.get(unit).name === as);
+    if (same != null) apgUnits.set(taxon.ott_id, same);
+    else {
+      units.add(taxon.ott_id);
+      unitInfo.set(taxon.ott_id, { ...taxon, name: as, rank: 'subfamily' });
+      apgUnits.set(taxon.ott_id, taxon.ott_id);
+    }
+  }
   const members = new Map(childIds.map((id) => [id, membersOf(tree, id, ctx.ottOf, ctx.extraOf)]));
   // OTT taxa the poster draws below the parent: a unit that is one of them stays whole.
   const drawn = new Set();
@@ -243,16 +289,17 @@ export function coverageOf(parentId, ctx) {
     const ott = ctx.ottOf(id) ?? ctx.identified.get(id)?.ottId;
     if (ott != null) drawn.add(ott);
   }
-  const chainFor = (ottId) => {
-    const chain = chainOf(ottId);
-    if (!chain) throw new Error(`Lignaggio OTT assente per ott${ottId}`);
-    return chain;
-  };
   // Where a member sits: in a unit, under a child that does not count, outside the parent, or on the parent itself
   // (`same`: OTT merges the two local ranks; never seen in ott3.7draft3), which leaves the child without a unit of
   // its own, as if it had no OTT taxon.
   const positionOf = (ottId) => {
     const chain = chainFor(ottId);
+    // In a family APG IV sinks into the parent, beside it in OTT.
+    const apg = chain.find((ott) => apgUnits.has(ott));
+    if (apg != null) {
+      const unit = apgUnits.get(apg);
+      return unit != null && units.has(unit) ? { kind: 'unit', unit } : { kind: 'excluded', under: apg };
+    }
     const at = chain.indexOf(parentOtt);
     if (at < 0) return { kind: 'outside' };
     if (at === 0) return { kind: 'same' };
@@ -278,7 +325,7 @@ export function coverageOf(parentId, ctx) {
       }
     }
     const toExpand = [...units]
-      .filter((unit) => !drawn.has(unit))
+      .filter((unit) => !drawn.has(unit) && !apgUnits.has(unit))
       .filter((unit) => unitInfo.get(unit).rank === 'no rank' || (holders.get(unit)?.size ?? 0) >= 2)
       .sort((a, b) => a - b);
     if (!toExpand.length) break;
@@ -312,15 +359,19 @@ export function coverageOf(parentId, ctx) {
   const unitByName = new Map([...units].map((unit) => [unitInfo.get(unit).name, unit]));
   for (const unit of [...units]) {
     const info = unitInfo.get(unit);
-    const into = info.rank === 'family' ? APG_SUNK.get(info.name) : undefined;
+    const into = info.rank === 'family' ? APG_SUNK.get(info.name)?.into : undefined;
     if (into === undefined) continue;
     units.delete(unit);
     sunk.set(unit, unitByName.get(into) ?? null);
     exclude('apg_sunk');
   }
 
-  // Where each local child lands.
+  // Where each local child lands. R3: a child counts for one unit, its own OTT taxon's when that lies in a unit; its
+  // members decide only when it does not (an OTT container, as for Pinopsida, or a child without a taxon of its own).
   const represented = new Set();
+  const heldBy = new Map();
+  // The local children each represented unit counts, in local order.
+  const countedBy = new Map();
   const outsideChildIds = [];
   const excludedChildIds = [];
   const unmatchedChildIds = [];
@@ -332,21 +383,55 @@ export function coverageOf(parentId, ctx) {
     const under = [];
     for (const member of list) {
       const position = positionOf(member.ottId);
-      if (position.kind === 'unit') hit.add(position.unit);
-      else if (position.kind === 'excluded') under.push({ ...member, under: position.under });
+      if (position.kind === 'unit') {
+        hit.add(position.unit);
+        const held = heldBy.get(position.unit) ?? [];
+        held.push(member.localId);
+        heldBy.set(position.unit, held);
+      } else if (position.kind === 'excluded') under.push({ ...member, under: position.under });
       else strays.push({ ...member, position: position.kind });
     }
-    for (const unit of hit) represented.add(unit);
+    const own = ctx.ottOf(childId);
+    const ownPosition = own == null ? null : positionOf(own);
+    const counted = ownPosition?.kind === 'unit' ? new Set([ownPosition.unit]) : hit;
+    for (const unit of counted) {
+      represented.add(unit);
+      countedBy.set(unit, [...(countedBy.get(unit) ?? []), childId]);
+    }
     if (!list.length) unmatchedChildIds.push(childId);
     else if (hit.size) {
       // Placed in a unit: counted.
     } else if (under.length) excludedChildIds.push(childId);
     else if (strays.every((stray) => stray.position === 'same')) unmatchedChildIds.push(childId);
     else outsideChildIds.push(childId);
-    const entry = { units: [...hit].sort((a, b) => a - b).map(named) };
+    const entry = { units: [...counted].sort((a, b) => a - b).map(named) };
+    const besides = [...hit].filter((unit) => !counted.has(unit)).sort((a, b) => a - b);
+    if (besides.length) entry.alsoHolding = besides.map(named);
     if (under.length) entry.excludedMembers = under;
     if (strays.length) entry.strayMembers = strays;
     children[childId] = entry;
+  }
+  // Two local children counted for one unit: OTT lumps groups the poster keeps apart (OTT does not know
+  // Zamioculcadoideae, and files Zamioculcas in its Aroideae, the unit of the poster's Aroideae too). The units then
+  // follow OTT's circumscription, not the poster's cards: `represented` counts fewer units than the cards it stands
+  // for, and the missing units are OTT's. The record names the children each such unit lumps (`mergedChildIds`).
+  const merged = [...countedBy]
+    .filter(([, ids]) => ids.length >= 2)
+    .map(([unit, ids]) => {
+      const { name } = named(unit);
+      if (!name) throw new Error(`Nome OTT assente per ott${unit}, che riunisce ${ids.join(', ')}`);
+      return [name, ids];
+    })
+    .sort(([a], [b]) => compareCodeUnits(a, b));
+  // A unit that holds poster members only of children counted for another unit is OTT's synonymy, not a group the
+  // poster leaves out (Pisum, for Lathyrus oleraceus = Pisum sativum in the Lathyrus of Fabeae): it is part of the unit
+  // those children count for, neither counted nor missing.
+  const sunkIntoCounted = [];
+  for (const unit of [...units]) {
+    if (represented.has(unit) || !heldBy.has(unit)) continue;
+    units.delete(unit);
+    exclude('held_by_child_counted_elsewhere');
+    sunkIntoCounted.push({ ...named(unit), localIds: heldBy.get(unit) });
   }
 
   // A unit the poster draws outside the parent is never missing: the poster shows it, elsewhere (OTT's Monstereae
@@ -451,9 +536,12 @@ export function coverageOf(parentId, ctx) {
   // Nothing represented because OTT files the poster's children elsewhere (Lathyrus oleraceus, Philodendreae): the
   // disagreement leads, not "0 of N".
   if (count === 0 && outsideChildIds.length) record.representedElsewhere = true;
+  // OTT lumps poster children into one unit: the ratio and the missing units are OTT's, not the cards' (Araceae).
+  if (merged.length) record.mergedChildIds = Object.fromEntries(merged);
   return done(record, {
     ...common,
     ...(shownElsewhere.length ? { shownElsewhere } : {}),
+    ...(sunkIntoCounted.length ? { sunkIntoCounted } : {}),
     missing: missing.length,
     unverifiedMissing: unverified,
     missingExamples: missing.slice(0, MISSING_EXAMPLES),
