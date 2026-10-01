@@ -10,6 +10,7 @@ import {
   type JunctionStatus,
   type ParentPlan
 } from './branchSupport';
+import { taxonDisplayName } from './domain';
 import type { AnchorBox } from './edgePath';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, RankDefinition, ScientificNode } from './types';
@@ -197,6 +198,11 @@ const METRICS: Record<NodeAppearance, LayoutMetrics> = {
 
 export function layoutMetricsFor(appearance: NodeAppearance): LayoutMetrics {
   return { ...METRICS[appearance] };
+}
+
+/** The name a card's title prints ('Spathiphyllum sp.'), which its width must fit; none for an anonymous node. */
+export function cardTitleName(node: Pick<ScientificNode, 'canonicalName'> | undefined): string | null {
+  return node?.canonicalName ? taxonDisplayName(node) : null;
 }
 
 /**
@@ -1040,7 +1046,7 @@ export function calculateCladogramGeometry(input: {
     const cardWidth = Math.max(
       metrics.cardWidth,
       ...inputColumn.nodeIds.map((nodeId) =>
-        estimateCanonicalNameCardWidth(nodeById.get(nodeId)?.canonicalName ?? null, input.appearance)
+        estimateCanonicalNameCardWidth(cardTitleName(nodeById.get(nodeId)), input.appearance)
       )
     );
     const width = cardWidth + metrics.bandPadding * 2;
@@ -1228,8 +1234,8 @@ export function describeLayoutIssue(issue: CladogramLayoutIssue, visual: VisualC
     const seen = new Set<string>();
     for (let cursor = parentOf.get(id); cursor && !seen.has(cursor); cursor = parentOf.get(cursor)) {
       seen.add(cursor);
-      const name = nodeById.get(cursor)?.canonicalName;
-      if (name) return name;
+      const ancestor = nodeById.get(cursor);
+      if (ancestor?.canonicalName) return taxonDisplayName(ancestor);
     }
     return null;
   };
@@ -1239,7 +1245,7 @@ export function describeLayoutIssue(issue: CladogramLayoutIssue, visual: VisualC
     if (node.visualOnly && node.visualOriginId && nodeById.has(node.visualOriginId)) {
       return nameOf(node.visualOriginId);
     }
-    if (node.canonicalName) return node.canonicalName;
+    if (node.canonicalName) return taxonDisplayName(node);
     const ancestor = namedAncestor(id);
     return ancestor ? `uno snodo anonimo sotto ${ancestor}` : 'uno snodo anonimo';
   };

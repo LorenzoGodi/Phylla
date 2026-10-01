@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CircleAlert, FlaskConical, LoaderCircle, Pause, Play, RotateCcw } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { db } from '../db';
+import { taxonDisplayName } from '../domain';
 import { runScientificAudit } from '../science';
 import type { AuditCategory, AuditResult } from '../types';
 import { Modal, ModalDismiss } from './Modal';
@@ -148,7 +149,7 @@ export function AuditDialog({ onClose }: { onClose: () => void }) {
               const node = nodes.find((candidate) => candidate.id === result.nodeId);
               return (
                 <article key={result.id}>
-                  <strong>{node?.canonicalName || 'Taxon'}</strong>
+                  <strong>{node?.canonicalName ? taxonDisplayName(node) : 'Taxon'}</strong>
                   <p>{result.summary}</p>
                 </article>
               );

@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, FlaskConical, Leaf, Plus, Search, X } from 'lucide-react';
 import { useMemo, useRef, type KeyboardEvent } from 'react';
 import { db, seed } from '../db';
-import { matchesNode, normalizeSearch } from '../domain';
+import { matchesNode, normalizeSearch, taxonDisplayName } from '../domain';
 import { matchRange } from '../highlight';
 import type { PresenceState } from '../hooks/usePresence';
 import { posterRankOf } from '../ranks';
@@ -208,7 +208,7 @@ export function Sidebar({
       <div className="search-results" id="search-results" ref={resultsRef}>
         {results.map((node, index) => {
           const tags = assignedTagsByTaxon.get(node.id) ?? [];
-          const name = node.canonicalName || 'Snodo anonimo';
+          const name = node.canonicalName ? taxonDisplayName(node) : 'Snodo anonimo';
           return (
             <button
               className="search-result"

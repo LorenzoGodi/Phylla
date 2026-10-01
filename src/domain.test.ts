@@ -9,6 +9,7 @@ import {
   countDescendants,
   emptyViewCause,
   hiddenBy,
+  matchesNode,
   sameChildren,
   scientificParents,
   taxonDisplayName,
@@ -213,7 +214,23 @@ describe('nomi delle schede', () => {
     expect(cardAccessibleName(byName('Viridiplantae'))).toBe('Viridiplantae, clade');
     expect(cardAccessibleName({ canonicalName: ' Larix ', rank: null })).toBe('Larix, clade');
     expect(taxonDisplayName({ canonicalName: '  ' })).toBe('Taxon senza nome');
+    // A species to identify shows no placeholder, as botanists write it.
+    expect(taxonDisplayName(byName('Spathiphyllum ???'))).toBe('Spathiphyllum sp.');
+    expect(taxonDisplayName({ canonicalName: 'Philodendron ?' })).toBe('Philodendron sp.');
+    expect(cardAccessibleName(byName('Philodendron ???'))).toBe('Philodendron sp., specie');
     expect(cardAccessibleName({ canonicalName: null, rank: 'specie' })).toBe('Taxon senza nome, specie');
+  });
+
+  it('la ricerca trova un taxon per il nome che la scheda mostra', () => {
+    const byName = (name: string) => seed.nodes.find((node) => node.canonicalName === name)!;
+    const spathiphyllum = byName('Spathiphyllum ???');
+    expect(matchesNode(spathiphyllum, 'Spathiphyllum sp.')).toBe(true);
+    expect(matchesNode(spathiphyllum, 'spathiphyllum SP')).toBe(true);
+    expect(matchesNode(byName('Philodendron ???'), 'Philodendron sp.')).toBe(true);
+    // The placeholder is never shown, so it finds nothing, and neither does the anonymous fallback.
+    expect(matchesNode(spathiphyllum, '???')).toBe(false);
+    expect(matchesNode({ ...spathiphyllum, canonicalName: null }, 'senza nome')).toBe(false);
+    expect(matchesNode(byName('Pinaceae'), 'pinac')).toBe(true);
   });
 });
 

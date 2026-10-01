@@ -278,9 +278,13 @@ export function taxonRelations(nodeId: string, nodes: ScientificNode[], placemen
   };
 }
 
-/** The name a card shows. */
+/**
+ * The name a card shows. A species still to identify, stored with question marks
+ * for its epithet ('Spathiphyllum ???'), is shown as botanists write it,
+ * 'Spathiphyllum sp.': the placeholder is never printed.
+ */
 export function taxonDisplayName(node: Pick<ScientificNode, 'canonicalName'>): string {
-  return node.canonicalName?.trim() || 'Taxon senza nome';
+  return node.canonicalName?.trim().replace(/\s+\?+$/, ' sp.') || 'Taxon senza nome';
 }
 
 /** What assistive technology announces for a card: its name, then its rank, as search results show them. */
@@ -296,10 +300,14 @@ export function normalizeSearch(value: string): string {
     .trim();
 }
 
+/**
+ * Whether `query` names `node`. The name is matched as the card shows it ('Spathiphyllum sp.', never
+ * the stored placeholder), so what a user reads is what finds the taxon and what the result highlights.
+ */
 export function matchesNode(node: ScientificNode, query: string): boolean {
   const normalized = normalizeSearch(query);
   if (!normalized) return true;
-  return [node.canonicalName, node.rank, node.note, ...node.commonNames]
+  return [node.canonicalName && taxonDisplayName(node), node.rank, node.note, ...node.commonNames]
     .filter(Boolean)
     .some((value) => normalizeSearch(String(value)).includes(normalized));
 }

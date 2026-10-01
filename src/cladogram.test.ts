@@ -21,6 +21,7 @@ import {
   describeLayoutIssue,
   forkJunctions,
   type DrawnJunction,
+  cardTitleName,
   estimateCanonicalNameCardWidth,
   posterLayoutIssue,
   TRAILING_RANK_KEY,
@@ -30,7 +31,7 @@ import {
 import { seed } from './db';
 import { activePlacements, buildRelations, nextChildOrder, visibleNodeIds, visibleTree } from './domain';
 import { cladogramAnchors, type EdgeAnchors } from './edgePath';
-import { collapsedBranchLine, filteredChildrenLine } from './forkLabels';
+import { collapsedBranchLine, filteredTaxaLine } from './forkLabels';
 import { normalizeRank } from './ranks';
 import type { NodeAppearance, Placement, ScientificNode } from './types';
 
@@ -661,7 +662,7 @@ describe('cladogramma planare', () => {
         const expectedCardWidth = Math.max(
           layout.metrics.cardWidth,
           ...column.nodeIds.map((nodeId) =>
-            estimateCanonicalNameCardWidth(nodeById.get(nodeId)?.canonicalName ?? null, appearance)
+            estimateCanonicalNameCardWidth(cardTitleName(nodeById.get(nodeId)), appearance)
           )
         );
         expect([...widths][0], `${appearance} · testo più lungo ${column.key}`).toBe(expectedCardWidth);
@@ -1257,8 +1258,9 @@ describe('diramazioni descritte', () => {
     const lone = describeBranches(solanum, loneNodes, shown.slice(0, 1), { allActivePlacements });
     expect(describeFork(solanum, loneNodes, shown.slice(0, 1), { allActivePlacements })).toBeNull();
     expect(lone.hiddenChildCount).toBe(2);
-    expect(filteredChildrenLine(2)).toBe('2\u00a0figli nascosti dai filtri');
-    expect(filteredChildrenLine(1)).toBe('1\u00a0figlio nascosto dai filtri');
+    // Taxa, not children: the count reaches through the anonymous clades they hang from.
+    expect(filteredTaxaLine(2)).toBe('2\u00a0taxa nascosti dai filtri');
+    expect(filteredTaxaLine(1)).toBe('1\u00a0taxon nascosto dai filtri');
   });
 
   it('trova la giunzione che il canvas disegna sopra ogni taxon, in ogni vista', () => {

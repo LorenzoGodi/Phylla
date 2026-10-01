@@ -3,7 +3,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { ForkPlanRef, ForkShape, ForkStroke, ForkVerdict } from '../cladogram';
 import { RANK_WATERMARK_OFFSET, RANK_WATERMARK_PITCH } from '../constants';
 import { taxonDisplayName } from '../domain';
-import { filteredChildrenLine } from '../forkLabels';
+import { filteredTaxaLine } from '../forkLabels';
 import type { AssignedTaxonTag, NodeAppearance, RankDefinition, ScientificNode } from '../types';
 import { TagChip } from './TaxonTags';
 
@@ -74,16 +74,16 @@ export function FilterFunnel() {
 }
 
 /**
- * What the view's filters leave out below a card: a small funnel and '+N', in the
- * gutter right of the card, just above its branch axis, so a branch leaving the
- * card runs below it. Muted, and unlike the collapsed marker it names the
- * children for assistive technology, since no button does, in the Inspector's
- * words (filteredChildrenLine). Outside the layout,
- * like the collapsed marker.
+ * What the view's filters leave out below a card: a small funnel and '+N', just
+ * past its rank band, just above its branch axis, so a branch leaving the card
+ * runs below it (canvas.css). Muted, and unlike the collapsed marker it names
+ * the hidden taxa for assistive technology, since no button does, in the
+ * Inspector's words (filteredTaxaLine). Outside the layout, like the
+ * collapsed marker.
  */
 function FilterCue({ appearance, count }: { appearance: NodeAppearance; count: number }) {
   return (
-    <div className={`filter-cue filter-cue--${appearance}`} role="img" aria-label={filteredChildrenLine(count)}>
+    <div className={`filter-cue filter-cue--${appearance}`} role="img" aria-label={filteredTaxaLine(count)}>
       <FilterFunnel />
       <span aria-hidden="true">+{count}</span>
     </div>

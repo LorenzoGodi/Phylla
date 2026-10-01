@@ -787,19 +787,27 @@
 .tree-canvas[data-focus] .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible) .collapsed-marker {
   color: color-mix(in srgb, var(--marker-color) var(--marker-dim-mix), var(--bg-canvas));
 }
-/* Children a filter leaves out (FilterCue in PhyllaNode): a funnel and '+N' in
-   the gutter right of the card, just above its branch axis, clear of a branch
-   leaving there at its heaviest near stroke. The funnel muted, the count in the
-   branches' own colour like the collapsed marker's, legible at its small size;
-   both unreadable from afar, like the card's text. Never a hit target. */
+/* Taxa a filter leaves out (FilterCue in PhyllaNode): a funnel and '+N' just
+   past the right edge of the card's rank band, in the corridor before the first
+   junction lane, just above the card's branch axis. There no band edge crosses
+   it, no branch runs through it (a branch leaving the card passes below it: 5 px
+   above the axis clears even a selected lineage's 3 px stroke where the zoom
+   widens it most, about 4.1 world px either side), and it stays apart from a
+   collapsed branch's wedge,
+   which sits on the axis against the card. The band reaches 16 px past every
+   card of its column (bandPadding in cladogram.ts); the first lane is 36 px
+   (compact) or 44 px (detailed) further (corridorMargin), and with a
+   three-digit count the cue ends a few px short of it. The funnel muted, the
+   count in the branches' own colour like the collapsed marker's, legible at its
+   small size; both unreadable from afar, like the card's text. Never a hit target. */
 .filter-cue {
   position: absolute;
   bottom: 50%;
-  left: 100%;
+  left: calc(100% + 16px);
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
   padding-left: 3px;
   color: var(--canvas-edge);
   font-size: 8.5px;
@@ -1014,18 +1022,30 @@
   }
   .tree-canvas[data-lod='far'] .react-flow__node.is-lineage .taxon-node::after {
     forced-color-adjust: none;
-    background: color-mix(in srgb, Highlight 45%, Canvas);
+    background: color-mix(in srgb, Highlight 70%, Canvas);
   }
   .tree-canvas[data-lod='far'] .react-flow__node.is-focused .taxon-node::after {
     forced-color-adjust: none;
     background: Highlight;
   }
-  /* The card under a collapsed tile's notch is painted as the canvas too, so the
-     notch would not show on a plain tile: that one steps towards the text colour.
-     The path's and the selection's tiles keep their colours, and their notch. */
-  .tree-canvas[data-lod='far'] .taxon-node[data-collapsed]::after {
+  /* A plain tile, painted as the canvas, would vanish: the root's chain of
+     one-child cards would read as a dashed branch, and a dash means an uncertain
+     grouping. Every tile steps towards the text colour instead, and keeps 3:1
+     against the canvas in light and dark palettes. The card under a collapsed
+     tile's notch is painted as the canvas, so the notch still shows. The path's
+     and the selection's tiles keep their colours (above), and their notch. */
+  .tree-canvas[data-lod='far'] .taxon-node::after {
     forced-color-adjust: none;
-    background: color-mix(in srgb, CanvasText 35%, Canvas);
+    background: color-mix(in srgb, CanvasText 45%, Canvas);
+  }
+  /* With a selection the rest of the tree steps back, its tiles too: a quarter of
+     the way to the text colour, under the card's dimming, so the path's tiles,
+     which mix Highlight in, clearly outweigh them in light and dark palettes. A
+     plain tile stays a tile, never the canvas. */
+  .tree-canvas[data-focus][data-lod='far']
+    .react-flow__node-phylla:not(.is-lineage, .is-focused, :focus-visible)
+    .taxon-node::after {
+    background: color-mix(in srgb, CanvasText 25%, Canvas);
   }
   /* A collapsed branch's wedge and count, like the branches: the text colour, and
      half-way to the canvas when the rest of the tree steps back. */

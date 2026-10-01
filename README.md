@@ -491,9 +491,10 @@ Ogni diramazione segue il piano verificato su Open Tree del suo genitore (vedi
   taxon nominato, dalla classificazione stessa;
 - **tratteggio**: una relazione incerta, esattamente le biforcazioni che il
   generatore segna `dashed`: gli studi che la contestano sono almeno quanti
-  quelli che la sostengono, Open Tree la contraddice o non ha studi che la
-  mettano alla prova, oppure per Open Tree un figlio sta dentro un fratello. Il
-  tratteggio non dice mai che mancano figli;
+  quelli che la sostengono, oppure l'albero di sintesi di Open Tree la disegna
+  diversamente (la contraddice, non ha studi che la mettano alla prova, o non
+  separa i due gruppi perché un membro dell'uno si raggruppa con l'altro o sta
+  fuori da entrambi). Il tratteggio non dice mai che mancano figli;
 - **rastrello**: quando l'ordine di divergenza non è noto, tutti i rami partono
   dalla stessa barra, senza annidamenti inventati.
 
@@ -505,8 +506,13 @@ Se nella tassonomia di Open Tree il gruppo ha altri membri che il poster non
 mostra (copertura `partial`), la barra della sua diramazione prosegue oltre il
 braccio più basso in tre punti in colonna; per un genitore con un solo figlio i
 punti stanno sotto il suo ramo e compaiono da zoom 0,6 circa. È un segno a
-parte, mai un tratteggio. I figli che un filtro di rango lascia fuori sono
-indicati accanto al blocco da un imbuto e da **+N**.
+parte, mai un tratteggio. I taxa che un filtro di rango lascia fuori sotto un
+blocco (contati anche attraverso i cladi anonimi) sono indicati da un imbuto e
+da **+N** appena oltre la sua fascia di rango, sopra il suo ramo: nessun bordo
+di fascia e nessun ramo li attraversa. Da lontano né i punti né **+N** sono
+disegnati; con i colori forzati le tessere lontane hanno un colore proprio,
+così la catena di blocchi con un solo figlio non si legge come un ramo
+tratteggiato, e con una selezione quelle fuori dal percorso si attenuano più delle sue.
 Un ramo compresso non si confonde con una foglia: accanto al blocco, dove
 partirebbero i suoi rami, un cuneo dice quanti taxa nasconde (**+N**), e da
 lontano la sua tessera ha una tacca sul lato destro. L'inspector lo descrive
@@ -518,16 +524,34 @@ zoom sono disponibili dalla toolbar flottante. Rotella e trackpad spostano la
 tela sui due assi e l'inspector mostra l'intero percorso dalla radice al taxon.
 L'inspector elenca anche i figli del taxon e gli altri figli del suo genitore, e
 dice che cosa sa Open Tree del raggruppamento subito sopra il taxon, così come è
-disegnato: confermato da quanti studi, sostenuto o incerto con gli studi che lo
-contestano (fino a tre, con il link alla loro pagina su Open Tree), non
-confermato e che cosa Open Tree raggruppa invece, un figlio che per Open Tree
-sta dentro un fratello, figli i cui membri Open Tree mescola, un ordine di
-divergenza non noto, un figlio non collocabile o un ordine non verificato. Per
-un genitore dice quanti membri del gruppo mostra il poster («Nel poster 3 di 9
-famiglie di Rosales») e alcuni di quelli che mancano, oppure che ci sono tutti,
-e avverte se i suoi figli sono cambiati dopo la verifica; accanto, la sintesi e
-la tassonomia di Open Tree usate e la data della verifica. Dice anche quanti figli
-nascondono i filtri e, per un ramo compresso, quanti taxa nasconde. La legenda
-spiega soltanto le codifiche presenti nella tela: relazioni sostenute e
-incerte, rastrelli, altri membri del gruppo non nel poster, figli nascosti dai
-filtri, rami compressi e collocazioni locali.
+disegnato, cominciando dalla ragione del suo tratto: un ordine di divergenza non
+noto; i taxa per cui l'albero di sintesi non separa i due gruppi («Per l'albero
+di sintesi di Open Tree, Dilleniales si raggruppa con Gunnerales»), mai un clade
+intero dentro un altro; quanti studi sostengono il raggruppamento (i risultati
+filogenetici si sostengono, non si confermano) e quanti lo contestano, fino a
+tre con il link alla loro pagina su Open Tree; che cosa l'albero di sintesi
+raggruppa invece, in una frase (i taxa di fuori che stanno nel suo gruppo più
+piccolo con i membri del raggruppamento sono detti di quel gruppo, mai
+dell'alternativa; se l'alternativa colloca già i taxa che attraversano i due
+gruppi, non li ripete); gli studi con risultati in entrambi i sensi, che non
+contano da nessuna parte; figli i cui membri Open Tree mescola; un figlio non
+collocabile, un ordine non verificato o, per i figli di un taxon nominato,
+una posizione data dalla classificazione. Per un genitore dice quanti membri del
+gruppo mostra il poster («Nel poster 3 delle 9 famiglie di Rosales»), con il
+rango delle sue schede quando lo condividono e Open Tree lo conferma (altrimenti
+«sottogruppi»), e alcuni di quelli che mancano, oppure che ci sono tutti; per le
+specie, i cui elenchi in OTT contengono sinonimi e ibridi, soltanto «Nel poster
+solo alcune specie», senza numeri né esempi; quando non conta nulla perché OTT
+colloca altrove i figli del poster comincia da questo («Open Tree colloca
+Lathyrus oleraceus in Pisum»); un figlio escluso dal conteggio (un ibrido) è
+detto escluso, senza darne la colpa a Open Tree. Avverte se i figli sono
+cambiati dopo la verifica; accanto, l'albero di sintesi e la tassonomia di Open
+Tree usati e la data della verifica. Dice anche quanti taxa nascondono i filtri
+e, per un ramo compresso, quanti taxa nasconde. Una specie da identificare
+(`???` nei dati) è mostrata come «Spathiphyllum sp.», anche nel percorso e nelle
+proposte, e la ricerca la trova con quel nome. La legenda spiega soltanto le
+codifiche visibili nella tela: relazioni sostenute e incerte, rastrelli,
+rastrelli non verificati (un gruppo modificato dopo la verifica; una
+biforcazione non verificata si disegna come le altre), rami compressi e
+collocazioni locali e, da vicino, altri membri del gruppo non nel poster e taxa
+nascosti dai filtri.

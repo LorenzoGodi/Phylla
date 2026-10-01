@@ -41,7 +41,8 @@ import {
   FILTERED_LEGEND,
   OVERRIDE_BRANCH_LEGEND,
   RAKE_LEGEND,
-  SOLID_BRANCH_LEGEND
+  SOLID_BRANCH_LEGEND,
+  UNVERIFIED_LEGEND
 } from '../forkLabels';
 import { calculateLayout } from '../layout';
 import {
@@ -264,6 +265,11 @@ interface LegendKeys {
   solid: boolean;
   dashed: boolean;
   rake: boolean;
+  /**
+   * A rake that claims no order since its children changed. A plain fork of two
+   * claims none either, but it is drawn as any solid fork: the solid key covers it.
+   */
+  unverified: boolean;
   coverage: boolean;
   filtered: boolean;
   collapsed: boolean;
@@ -1093,38 +1099,45 @@ export function TreeCanvas() {
     userMovedRef.current = true;
   }, []);
 
-  // The legend keys only the encodings the canvas draws right now: a lone
-  // child's coverage mark only from the zoom that shows it (syncEdgeScale).
+  // The legend keys only the encodings the canvas draws right now. From afar
+  // the coverage marks and the filter cues are not drawn (canvas.css), and a
+  // lone child's coverage mark shows only from the zoom that draws it (syncEdgeScale).
+  const near = viewport.zoom >= LOD_NEAR_ZOOM;
   const loneCoverageShown = edgeScaleFor(viewport.zoom) <= LONE_COVERAGE_EDGE_SCALE;
   const legend = useMemo(() => {
     const keys: LegendKeys = {
       solid: false,
       dashed: false,
       rake: false,
+      unverified: false,
       coverage: false,
       filtered: false,
       collapsed: false,
       override: false
     };
+    // Rakes, whose arms the rake and unverified keys explain instead of the solid one.
     const rakes = new Set<string>();
     for (const node of flowNodes) {
       const data = node.data as Partial<PhyllaNodeData>;
-      if (data.fork?.shape === 'rake') rakes.add(node.id);
+      if (data.fork?.shape === 'rake') {
+        rakes.add(node.id);
+        if (data.fork.status === 'unverified') keys.unverified = true;
+        else keys.rake = true;
+      }
       // As the card draws its markers: a collapse's wedge wins over the filter cue.
       if (data.collapsed && (data.hiddenCount ?? 0) > 0) keys.collapsed = true;
-      else if ((data.filteredCount ?? 0) > 0) keys.filtered = true;
+      else if (near && (data.filteredCount ?? 0) > 0) keys.filtered = true;
     }
-    keys.rake = rakes.size > 0;
     for (const edge of flowEdges) {
       const data = edge.data as Partial<CladogramEdgeData> | undefined;
       // A rake's arms are solid, but the rake key says what they mean.
       if (data?.stroke === 'solid' && !rakes.has(edge.source)) keys.solid = true;
       if (data?.dashed) keys.dashed = true;
-      if (data?.coverage && (loneCoverageShown || !data.coverage.lone)) keys.coverage = true;
+      if (near && data?.coverage && (loneCoverageShown || !data.coverage.lone)) keys.coverage = true;
       if (data?.override) keys.override = true;
     }
     return keys;
-  }, [flowEdges, flowNodes, loneCoverageShown]);
+  }, [flowEdges, flowNodes, near, loneCoverageShown]);
 
   return (
     <section
@@ -1225,6 +1238,14 @@ export function TreeCanvas() {
                 <RakeSwatch />
               </span>
               <span>{RAKE_LEGEND}</span>
+            </li>
+          )}
+          {legend.unverified && (
+            <li className="cladogram-legend__unverified">
+              <span className="cladogram-legend__swatch" aria-hidden="true">
+                <RakeSwatch />
+              </span>
+              <span>{UNVERIFIED_LEGEND}</span>
             </li>
           )}
           {legend.coverage && (

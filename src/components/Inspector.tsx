@@ -41,7 +41,7 @@ import {
   collapsedBranchLine,
   COVERAGE_CHANGED_LINE,
   coverageLines,
-  filteredChildrenLine,
+  filteredTaxaLine,
   nodeNamer,
   placementLines,
   provenanceLine,
@@ -74,14 +74,14 @@ function statusLabel(status: ScientificNode['verificationStatus']) {
 
 /** A parent's name; an anonymous one is named after its nearest named ancestor, as in the canvas alerts. */
 function parentLabel(parent: ScientificNode, nodes: ScientificNode[], placements: Placement[]): string {
-  if (parent.canonicalName) return parent.canonicalName;
+  if (parent.canonicalName) return taxonDisplayName(parent);
   const nodeById = new Map(nodes.map((candidate) => [candidate.id, candidate]));
   const parentByChild = scientificParents(placements);
   const seen = new Set<string>();
   for (let cursor = parentByChild.get(parent.id); cursor && !seen.has(cursor); cursor = parentByChild.get(cursor)) {
     seen.add(cursor);
-    const name = nodeById.get(cursor)?.canonicalName;
-    if (name) return `uno snodo anonimo sotto ${name}`;
+    const ancestor = nodeById.get(cursor);
+    if (ancestor?.canonicalName) return `uno snodo anonimo sotto ${taxonDisplayName(ancestor)}`;
   }
   return 'uno snodo anonimo';
 }
@@ -355,7 +355,8 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
           (candidate) =>
             candidate.id !== node.id &&
             candidate.canonicalName &&
-            (!query || normalizeSearch(candidate.canonicalName).includes(normalizeSearch(query)))
+            // Matched as listed, like the sidebar search.
+            (!query || normalizeSearch(taxonDisplayName(candidate)).includes(normalizeSearch(query)))
         )
         .slice(0, 80),
     [node.id, nodes, query]
@@ -391,7 +392,7 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
   return (
     <Modal
       title="Proposta topologica"
-      subtitle={`Nuovo genitore per ${node.canonicalName}`}
+      subtitle={`Nuovo genitore per ${taxonDisplayName(node)}`}
       onClose={onClose}
       wide
       footer={
@@ -426,7 +427,7 @@ function CorrectionDialog({ node, onClose }: { node: ScientificNode; onClose: ()
                 className={parentId === candidate.id ? 'is-selected' : ''}
                 onClick={() => setParentId(candidate.id)}
               >
-                <strong>{candidate.canonicalName}</strong>
+                <strong>{taxonDisplayName(candidate)}</strong>
                 <small>{candidate.rank || 'clade'}</small>
               </button>
             ))}
@@ -536,17 +537,20 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
       : 0;
     const nameOf = nodeNamer(allNodes, placements);
     const self = allNodes.find((candidate) => candidate.id === nodeId);
-    const coverage = self ? coverageLines(nodeId, taxonDisplayName(self), nameOf) : [];
     // The verification counted the bundled children: after a local change its numbers say so
-    // (once the placements have loaded, not while they are still empty).
+    // (once the placements have loaded, not while they are still empty), and name the units by
+    // the ranks of the children it counted.
     const childrenChanged = placements.length > 0 && !sameChildren(nodeId, placements, seed.placements);
+    const coverage = self
+      ? coverageLines(nodeId, taxonDisplayName(self), childrenChanged ? nodeNamer(allNodes, seed.placements) : nameOf)
+      : [];
     return {
       ...taxonRelations(nodeId, allNodes, placements),
       forkLines:
         hiddenTaxa > 0
           ? [collapsedBranchLine(hiddenTaxa)]
           : branches.hiddenChildCount > 0
-            ? [filteredChildrenLine(branches.hiddenChildCount)]
+            ? [filteredTaxaLine(branches.hiddenChildCount)]
             : [],
       // Open Tree's verdict on the grouping above the taxon, and on how many of its members the poster shows.
       placementVerdict: placementLines(branches.above, nameOf),
@@ -620,7 +624,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
           id="inspector-title"
           className={['genere', 'specie', 'sottospecie'].includes(node.rank ?? '') ? 'is-scientific' : ''}
         >
-          {node.canonicalName || 'Snodo anonimo'}
+          {node.canonicalName ? taxonDisplayName(node) : 'Snodo anonimo'}
         </h2>
         {node.authorship && <p className="authorship">{node.authorship}</p>}
         <span className={`verification verification--${node.verificationStatus}`}>
@@ -654,7 +658,8 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                 {/* Plain text: the path below already links to it. */}
                 <dd>
                   {parentName
-                    ? parent?.canonicalName || parentName.charAt(0).toLocaleUpperCase('it') + parentName.slice(1)
+                    ? (parent?.canonicalName && taxonDisplayName(parent)) ||
+                      parentName.charAt(0).toLocaleUpperCase('it') + parentName.slice(1)
                     : 'Radice'}
                 </dd>
               </div>
@@ -741,7 +746,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
                             (ancestor.kind === 'clade' ? 'clade' : ancestor.kind === 'branch' ? 'snodo' : 'taxon')}
                         </span>
                         <strong>
-                          {ancestor.canonicalName ||
+                          {(ancestor.canonicalName && taxonDisplayName(ancestor)) ||
                             (ancestor.kind === 'branch'
                               ? 'Snodo anonimo'
                               : ancestor.kind === 'clade'
@@ -933,7 +938,7 @@ export function Inspector({ nodeId, presence }: { nodeId: string; presence: Pres
       {restoring && importedParent && (
         <ConfirmDialog
           title="Ripristinare la collocazione importata?"
-          message={`${node.canonicalName || 'Il taxon'} tornerà sotto ${parentLabel(importedParent, allNodes, placements)}, dove si trovava prima degli spostamenti locali, e riprenderà lo stato di verifica precedente. Gli override applicati e le loro fonti restano nella cronologia.`}
+          message={`${node.canonicalName ? taxonDisplayName(node) : 'Il taxon'} tornerà sotto ${parentLabel(importedParent, allNodes, placements)}, dove si trovava prima degli spostamenti locali, e riprenderà lo stato di verifica precedente. Gli override applicati e le loro fonti restano nella cronologia.`}
           confirmLabel={restoringBusy ? 'Ripristino…' : 'Ripristina'}
           busy={restoringBusy}
           onConfirm={async () => {

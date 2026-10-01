@@ -250,15 +250,14 @@ test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco e
   await waitForPoster(page);
 
   await expect(page.locator('.cladogram-legend')).toHaveText(/Relazione incerta: gli studi non concordano/);
-  // One key per encoding on the canvas: the seed has no local override, no
-  // filter and nothing collapsed. From afar, where dashes cannot be read, the
-  // keys step back but the text stays legible.
+  // One key per encoding the canvas draws: the seed has no local override, no
+  // filter and nothing collapsed, and from afar no coverage mark is drawn. There,
+  // where dashes cannot be read, the keys step back but the text stays legible.
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend.getByRole('listitem')).toHaveText([
     'Relazione sostenuta',
-    'Relazione incerta: gli studi non concordano o Open Tree non la conferma',
-    'Ordine di divergenza non noto',
-    'Altri membri del gruppo non nel poster'
+    'Relazione incerta: gli studi non concordano o l’albero di sintesi di Open Tree la disegna diversamente',
+    'Ordine di divergenza non noto'
   ]);
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
   const dashedKey = legend.locator('.cladogram-legend__dashed .cladogram-legend__swatch');
@@ -327,6 +326,13 @@ test('tratteggia i bracci delle relazioni incerte senza tratteggiare il tronco e
   await expect(page.locator('.tree-canvas')).not.toHaveAttribute('data-focus');
   await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'near');
   await expect(dashedKey).toHaveCSS('opacity', '1');
+  // Near, the coverage marks are drawn, and keyed.
+  await expect(legend.getByRole('listitem')).toHaveText([
+    'Relazione sostenuta',
+    /^Relazione incerta: /,
+    'Ordine di divergenza non noto',
+    'Altri membri del gruppo non nel poster'
+  ]);
   await expect.poll(() => dashedArms.first().locator('.react-flow__edge-path').evaluate(strokeOf)).toEqual(swatch);
   expect(swatch).toMatchObject({ ratio: +(3.5 / 5.5).toFixed(3), width: 1.5 });
   // The solid key is a solid arm's stroke; the rake and coverage keys draw with it too.
@@ -451,10 +457,16 @@ test('la legenda resta visibile con i colori forzati', async ({ page, browserNam
   await page.goto('/');
   await waitForPoster(page);
 
-  // Every key's ink, strokes and dots alike, in the text colour.
+  // Every key's ink, strokes and dots alike, in the text colour, near where the
+  // coverage marks and their key are drawn.
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend.getByRole('listitem')).toHaveCount(3);
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Rosales');
+  await page.getByRole('button', { name: /^Rosales ordine/ }).click();
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'near');
   await expect(legend.getByRole('listitem')).toHaveCount(4);
-  const { inks, canvasText, widths } = await legend.evaluate((element) => {
+  const { inks, canvasText, widths, dots } = await legend.evaluate((element) => {
     const probe = document.createElement('span');
     probe.style.color = 'CanvasText';
     document.body.append(probe);
@@ -470,10 +482,12 @@ test('la legenda resta visibile con i colori forzati', async ({ page, browserNam
         ])
       ],
       canvasText,
-      widths: strokes.map((ink) => ink.getBoundingClientRect().width)
+      widths: strokes.map((ink) => ink.getBoundingClientRect().width),
+      dots: dots.length
     };
   });
   expect(inks).toEqual([canvasText]);
+  expect(dots).toBe(3);
   expect(Math.min(...widths)).toBeGreaterThan(10);
 });
 
@@ -551,7 +565,9 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
           highlight: resolve('Highlight'),
           gray: resolve('GrayText'),
           dimmed: resolve('color-mix(in srgb, CanvasText 50%, Canvas)'),
-          pathTile: resolve('color-mix(in srgb, Highlight 45%, Canvas)')
+          pathTile: resolve('color-mix(in srgb, Highlight 70%, Canvas)'),
+          tile: resolve('color-mix(in srgb, CanvasText 45%, Canvas)'),
+          dimmedTile: resolve('color-mix(in srgb, CanvasText 25%, Canvas)')
         },
         // Highlight made opaque, for the path's strokes (see canvas.css). It stays out
         // of the distinct set above: a palette with an opaque Highlight gives the same.
@@ -590,7 +606,9 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
     override: { strokes: [system.text], widths: [2.6] },
     legend: { stroke: system.text, width: '2.6px', capsInside: true },
     band: `solid ${system.gray}`,
-    veil: system.canvas
+    veil: system.canvas,
+    // Painted as the canvas, the root's chain of one-child tiles would read as a dashed branch.
+    plainCard: { tile: system.tile }
   });
 
   // A selection: its path in Highlight and heavier, the rest thinner and half-way
@@ -612,7 +630,8 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
     target: `solid ${system.highlight}`
   });
 
-  // From afar the tiles carry the selection instead of all turning into the canvas.
+  // From afar the tiles carry the selection instead of all turning into the canvas;
+  // the plain ones step back with the rest of the tree, still tiles.
   // A dimmed override stays heavier than the other dimmed branches.
   await page.keyboard.press('f');
   await expect.poll(colours).toMatchObject({
@@ -623,8 +642,54 @@ test('con i colori forzati rami, percorso e selezione usano la tavolozza di sist
     override: { strokes: [system.dimmed], widths: [1.8] },
     focused: { tile: system.highlight },
     pathCard: { tile: system.pathTile },
-    plainCard: { tile: system.canvas }
+    plainCard: { tile: system.dimmedTile }
   });
+
+  // The path's tiles clearly outweigh the rest, as painted (a plain card is dimmed too), in light and dark palettes.
+  const tileContrasts = () =>
+    page.evaluate(() => {
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const rgb = (color: string) => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
+      };
+      const luminance = (channels: number[]) =>
+        channels
+          .map((channel) => channel / 255)
+          .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      const probe = document.createElement('span');
+      probe.style.forcedColorAdjust = 'none';
+      probe.style.backgroundColor = 'Canvas';
+      document.body.append(probe);
+      const canvas = rgb(getComputedStyle(probe).backgroundColor);
+      probe.remove();
+      // The tile over the canvas, through the card's opacity; its WCAG contrast with the canvas.
+      const contrast = (selector: string) => {
+        const card = document.querySelector(selector)!;
+        const opacity = parseFloat(getComputedStyle(card).opacity);
+        const tile = rgb(getComputedStyle(card, '::after').backgroundColor);
+        const [light, dark] = [
+          luminance(tile.map((channel, index) => channel * opacity + canvas[index] * (1 - opacity))),
+          luminance(canvas)
+        ].sort((a, b) => b - a);
+        return (light + 0.05) / (dark + 0.05);
+      };
+      return {
+        path: contrast('.react-flow__node.is-lineage .taxon-node'),
+        plain: contrast('.react-flow__node-phylla:not(.is-lineage, .is-focused) .taxon-node')
+      };
+    });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ forcedColors: 'active', colorScheme });
+    await expect.poll(colours).toMatchObject({ lod: 'far', settling: 0 });
+    const { path, plain } = await tileContrasts();
+    expect(path, colorScheme).toBeGreaterThanOrEqual(3);
+    expect(plain, colorScheme).toBeGreaterThan(1.2);
+    expect(path / plain, colorScheme).toBeGreaterThan(2);
+  }
 });
 
 test('con il contrasto aumentato i rami lontani e attenuati restano leggibili', async ({ page }) => {
@@ -1070,7 +1135,6 @@ test('il percorso resta sopra i rami attenuati e gli override restano ambra da l
     'Relazione sostenuta',
     /^Relazione incerta: /,
     'Ordine di divergenza non noto',
-    'Altri membri del gruppo non nel poster',
     'Collocazione locale · override con fonte'
   ]);
 
@@ -1894,7 +1958,7 @@ test('un gruppo con altri membri fuori dal poster continua la sua barra in tre p
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
   // The Inspector gives the numbers, in Open Tree's taxonomy.
   await expect(page.locator('.inspector .detail-list [data-verdict="coverage"] > span')).toHaveText([
-    'Nel poster 3 di 9\u00a0famiglie di Rosales',
+    'Nel poster 3 delle 9\u00a0famiglie di Rosales',
     'Mancano, tra gli altri: Rhamnaceae, Ulmaceae, Cannabaceae, Elaeagnaceae e Dirachmaceae'
   ]);
   await page.getByRole('button', { name: 'Chiudi inspector' }).click();
@@ -1982,7 +2046,7 @@ test('un gruppo con altri membri fuori dal poster continua la sua barra in tre p
   }
 });
 
-test('un filtro di rango dice quanti figli lascia fuori, e se non resta nulla lo dice', async ({ page }) => {
+test('un filtro di rango dice quanti taxa lascia fuori, e se non resta nulla lo dice', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
   await waitForPoster(page);
@@ -2001,52 +2065,80 @@ test('un filtro di rango dice quanti figli lascia fuori, e se non resta nulla lo
       .locator('.filter-cue');
   await expect.poll(() => page.locator('.filter-cue').count()).toBeGreaterThan(40);
   await expect(cueOf('Lauraceae')).toHaveText('+1');
-  // A no-break space keeps the count with its noun, as in the Inspector's line.
-  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1\u00a0figlio nascosto dai filtri');
-  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2\u00a0figli nascosti dai filtri');
+  // A no-break space keeps the count with its noun, as in the Inspector's line. The
+  // count reaches through anonymous clades, so it counts taxa, not children.
+  await expect(cueOf('Lauraceae')).toHaveAttribute('aria-label', '1\u00a0taxon nascosto dai filtri');
+  await expect(cueOf('Cupressaceae')).toHaveAttribute('aria-label', '2\u00a0taxa nascosti dai filtri');
   await expect(cueOf('magnoliidi')).toHaveText('+3');
   await expect(cueOf('Pinopsida')).toHaveCount(0);
+  // From afar the cues are not drawn, so the legend does not key them.
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(page.locator('.tree-canvas')).toHaveAttribute('data-lod', 'far');
+  await expect(cueOf('Lauraceae')).toHaveCSS('opacity', '0');
+  await expect(legend.locator('.cladogram-legend__filtered')).toHaveCount(0);
 
-  // In the gutter right of the card, above its branch axis, narrower than the
-  // corridor margin, and no branch crosses it.
+  // Every cue just past its card's rank band, so no band edge runs through it,
+  // and on no branch or coverage mark.
+  const cuePlacement = () =>
+    page.locator('.filter-cue').evaluateAll((cues) => {
+      const bands = [...document.querySelectorAll('.rank-band')].map((band) => band.getBoundingClientRect());
+      const paths = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')];
+      const dots = [...document.querySelectorAll('.coverage-mark circle')].map((dot) => dot.getBoundingClientRect());
+      const meets = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      return cues.flatMap((cue) => {
+        const box = cue.getBoundingClientRect();
+        const name = cue.parentElement!.querySelector('article')!.getAttribute('aria-label');
+        const edges = bands.flatMap((band) => [band.left, band.right]).filter((x) => x > box.left && x < box.right);
+        // A branch's stroke, at its width, anywhere under the cue.
+        const branches = paths.filter((path) => {
+          const toPath = path.getScreenCTM()!.inverse();
+          for (let x = box.left; x <= box.right; x += 1) {
+            for (let y = box.top; y <= box.bottom; y += 1) {
+              if (path.isPointInStroke(new DOMPoint(x, y).matrixTransform(toPath))) return true;
+            }
+          }
+          return false;
+        }).length;
+        const marks = dots.filter((dot) => meets(dot, box)).length;
+        return edges.length || branches || marks ? [{ name, edges: edges.length, branches, marks }] : [];
+      });
+    });
+  expect(await cuePlacement()).toEqual([]);
+
+  // Past the band, above the card's branch axis, narrower than the corridor
+  // margin, and no branch crosses it, close up too.
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Lauraceae');
   await page.getByRole('button', { name: /^Lauraceae famiglia/ }).click();
   await expect.poll(async () => (await viewportTransform(page)).zoom).toBeCloseTo(1.35, 2);
   // The Inspector says it in the same words, and the legend keys the cue.
   await expect(page.locator('.inspector .detail-list .fork-status > span')).toHaveText([
-    '1\u00a0figlio nascosto dai filtri'
+    '1\u00a0taxon nascosto dai filtri'
   ]);
-  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
-  await expect(legend.locator('.cladogram-legend__filtered')).toHaveText('+NFigli nascosti dai filtri');
+  await expect(legend.locator('.cladogram-legend__filtered')).toHaveText('+NTaxa nascosti dai filtri');
   await expect(legend.getByRole('listitem').filter({ hasText: 'Ramo compresso' })).toHaveCount(0);
   await page.waitForTimeout(800);
+  expect(await cuePlacement()).toEqual([]);
   for (const name of ['Lauraceae', 'Araceae']) {
     const placed = await cueOf(name).evaluate((element) => {
       const zoom = new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform)
         .m11;
       const card = element.parentElement!.querySelector('article')!.getBoundingClientRect();
+      const band = [...document.querySelectorAll('.rank-band')]
+        .map((candidate) => candidate.getBoundingClientRect())
+        .find((candidate) => candidate.left <= card.left && card.right <= candidate.right)!;
       const box = element.getBoundingClientRect();
-      const crossings = [...document.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].filter((path) => {
-        const matrix = path.getScreenCTM()!;
-        const length = path.getTotalLength();
-        for (let along = 0; along <= length; along += 2) {
-          const point = path.getPointAtLength(along).matrixTransform(matrix);
-          if (point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom) return true;
-        }
-        return false;
-      }).length;
       return {
-        gap: (box.left - card.right) / zoom,
+        pastBand: (box.left - band.right) / zoom,
         aboveAxis: (card.top + card.height / 2 - box.bottom) / zoom,
-        width: box.width / zoom,
-        crossings
+        width: box.width / zoom
       };
     });
-    expect(placed.gap, name).toBeGreaterThanOrEqual(-0.5);
-    expect(placed.gap, name).toBeLessThan(1);
+    expect(placed.pastBand, name).toBeGreaterThanOrEqual(-0.5);
+    expect(placed.pastBand, name).toBeLessThan(1);
     expect(placed.aboveAxis, name).toBeGreaterThan(2);
-    expect(placed.width, name).toBeLessThan(36);
-    expect(placed.crossings, name).toBe(0);
+    // The first junction lane is 36 world px past the band.
+    expect(placed.width, name).toBeLessThan(30);
   }
 
   // Collapsed, a card says what the collapse hides instead: every taxon below it.
@@ -2509,15 +2601,16 @@ test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli alt
   const relation = details.locator('[data-verdict="placement"] > span');
   const coverage = details.locator('[data-verdict="coverage"] > span');
   const provenance = details.locator('.verdict-provenance');
-  // Open Tree finds Gnetopsida inside the conifers: supported, but approximated.
+  // Open Tree's synthetic tree puts Pinales outside Gnetopsida and the other conifers: the
+  // fork is dashed for that alone, so that leads; the grouping itself is supported.
   // A no-break space keeps a count with its noun.
   await expect(relation).toHaveText([
-    /^Raggruppamento confermato da 4\u00a0studi \(/,
-    'Per Open Tree Gnetopsida sta dentro Pinopsida: il raggruppamento è approssimato'
+    'Per l’albero di sintesi di Open Tree, Pinales sta fuori sia da Gnetopsida sia dal resto di Pinopsida: i due gruppi non sono separati',
+    /^Raggruppamento sostenuto da 4\u00a0studi \(/
   ]);
   // OTT's Pinopsida has no children that count: no numbers.
   await expect(coverage).toHaveCount(0);
-  await expect(provenance).toHaveText('Open Tree · synth 16.1 · tassonomia 3.7 · verificato il 30/09/2026');
+  await expect(provenance).toHaveText('Open Tree · albero di sintesi 16.1 · tassonomia 3.7 · verificato il 30/09/2026');
   // A quiet footnote to the verdicts: smaller and lighter than the values above it.
   const footnote = await provenance.evaluate((element) => {
     const probe = document.createElement('span');
@@ -2531,7 +2624,7 @@ test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli alt
   expect(footnote).toEqual({ fontSize: '11.5px', colour: footnote.token, token: expect.any(String) });
   await expect(relation.first()).toHaveCSS('font-size', '12.5px');
   expect(await relation.first().evaluate((element) => getComputedStyle(element).color)).not.toBe(footnote.colour);
-  await expect(details).toContainText(/Relazione\s*Raggruppamento confermato/);
+  await expect(details).toContainText(/Relazione\s*Per l’albero di sintesi di Open Tree, Pinales/);
   await expect(details).toContainText(/Tipo\s*Taxon/);
   await expect(details.locator('.fork-status')).toHaveCount(0);
   await expect(inspector.locator('.lineage-list [aria-current="location"]')).toContainText('Pinopsida');
@@ -2545,23 +2638,25 @@ test('l’inspector dice che cosa verifica Open Tree e porta ai figli e agli alt
   await children.getByRole('button', { name: /Cupressales/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Cupressales', exact: true })).toBeVisible();
   await expect(page.locator('.react-flow__node.is-focused article[aria-label="Cupressales"]')).toHaveCount(1);
-  await expect(relation).toHaveText([/^Raggruppamento confermato da 6\u00a0studi \(.+ e altri 3\)$/]);
+  await expect(relation).toHaveText([/^Raggruppamento sostenuto da 6\u00a0studi \(.+ e altri 3\)$/]);
   await expect(coverage).toHaveText(['Tutte le famiglie di Cupressales sono nel poster']);
-  // Pinales stands beside that pair in the classification: no claim, but its coverage.
+  // Pinales stands beside that pair in the classification, which places it, and shows its coverage.
   await inspector
     .getByRole('list', { name: 'Altri figli di Pinopsida' })
     .getByRole('button', { name: /Pinales/ })
     .click();
   await expect(inspector.getByRole('heading', { name: 'Pinales', exact: true })).toBeVisible();
-  await expect(relation).toHaveCount(0);
+  await expect(relation).toHaveText(['Posizione data dalla classificazione']);
   await expect(coverage).toHaveText(['L’unica famiglia di Pinales è nel poster']);
   await expect(provenance).toHaveCount(1);
 
-  // Gimnosperme sits at a given fork, the root of Spermatophyta, and shows its four classes.
+  // Gimnosperme sits at a given fork, the root of Spermatophyta, and shows its four
+  // classes, by the rank on their cards (Open Tree files them as subclasses).
   await inspector.getByRole('button', { name: /Gimnosperme/ }).click();
   await expect(inspector.getByRole('heading', { name: 'Gimnosperme', exact: true })).toBeVisible();
-  await expect(relation).toHaveCount(0);
-  await expect(coverage).toHaveText(['Tutte le sottoclassi di Gimnosperme sono nel poster']);
+  await expect(relation).toHaveText(['Posizione data dalla classificazione']);
+  await expect(coverage).toHaveText(['Tutte le classi di Gimnosperme sono nel poster']);
+  await expect(page.locator('article[aria-label="Cycadopsida"]')).toHaveAttribute('data-rank', 'classe');
   await expect(details).toContainText(/Tipo\s*Clade/);
   await expect(
     inspector.getByRole('list', { name: 'Figli di Gimnosperme nella collezione' }).getByRole('button')
@@ -2583,7 +2678,9 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
 
   // Eight studies against one: a solid fork, and the one that dissents named and linked.
   await open('Nymphaeales', 'ordine');
-  await expect(relation).toHaveText(['Sostenuto da 8\u00a0studi, contestato da 1 (Laurin-Lemay et al. 2012)']);
+  await expect(relation).toHaveText([
+    'Sostenuto da 8\u00a0studi, contestato da 1\u00a0studio (Laurin-Lemay et al. 2012)'
+  ]);
   const study = relation.getByRole('link', { name: 'Laurin-Lemay et al. 2012' });
   await expect(study).toHaveAttribute('href', 'https://tree.opentreeoflife.org/curator/study/view/pg_1242');
   await expect(study).toHaveAttribute('target', '_blank');
@@ -2596,11 +2693,11 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
 
   // An anonymous clade Open Tree contradicts: what it groups instead, by name.
   await open('Asparagales', 'ordine');
-  await expect(relation).toHaveText(['Non confermato da Open Tree, che raggruppa invece Liliales con Asparagales']);
+  await expect(relation).toHaveText(['L’albero di sintesi di Open Tree raggruppa invece Liliales con Asparagales']);
   // Counted as in APG IV: Hyacinthaceae and Laxmanniaceae are Asparagaceae, not missing families.
   const coverage = inspector.locator('.detail-list [data-verdict="coverage"] > span');
   await expect(coverage).toHaveText([
-    'Nel poster 5 di 14\u00a0famiglie di Asparagales',
+    'Nel poster 5 delle 14\u00a0famiglie di Asparagales',
     'Mancano, tra gli altri: Hypoxidaceae, Asteliaceae, Tecophilaeaceae, Boryaceae e Blandfordiaceae'
   ]);
   // Leeaceae is part of Vitaceae: Vitales is complete, and its branch carries no coverage mark.
@@ -2618,11 +2715,65 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
     'dashed'
   );
 
-  // A rake: no order of divergence; its unplaced species cannot be placed at all.
+  // A rake: no order of divergence, inside the genus that places it; its unplaced species cannot be placed at all.
   await open('Crassula ovata', 'specie');
-  await expect(relation).toHaveText(['Ordine di divergenza non noto']);
+  await expect(relation).toHaveText(['Ordine di divergenza non noto', 'Posizione data dalla classificazione']);
   await open('Crassula undulatifolia', 'specie');
   await expect(relation).toHaveText(['Non collocabile nell’albero di Open Tree']);
+
+  // A nested child: the one member that crosses is named, never the whole clade.
+  await open('Gunnerales', 'ordine');
+  await expect(relation).toHaveText([
+    'Per l’albero di sintesi di Open Tree, Dilleniales si raggruppa con Gunnerales: i due gruppi non sono separati',
+    'Posizione data dalla classificazione'
+  ]);
+  // A study with results both ways counts on neither side, named and linked apart.
+  await open('Poales', 'ordine');
+  await expect(relation).toHaveText([
+    /^Incerto: contestato da 4\u00a0studi \(.+\), sostenuto da 3\u00a0studi$/,
+    'Zuntini et al. 2024 ha risultati in entrambi i sensi'
+  ]);
+  await expect(relation.nth(1).getByRole('link', { name: 'Zuntini et al. 2024' })).toHaveAttribute(
+    'href',
+    'https://tree.opentreeoflife.org/curator/study/view/ot_2304'
+  );
+  // Species lists hold synonyms and hybrids: no numbers, no examples.
+  await open('Solanum', 'genere');
+  await expect(coverage).toHaveText(['Nel poster solo alcune specie di Solanum']);
+  // Nothing counted because Open Tree files the pea in Pisum: the disagreement leads, with no '0 di 190'.
+  await open('Lathyrus', 'genere');
+  await expect(coverage).toHaveText(['Open Tree colloca Lathyrus oleraceus in Pisum']);
+});
+
+test('una specie da identificare non mostra mai il segnaposto dei dati', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  await openSearch(page);
+  // Typing the name as the card shows it finds the species, and its result highlights all of it.
+  const search = page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true });
+  await search.fill('Spathiphyllum sp.');
+  const result = page.getByRole('button', { name: /^Spathiphyllum sp\. specie/ });
+  await expect(result).toBeVisible();
+  await expect(result.locator('mark')).toHaveText('Spathiphyllum sp.');
+  // The placeholder appears nowhere, so it finds nothing.
+  await search.fill('???');
+  await expect(page.locator('#search-results .search-result')).toHaveCount(0);
+  await search.fill('Spathiphyllum');
+  await result.click();
+  const inspector = page.locator('.inspector');
+  await expect(inspector.getByRole('heading', { name: 'Spathiphyllum sp.', exact: true })).toBeVisible();
+  // The path ends at the taxon, named as its card and title name it; '???' is the data's placeholder.
+  await expect(inspector.locator('.lineage-list [aria-current="location"]')).toContainText('Spathiphyllum sp.');
+  await expect(inspector).not.toContainText('???');
+
+  // The proposal names it, and the other species still to identify, the same way.
+  await inspector.getByRole('button', { name: 'Proponi una nuova collocazione' }).click();
+  const proposal = page.getByRole('dialog', { name: 'Proposta topologica' });
+  await expect(proposal).toContainText('Nuovo genitore per Spathiphyllum sp.');
+  await proposal.getByRole('textbox', { name: 'Cerca nuovo genitore' }).fill('Philodendron sp.');
+  await expect(proposal.getByRole('button', { name: /^Philodendron sp\./ })).toBeVisible();
+  await expect(proposal).not.toContainText('???');
 });
 
 test('l’inspector apre su richiesta un elenco lungo di figli', async ({ page }) => {
@@ -2675,6 +2826,12 @@ test('l’inspector apre su richiesta un elenco lungo di figli', async ({ page }
       .filter((junction) => junction.status === 'unverified')
       .map(({ shape, arms }) => ({ shape, arms: arms.length, rounded: arms.filter((arm) => arm.rounded).length }));
   await expect.poll(unverified, { timeout: 10_000 }).toEqual([{ shape: 'rake', arms: 11, rounded: 1 }]);
+  // The legend keys it, with the rake's swatch, apart from a rake whose order Open Tree does not know.
+  const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
+  await expect(legend.locator('.cladogram-legend__unverified')).toHaveText(
+    'Ordine non verificato: gruppo modificato dopo la verifica'
+  );
+  await expect(legend.locator('.cladogram-legend__unverified svg')).toHaveAttribute('height', '12');
   await openSearch(page);
   await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Larix');
   await page.getByRole('button', { name: /^Larix genere/ }).click();
@@ -2885,10 +3042,15 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(1);
   const legend = page.getByRole('list', { name: 'Legenda del cladogramma' });
   await expect(legend).toContainText('Collocazione locale');
+  // Pinaceae now forks into Larix and Larix decidua, which Open Tree's verification never saw: a fork of two
+  // claims no order, and is drawn as any solid fork, which the solid key explains; only an unverified rake
+  // has a key of its own.
+  await expect(legend.locator('.cladogram-legend__unverified')).toHaveCount(0);
+  await expect(legend).toContainText('Relazione sostenuta');
   // Pinaceae's children are no longer those Open Tree's verification counted: its numbers say so.
   const coverage = inspector.locator('.detail-list [data-verdict="coverage"] > span');
   const pinaceaeCoverage = [
-    'Nel poster 1 di 11\u00a0generi di Pinaceae',
+    'Nel poster 1 degli 11\u00a0generi di Pinaceae',
     'Mancano, tra gli altri: Pinus, Abies, Picea, Tsuga e Pseudotsuga'
   ];
   await inspector
@@ -2917,6 +3079,7 @@ test('annulla uno spostamento con “Ripristina collocazione importata”', asyn
   await expect.poll(() => page.locator('.react-flow__edge.cladogram-edge--override').count()).toBe(0);
   await expect(legend.getByRole('listitem')).toHaveCount(4);
   await expect(legend).not.toContainText('Collocazione locale');
+  await expect(legend.locator('.cladogram-legend__unverified')).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await inspector.getByRole('button', { name: 'Fonti', exact: true }).click();
   await expect(inspector.getByRole('heading', { name: 'Spostamento di prova' })).toHaveCount(0);
