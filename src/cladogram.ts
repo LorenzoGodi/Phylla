@@ -283,7 +283,9 @@ const syntheticPlacement = (
  * arm of each taxon that moves is dashed instead: see uncertainPlacementsOf). A
  * junction that replaces another stands for the same visible children, so the
  * displayed grouping is implied by either: it is solid when either is, and takes
- * the verdict of the solid one (the inner one when both agree).
+ * the verdict of the solid one (the inner one when both agree). Arms Open Tree
+ * mixes (`arms_mixed`, a nested child still drawn) are about the split, not the
+ * grouping: the junction that draws them stays dashed, whichever verdict it takes.
  */
 function prunedJunction(junction: Junction, visible: ReadonlySet<string>): DrawnJunction | ChildArm | null {
   const arms = junction.arms.flatMap((arm) => {
@@ -310,7 +312,10 @@ function prunedJunction(junction: Junction, visible: ReadonlySet<string>): Drawn
   }
   const [only] = arms;
   if ('childId' in only || only.stroke === 'solid' || stroke === 'dashed') return only;
-  return { ...only, id: junction.id, status: junction.status, stroke };
+  // The junction whose arms it draws, and whose nested members it kept (see armsFrom).
+  const drawsFrom = junctionsOf(junction).find((candidate) => candidate.id === only.armsFrom);
+  const mixedArms = only.nestedMembers.length > 0 && Boolean(drawsFrom?.reasons.includes('arms_mixed'));
+  return { ...only, id: junction.id, status: junction.status, stroke: mixedArms ? 'dashed' : stroke };
 }
 
 /** The junctions of a drawn fork, from its root down. */
@@ -450,6 +455,8 @@ interface TopologyOptions {
   allActivePlacements?: Placement[];
   /** Every node, when `scientificNodes` are a view of them: tells hidden anonymous nodes apart. */
   allNodes?: ScientificNode[];
+  /** The branches the view collapses: each card still stands for the taxa it hides. */
+  collapsedIds?: readonly string[];
 }
 
 interface DrawnTopology {
@@ -459,6 +466,8 @@ interface DrawnTopology {
   allChildren: Map<string, Set<string>>;
   /** Every anonymous node of the data, drawn or not. */
   anonymousIds: ReadonlySet<string>;
+  /** The branches the view collapses (see TopologyOptions). */
+  collapsedIds: ReadonlySet<string>;
 }
 
 /**
@@ -502,7 +511,8 @@ function drawnTopology(
     nodes: scientificNodes.filter((node) => nodeIds.has(node.id) && !shown.removedIds.has(node.id)),
     placements: shown.placements,
     allChildren,
-    anonymousIds
+    anonymousIds,
+    collapsedIds: new Set(options.collapsedIds)
   };
 }
 
@@ -535,16 +545,32 @@ const planLeavesOf = (junction: Junction): string[] =>
  * placements of the verification (the taxa that move at each plan's junctions)
  * that still hold, the outermost first. One holds while the taxon still hangs
  * from its `member` (or is it), which still hangs from `parentId`, and the view
- * draws another child of that junction there: with them all hidden, the drawing
- * claims nothing Open Tree disputes. A taxon moved away is no longer where it
- * was judged. A taxon from outside the grouping (no `member`) holds while it
- * stays outside it and the view draws a child of the junction.
+ * draws there another child of that junction and one of the taxa Open Tree puts
+ * the taxon beside (`synthSister`), or the collapsed card that hides it, which
+ * stands for it: with either all hidden, the drawing claims nothing Open Tree
+ * disputes (Santalales beside the superrosids, which a view may hide while it
+ * draws Dilleniales). A taxon moved away is no longer where it was judged. A
+ * taxon from outside the grouping (no `member`) holds while it stays outside it
+ * and the view draws a child of the junction.
  */
 function uncertainPlacementsOf(nodeId: string, drawn: DrawnTopology, support: BranchSupport): UncertainPlacement[] {
   const entries = support.uncertainPlacements?.[nodeId];
   if (!entries?.length) return [];
   const parentOf = new Map(drawn.placements.map((placement) => [placement.childId, placement.parentId]));
   const drawnIds = new Set(drawn.nodes.map((node) => node.id));
+  const activeParentOf = new Map<string, string>();
+  for (const [parentId, childIds] of drawn.allChildren) {
+    for (const childId of childIds) activeParentOf.set(childId, parentId);
+  }
+  // Drawn, or hidden by a collapse: the nearest ancestor the view draws is a collapsed card (a rank filter does not
+  // stand for what it leaves out).
+  const standsDrawn = (id: string) => {
+    for (let cursor: string | undefined = id, steps = 0; cursor && steps <= activeParentOf.size; steps += 1) {
+      if (drawnIds.has(cursor)) return cursor === id || drawn.collapsedIds.has(cursor);
+      cursor = activeParentOf.get(cursor);
+    }
+    return false;
+  };
   const hangsFrom = (id: string, ancestorId: string) => {
     for (let cursor: string | undefined = id, steps = 0; cursor && steps <= parentOf.size; steps += 1) {
       if (cursor === ancestorId) return true;
@@ -557,7 +583,7 @@ function uncertainPlacementsOf(nodeId: string, drawn: DrawnTopology, support: Br
     for (let cursor = parentOf.get(id); cursor && depth <= parentOf.size; cursor = parentOf.get(cursor)) depth += 1;
     return depth;
   };
-  const holds = ({ parentId, junctionRef, member }: UncertainPlacement) => {
+  const holds = ({ parentId, junctionRef, member, synthSister }: UncertainPlacement) => {
     const plan = support.parents[parentId];
     const junction = plan && junctionsOf(plan.root).find((candidate) => candidate.id === junctionRef);
     if (!junction) return false;
@@ -565,7 +591,8 @@ function uncertainPlacementsOf(nodeId: string, drawn: DrawnTopology, support: Br
       (id) => id !== member && drawnIds.has(id) && parentOf.get(id) === parentId
     );
     if (!member) return othersDrawn && !hangsFrom(nodeId, parentId);
-    return othersDrawn && parentOf.get(member) === parentId && hangsFrom(nodeId, member);
+    const sisterDrawn = synthSister.some(standsDrawn);
+    return othersDrawn && sisterDrawn && parentOf.get(member) === parentId && hangsFrom(nodeId, member);
   };
   return entries.filter(holds).sort((a, b) => depthOf(a.parentId) - depthOf(b.parentId));
 }

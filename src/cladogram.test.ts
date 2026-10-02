@@ -340,6 +340,47 @@ describe('cladogramma planare', () => {
     expect(describeBranches(idOfName('Pinales'), seed.nodes, seed.placements).uncertain).toEqual(
       BRANCH_SUPPORT.uncertainPlacements[idOfName('Pinales')]
     );
+    // A placement holds while the view draws one of the taxa Open Tree puts the taxon beside, not just any other child
+    // of the fork: with the superrosids hidden, drawing Santalales beside Dilleniales at Pentapetalae claims nothing Open
+    // Tree disputes, and only its placement among the superasterids (beside Caryophyllales) is left.
+    const superrosids = idOfName('superrosidi');
+    const santalales = idOfName('Santalales');
+    const placedAt = (nodes: ScientificNode[], placements: Placement[]) =>
+      describeBranches(santalales, nodes, placements, {
+        allActivePlacements: seed.placements,
+        allNodes: seed.nodes
+      }).uncertain.map((entry) => entry.parentId);
+    expect(placedAt(seed.nodes, seed.placements)).toEqual([idOfName('Pentapetalae'), idOfName('superasteridi')]);
+    expect(
+      placedAt(
+        seed.nodes.filter((node) => node.id !== superrosids),
+        seed.placements.filter((placement) => placement.childId !== superrosids)
+      )
+    ).toEqual([idOfName('superasteridi')]);
+    // A collapsed card stands for the taxa it hides: with the campanulids collapsed, Metteniusales is still drawn among
+    // the lamiids where Open Tree puts it beside Asterales and the other campanulid orders. So for Aquifoliales beside
+    // Garryales with the lamiids collapsed (its placement inside them is no longer drawn), and for the COM clade beside
+    // the malvid orders with the malvids collapsed.
+    for (const [name, collapsed, parentId] of [
+      ['Metteniusales', 'euasteridi II (campanulidi)', 'legacy-0313'],
+      ['Aquifoliales', 'euasteridi I (lamiidi)', 'legacy-0313'],
+      ['clade COM', 'eurosidi II (malvidi)', 'legacy-0177']
+    ]) {
+      const view = visibleTree({
+        nodes: seed.nodes,
+        placements: seed.placements,
+        collapsedIds: [idOfName(collapsed)],
+        rankFilter: null
+      });
+      const placedAt = (options: Parameters<typeof describeBranches>[3]) =>
+        describeBranches(idOfName(name), view.nodes, view.placements, options).uncertain.map((entry) => entry.parentId);
+      expect(placedAt(view), name).toContain(parentId);
+      expect(into(buildVisualCladogram(view.nodes, view.placements, view), name).visualPlacementUncertain, name).toBe(
+        true
+      );
+      // The same taxa left out with no card standing for them claim nothing.
+      expect(placedAt({ ...view, collapsedIds: [] }), name).not.toContain(parentId);
+    }
     expect(describeBranches(idOfName('Gnetopsida'), seed.nodes, seed.placements).uncertain).toEqual([]);
     // A taxon that moves into a grouping from outside (Aquifoliales among the lamiids, beside Garryales) is uncertain
     // there while it stays outside it; moved into the lamiids, it is no longer where Open Tree judged it, at either fork.
@@ -682,6 +723,21 @@ describe('cladogramma planare', () => {
     ]);
     expect(drawnWith(mixedArms, []).junctions).toEqual(['j10:supported:dashed:rake', 'root:given:solid']);
     expect(drawnWith(mixedArms, ['c']).junctions).toEqual(['j10:supported:solid', 'root:given:solid']);
+    // Folded into the parent's own fork (D hidden), the junction stands for the given grouping but still draws the
+    // arms Open Tree mixes: the split stays dashed while the nested child is drawn.
+    expect(drawnWith(mixedArms, ['d'])).toEqual({ notation: '(A, B, C)~', junctions: ['root:given:dashed:rake'] });
+    expect(drawnWith(mixedArms, ['c', 'd']).junctions).toEqual(['root:given:solid']);
+    // A junction dashed by its own evidence as well keeps that dash to itself once the nested child is hidden: the
+    // parent's fork that absorbs it draws no mixed arms, and stands for the given grouping.
+    const mixedContested = plan('root', 'given', [
+      {
+        ...plan('j11', 'contested', [leaf('a'), leaf('b'), leaf('c')], ['c']),
+        reasons: ['members_nested', 'arms_mixed']
+      },
+      leaf('d')
+    ]);
+    expect(drawnWith(mixedContested, ['c']).junctions).toEqual(['j11:contested:dashed', 'root:given:solid']);
+    expect(drawnWith(mixedContested, ['c', 'd']).junctions).toEqual(['root:given:solid']);
     // A rake the view leaves with two arms is a fork.
     const rake = plan('root', 'given', [plan('j7', 'supported', [leaf('a'), leaf('b'), leaf('c')]), leaf('d')]);
     expect(drawnWith(rake, []).junctions).toEqual(['j7:supported:solid:rake', 'root:given:solid']);

@@ -162,6 +162,21 @@ delle euasteridi, così lo snodo prende lo stato del suo test fra le lamiidi e
 resta tratteggiato. L'audit conserva in `withinContext` (per i cladi) e in
 `withinParent` (per gli snodi) che cosa diceva il solo contesto.
 
+Lo stesso vale per ciò che il sintetico raggruppa al posto di un clade
+contraddetto (`synthAlternatives`): un'alternativa è un clade fra le sole unità
+del contesto, e il generatore la riporta soltanto se la stessa prova sull'albero
+indotto globale non trova nel suo MRCA taxa del poster esterni al contesto, cioè
+se resta un clade in ogni contesto che la racchiude. Fra le sole superasteridi
+il sintetico unisce Santalales e Caryophyllales, ma nelle Pentapetalae mette fra
+loro le superrosidi (Santalales accanto alle superrosidi, Caryophyllales accanto
+a entrambe); fra le sole malvidi raggruppa Myrtales con Picramniales,
+Sapindales, Huerteales, Brassicales e Malvales, un clade che nell'albero più
+ampio contiene tutte le eurosidi I (fabidi): Myrtales vi sta accanto a
+Zygophyllales. Con opentree16.1 sono le sole due alternative scartate (#0287 e
+#0253): l'audit le conserva in `droppedAlternatives`, con i taxa esterni che le
+rompono, e i due cladi restano contraddetti per l'altra alternativa e per
+`mixedWith`. Dove vanno quei taxa lo dicono le righe dei taxa che si spostano.
+
 Quando il sintetico annida un figlio in un fratello, i bracci della biforcazione
 non sono cladi del sintetico. Il generatore cerca allora i taxa che si spostano
 (`moved`, i taxa «rogue»): il più piccolo insieme di taxa del poster, uno, poi
@@ -187,7 +202,9 @@ Oxalidales dentro #0257 come per l'annidamento lì, Aquifoliales fra le lamiidi
 come alle euasteridi). Un pareggio che nessuna delle due decide non spiega
 nulla. Per ogni taxon che si sposta il piano registra dove lo mette il sintetico
 (`synthSister`): i taxa del poster del suo gruppo fratello nell'albero
-ristretto, o quelli con cui è mescolato se il sintetico non lo tiene insieme.
+ristretto, o quelli con cui è mescolato se il sintetico non lo tiene insieme
+(`synthMixed`: il clade COM, i cui membri il sintetico mescola con Sapindales,
+Huerteales, Brassicales e Malvales).
 
 L'incertezza sta nella collocazione di quei taxa, non nella divisione: la
 biforcazione prende il tratto che le danno le sue evidenze (decisione del 1°
@@ -201,19 +218,21 @@ tratteggiata (`arms_mixed`) e nessun ramo ne porta la colpa. Con opentree16.1 si
 spostano 14 taxa: Pinales (accanto ad Araucariales, Cupressales e Gnetopsida),
 Dilleniales (accanto a Gunnerales), Vitales (accanto a Saxifragales e alle altre
 rosidi), Metteniusales (accanto alle campanulidi principali) e Aquifoliales
-(accanto a Garryales, che resta fra le lamiidi), Santalales e Caryophyllales
-(accanto alle superrosidi), il clade COM (mescolato a Sapindales, Huerteales,
-Brassicales e Malvales), Huerteales (fuori da Sapindales, Brassicales e
-Malvales, dentro #0257), Fagales (accanto a Fabales), Crossosomatales (accanto a
-Geraniales), Ericales (accanto a Cornales), Bruniales e Buxales (accanto a
-Trochodendrales). Picramniales, Myrtales, Zygophyllales, Geraniales, Garryales,
-Oxalidales, Asparagales e le commelinidi non si spostano. Le biforcazioni
-tratteggiate per bracci mescolati sono tre: #0174, perché il sintetico mescola
-fabidi e malvidi oltre tre taxa (COM con le malvidi, Myrtales con Zygophyllales,
-Geraniales e Crossosomatales fuori da entrambe); la radice del clade COM, dove
-Oxalidales o Malpighiales si sposterebbero alla pari; #0078 fra le
-monocotiledoni, dove si sposterebbero alla pari Asparagales o le commelinidi (23
-e 21 delle 44 ancore del braccio), nessuna delle quali si sposta più in alto.
+(accanto a Garryales, che resta fra le lamiidi), Santalales (accanto alle
+superrosidi) e Caryophyllales (accanto alle superrosidi e a Santalales), il
+clade COM (mescolato a Sapindales, Huerteales, Brassicales e Malvales),
+Huerteales (fuori da Sapindales, Brassicales e Malvales, dentro #0257), Fagales
+(accanto a Fabales), Crossosomatales (accanto a Geraniales), Ericales (accanto a
+Cornales), Bruniales (accanto ad Asterales e alle altre campanulidi principali)
+e Buxales (accanto a Trochodendrales). Picramniales, Myrtales, Zygophyllales,
+Geraniales, Garryales, Oxalidales, Asparagales e le commelinidi non si spostano.
+Le biforcazioni tratteggiate per bracci mescolati sono tre: #0174, perché il
+sintetico mescola fabidi e malvidi oltre tre taxa (COM con le malvidi, Myrtales
+con Zygophyllales, Geraniales e Crossosomatales fuori da entrambe); la radice
+del clade COM, dove Oxalidales o Malpighiales si sposterebbero alla pari; #0078
+fra le monocotiledoni, dove si sposterebbero alla pari Asparagales o le
+commelinidi (23 e 21 delle 44 ancore del braccio), nessuna delle quali si sposta
+più in alto.
 
 Ogni raggruppamento viene poi riverificato, a livello dei figli locali, sugli
 alberi sorgente esatti usati dalla sintesi (quelli che Open Tree indica a
@@ -659,7 +678,9 @@ L'inspector elenca anche i figli del taxon e gli altri figli del suo genitore, e
 dice che cosa sa Open Tree del raggruppamento subito sopra il taxon, così come è
 disegnato, cominciando dalla ragione del suo tratto: dove l'albero di sintesi
 colloca il taxon, se è uno di quelli che si spostano («Posizione incerta di
-Aquifoliales: l'albero di sintesi di Open Tree lo colloca accanto a Garryales»),
+Aquifoliales: l'albero di sintesi di Open Tree lo colloca accanto a Garryales»;
+per un taxon che il sintetico non tiene insieme «Posizione incerta del clade
+COM: l'albero di sintesi di Open Tree ne mescola i membri con Sapindales, …»),
 mai un clade intero dentro un altro né uno spettatore; bracci che Open Tree
 mescola oltre pochi taxa («Incerta la divisione tra le eurosidi I (fabidi) e le
 eurosidi II (malvidi): l'albero di sintesi di Open Tree ne mescola i membri»);
@@ -684,7 +705,8 @@ un'alternativa li colloca fra i taxa del raggruppamento disegnato, nominati,
 perché «questo raggruppamento» si leggerebbe come la coppia appena detta: «…
 raggruppa invece Berberidopsidales con le asteridi, e colloca le superrosidi tra
 Caryophyllales e le asteridi»), senza ripetere ciò che dice già la riga del
-taxon; in breve, i taxa che si spostano a quella biforcazione e che la vista
+taxon, e mai un'alternativa che la riga sulla posizione di un taxon smentisca;
+in breve, i taxa che si spostano a quella biforcazione e che la vista
 disegna («Posizioni incerte di Metteniusales e Aquifoliales per l'albero di
 sintesi di Open Tree»; per un taxon esterno «… colloca in questo raggruppamento
 anche il clade COM, di posizione incerta»); gli studi con risultati in entrambi

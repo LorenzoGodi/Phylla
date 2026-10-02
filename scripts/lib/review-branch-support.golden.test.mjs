@@ -169,13 +169,13 @@ const EXPECTED_CLADES = `
 | legacy-0202 | clade azotofissatore | Rosales, Cucurbitales, Fagales | contradicted | {Fabales, Fagales} |
 | legacy-0230 | clade azotofissatore | Cucurbitales, Fagales | contradicted | {Rosales, Cucurbitales}, {Fabales, Fagales} |
 | legacy-0251 | eurosidi II (malvidi) | Myrtales … Malvales (7) | contradicted | {Geraniales, Crossosomatales} dentro: eurosidi I (fabidi) |
-| legacy-0253 | eurosidi II (malvidi) | Crossosomatales … Malvales (6) | contradicted | {Myrtales … Malvales}, {Geraniales, Crossosomatales} dentro: eurosidi I (fabidi) |
+| legacy-0253 | eurosidi II (malvidi) | Crossosomatales … Malvales (6) | contradicted | {Geraniales, Crossosomatales} dentro: eurosidi I (fabidi) |
 | legacy-0255 | eurosidi II (malvidi) | Picramniales, Sapindales, Huerteales, Brassicales, Malvales | contested | ot_1417, ot_311 |
 | legacy-0257 | eurosidi II (malvidi) | Sapindales, Huerteales, Brassicales, Malvales | contested | ot_1417 |
 | legacy-0261 | eurosidi II (malvidi) | Huerteales, Brassicales, Malvales | contradicted | {Sapindales, Brassicales, Malvales} dentro: Oxalidales |
 | legacy-0263 | eurosidi II (malvidi) | Brassicales, Malvales | contested | ot_1417, ot_311 |
 | legacy-0285 | superasteridi | Santalales, Caryophyllales, asteridi | contradicted | {Berberidopsidales, asteridi} dentro: superrosidi |
-| legacy-0287 | superasteridi | Caryophyllales, asteridi | contradicted | {Santalales, Caryophyllales}, {Berberidopsidales, asteridi} dentro: superrosidi |
+| legacy-0287 | superasteridi | Caryophyllales, asteridi | contradicted | {Berberidopsidales, asteridi} dentro: superrosidi |
 | legacy-0298 | asteridi | Ericales, lamiidi, campanulidi | contradicted | {Cornales, Ericales} |
 | legacy-0313 | asteridi | lamiidi, campanulidi | supported | 10 studies |
 | legacy-0351 | euasteridi II (campanulidi) | Asterales, Escalloniales, Bruniales, Apiales, Paracryphiales, Dipsacales | supported | 7 studies |
@@ -592,6 +592,33 @@ describe('risultati attesi per opentree16.1', () => {
     });
   });
 
+  it('un’alternativa del sintetico vale anche nell’albero più ampio, o non si riporta', () => {
+    // M1: among the superasterids alone Open Tree pairs Santalales with Caryophyllales, but in the wider tree the
+    // superrosids sit between them (Santalales is sister to them, Caryophyllales to both); among the malvids alone it
+    // groups Myrtales with Picramniales, Sapindales, Huerteales, Brassicales and Malvales, a clade that in the wider tree
+    // holds every fabid (Myrtales sits beside Zygophyllales). Neither is reported; the audit keeps both, with the taxa
+    // from outside that break them.
+    const units = (alternative) => alternative.units.map(nameOf);
+    expect(runtime.clades['legacy-0287'].synthAlternatives.map(units)).toEqual([['Berberidopsidales', 'asteridi']]);
+    expect(audit.clades['legacy-0287'].droppedAlternatives.map(units)).toEqual([['Santalales', 'Caryophyllales']]);
+    expect(audit.clades['legacy-0287'].droppedAlternatives[0].mixedWith.map(nameOf)).toEqual(['superrosidi']);
+    expect(runtime.clades['legacy-0253'].synthAlternatives.map(units)).toEqual([['Geraniales', 'Crossosomatales']]);
+    expect(audit.clades['legacy-0253'].droppedAlternatives.map(units)).toEqual([
+      ['Myrtales', 'Picramniales', 'Sapindales', 'Huerteales', 'Brassicales', 'Malvales']
+    ]);
+    expect(audit.clades['legacy-0253'].droppedAlternatives[0].mixedWith.map(nameOf)).toEqual(['eurosidi I (fabidi)']);
+    // Every other alternative is a clade of the synth among every poster taxon: none was dropped.
+    const dropped = Object.entries(audit.clades).filter(([, verdict]) => verdict.droppedAlternatives);
+    expect(dropped.map(([id]) => id)).toEqual(['legacy-0253', 'legacy-0287']);
+    // The clades stay contradicted, by what is left and by the taxa from outside inside them.
+    expect(runtime.clades['legacy-0287']).toMatchObject({ status: 'contradicted', mixedWith: [idOf('superrosidi')] });
+    // M4: the COM clade is the one taxon that moves which the synth does not keep together.
+    const mixed = Object.entries(runtime.uncertainPlacements).filter(([, list]) =>
+      list.some((entry) => entry.synthMixed)
+    );
+    expect(mixed.map(([id]) => nameOf(id))).toEqual(['clade COM']);
+  });
+
   it('Asparagales: il gruppo senza Orchidaceae è contestato da ot_1624, che unisce Iridaceae alle orchidee', () => {
     const junction = audit.parents['legacy-0081'].root.arms.find((arm) => arm.id === 'j1ff4ea29');
     // Seven supporting studies against ot_1624 alone: solid.
@@ -847,14 +874,15 @@ describe('pettini per i raggruppamenti respinti e annidamenti sul ramo giusto', 
     // Where Open Tree puts each taxon that moves, at each fork it moves at (outermost parents not first: by id).
     const placements = Object.entries(runtime.uncertainPlacements).map(
       ([id, list]) =>
-        `${nameOf(id)}: ${list.map((item) => `${nameOf(item.parentId)} → ${item.synthSister.map(nameOf).join(', ')}`).join('; ')}`
+        `${nameOf(id)}: ${list.map((item) => `${nameOf(item.parentId)} ${item.synthMixed ? '≈' : '→'} ${item.synthSister.map(nameOf).join(', ')}`).join('; ')}`
     );
+    // '≈': M4, the synth does not keep the taxon together, and mixes its members with those taxa.
     expect(placements).toEqual([
       'Pinales: Gimnosperme → Araucariales, Cupressales, Gnetopsida',
       'Buxales: #0150 → Trochodendrales',
       'Dilleniales: eudicotiledoni centrali → Gunnerales',
       'Vitales: superrosidi → Saxifragales, eurosidi I (fabidi), eurosidi II (malvidi)',
-      'clade COM: #0177 → Sapindales, Huerteales, Brassicales, Malvales; #0255 → Sapindales, Huerteales, Brassicales, Malvales',
+      'clade COM: #0177 ≈ Sapindales, Huerteales, Brassicales, Malvales; #0255 ≈ Sapindales, Huerteales, Brassicales, Malvales',
       'Fagales: clade azotofissatore → Fabales; #0202 → Rosales, Cucurbitales',
       'Crossosomatales: eurosidi II (malvidi) → Geraniales; #0251 → Myrtales, Picramniales, Sapindales, Huerteales, Brassicales, Malvales',
       'Huerteales: #0257 → Sapindales, Brassicales, Malvales',

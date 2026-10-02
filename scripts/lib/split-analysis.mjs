@@ -500,18 +500,20 @@ export function chooseMoves({ sets, scattered = [] }, elsewhere = new Set()) {
  * Where the synth puts a taxon among the anchors of a context (`context`, the taxon's own `mine` among them): beside
  * the anchors of its sister group, the other context anchors below the lowest ancestor of its MRCA that holds some.
  * When the taxon is not a clade of the context (Open Tree mixes the members of the COM clade with Sapindales,
- * Huerteales, Brassicales and Malvales), that is its MRCA itself: the anchors it is mixed with. Returns labels, sorted.
+ * Huerteales, Brassicales and Malvales), that is its MRCA itself: the anchors it is mixed with. Returns the labels,
+ * sorted, and whether they are the anchors the taxon is mixed with (M4: `mixed`, its own MRCA holds them) rather than
+ * a sister group beside it.
  */
-export function sisterAnchors(gIndex, context, mine) {
+export function sisterPlacement(gIndex, context, mine) {
   const own = new Set(mine);
   const nodes = [...own].map((label) => gIndex.byLabel.get(label)).filter(Boolean);
-  if (!nodes.length) return [];
+  if (!nodes.length) return { labels: [], mixed: false };
   let top = nodes[0];
   for (const node of nodes) top = gIndex.lca(top, node);
   const others = [...new Set(context)].filter((label) => !own.has(label) && gIndex.byLabel.has(label));
   for (let current = top; current; current = gIndex.parent.get(current)) {
     const below = others.filter((label) => gIndex.isAncestor(current, gIndex.byLabel.get(label)));
-    if (below.length) return below.sort(compareCodeUnits);
+    if (below.length) return { labels: below.sort(compareCodeUnits), mixed: current === top };
   }
-  return [];
+  return { labels: [], mixed: false };
 }

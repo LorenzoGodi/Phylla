@@ -97,9 +97,11 @@ export interface Moved {
   member?: string;
   /**
    * Where Open Tree's synthetic tree puts it: the poster taxa of its sister group there (Aquifoliales beside
-   * Garryales), or those it is mixed with when the synthetic tree does not keep it together.
+   * Garryales), or those it is mixed with when the synthetic tree does not keep it together (`synthMixed`).
    */
   synthSister: string[];
+  /** Only when the synthetic tree does not keep the taxon together: it mixes its members with `synthSister` (COM). */
+  synthMixed?: true;
 }
 
 /**
@@ -111,6 +113,7 @@ export interface UncertainPlacement {
   junctionRef: string;
   member?: string;
   synthSister: string[];
+  synthMixed?: true;
 }
 
 export type ChildIntegrity = 'coherent' | 'entangled_nested' | 'entangled_unresolved' | 'unplaced';
@@ -178,7 +181,11 @@ export interface Coverage {
 
 export interface CladeVerdict {
   status: Exclude<JunctionStatus, 'given'>;
-  /** `contradicted`: what Open Tree groups instead (frontier units of the clade's named context). */
+  /**
+   * `contradicted`: what Open Tree groups instead (frontier units of the clade's named context), only where that is a
+   * clade of the synthetic tree with every poster taxon, not just within the context (not Santalales with
+   * Caryophyllales, between which it puts the superrosids). A contradicted clade may have neither this nor `mixedWith`.
+   */
   synthAlternatives?: Array<{ units: string[]; status: JunctionStatus }>;
   /**
    * `contradicted`: poster taxa outside the clade's named context that Open Tree places inside the clade, which no move

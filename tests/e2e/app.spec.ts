@@ -2944,9 +2944,10 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
     'data-stroke',
     'solid'
   );
-  // Where Open Tree puts it leads, with its article and pronoun; the grouping's studies follow.
+  // Where Open Tree puts it leads, with its article; the grouping's studies follow. Open Tree does not keep COM
+  // together: it mixes its members with the malvid orders, not beside them.
   await expect(relation).toHaveText([
-    'Posizione incerta del clade COM: l’albero di sintesi di Open Tree lo colloca accanto a Sapindales, Huerteales, Brassicales e Malvales',
+    'Posizione incerta del clade COM: l’albero di sintesi di Open Tree ne mescola i membri con Sapindales, Huerteales, Brassicales e Malvales',
     /^Raggruppamento con il clade azotofissatore sostenuto da 8\u00a0studi, contestato da 1\u00a0studio \(/
   ]);
   // A bystander is not blamed: Picramniales does not move, the clade it heads is solid, and COM is said to be in it.
@@ -2963,6 +2964,14 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
     'data-placement',
     'uncertain'
   );
+  // What Open Tree groups instead holds in the wider tree too: not Santalales with Caryophyllales, which it splits
+  // by the superrosids, as Santalales' own line says.
+  await open('Santalales', 'ordine');
+  await expect(relation).toHaveText([
+    'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi, e colloca le superrosidi tra Santalales, Caryophyllales e le asteridi',
+    'Posizione incerta di Santalales: l’albero di sintesi di Open Tree lo colloca accanto alle superrosidi',
+    'Posizione incerta di Caryophyllales per l’albero di sintesi di Open Tree'
+  ]);
   // The groupings the studies reject are not drawn: the rake says which, with the studies for and against.
   await open('Boraginales', 'ordine');
   await expect(relation.first()).toHaveText(
@@ -3041,6 +3050,34 @@ test('l’inspector nomina gli studi di un raggruppamento contestato e le altern
   await expect(relation.nth(1)).toHaveText(
     'Gli studi contrari raggruppano invece Bruniales, Apiales, Paracryphiales e Dipsacales, senza Escalloniales'
   );
+});
+
+test('un ramo compresso sta per i taxa accanto a cui Open Tree colloca un taxon incerto', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await waitForPoster(page);
+  const inspector = page.locator('.inspector');
+  const relation = inspector.locator('.detail-list [data-verdict="placement"] > span');
+  const metteniusalesArm = page.locator(`.react-flow__edge[data-id="${seedPlacementInto('Metteniusales')}"] g`).first();
+  await expect(metteniusalesArm).toHaveAttribute('data-placement', 'uncertain');
+  // Open Tree puts Metteniusales beside Asterales and the other campanulid orders: collapsed, the campanulids' card
+  // stands for them, so the arm into Metteniusales stays dashed and its Inspector still says why.
+  const campanulids = 'article[aria-label="euasteridi II (campanulidi)"] .node-collapse';
+  await page.evaluate((selector) => document.querySelector<HTMLButtonElement>(selector)!.click(), campanulids);
+  await expect(page.locator(campanulids)).toHaveAttribute(
+    'aria-label',
+    /^Espandi ramo euasteridi II \(campanulidi\), /
+  );
+  await expect(page.getByText('Calcolo del layout…')).toBeHidden({ timeout: 20_000 });
+  await expect(page.locator('article[aria-label="Asterales"]')).toHaveCount(0);
+  await expect(metteniusalesArm).toHaveAttribute('data-placement', 'uncertain');
+  await openSearch(page);
+  await page.getByRole('textbox', { name: 'Cerca nell’albero', exact: true }).fill('Metteniusales');
+  await page.getByRole('button', { name: /^Metteniusales ordine/ }).click();
+  await expect(inspector.getByRole('heading', { name: 'Metteniusales', exact: true })).toBeVisible();
+  await expect(relation).toHaveText([
+    /^Posizione incerta di Metteniusales: l’albero di sintesi di Open Tree lo colloca accanto ad Asterales, /
+  ]);
 });
 
 test('una specie da identificare non mostra mai il segnaposto dei dati', async ({ page }) => {

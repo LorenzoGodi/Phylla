@@ -3,6 +3,20 @@ import { BRANCH_SUPPORT, junctionsOf, shapeOf, strokeOf, type Junction, type Jun
 
 const junctions = Object.values(BRANCH_SUPPORT.parents).flatMap((plan) => junctionsOf(plan.root));
 
+/** What these tests read of the generator's audit (data/opentree/branch-support.audit.json): each conflict's moves. */
+interface AuditJunction {
+  id: string;
+  arms: Array<AuditJunction | { childId: string }>;
+  moves?: Array<{ kind: 'nesting' | 'mixing'; chosen: string[] | null }>;
+}
+// Through import.meta.glob, so that the type checker does not read the whole audit.
+const [AUDIT] = Object.values(
+  import.meta.glob<{ parents: Record<string, { root: AuditJunction }> }>('../data/opentree/branch-support.audit.json', {
+    eager: true,
+    import: 'default'
+  })
+);
+
 describe('tratto delle giunzioni verificate', () => {
   it('deriva di nuovo il tratto e la forma di ogni giunzione del file', () => {
     expect(junctions).toHaveLength(BRANCH_SUPPORT.counts.junctions.total);
@@ -63,13 +77,33 @@ describe('tratto delle giunzioni verificate', () => {
   it('ogni figlio annidato si spiega con i taxa che si spostano, o la biforcazione è incerta', () => {
     const leaves = (junction: Junction): string[] =>
       junction.arms.flatMap((arm) => ('childId' in arm ? [arm.childId] : leaves(arm)));
-    const nested = junctions.filter((junction) => junction.nestedMembers.length);
-    for (const junction of nested) {
-      const below = (junction.moved ?? []).filter((entry) => entry.member && leaves(junction).includes(entry.member));
-      // Never both: the taxa that move explain the nesting, or nothing does and the fork is dashed.
-      expect(below.length > 0, junction.id).toBe(!junction.reasons.includes('arms_mixed'));
-      if (junction.reasons.includes('arms_mixed')) expect(junction.stroke, junction.id).toBe('dashed');
+    // The runtime file merges the taxa that move for the nesting and those that move for taxa from outside mixed into
+    // the grouping; the audit tells them apart (`moves[].kind`).
+    const nestingOf = (parentId: string, junctionId: string) =>
+      junctionsOf(AUDIT.parents[parentId].root)
+        .find((junction) => junction.id === junctionId)
+        ?.moves?.find((moves) => moves.kind === 'nesting');
+    let nested = 0;
+    for (const [parentId, plan] of Object.entries(BRANCH_SUPPORT.parents)) {
+      for (const junction of junctionsOf(plan.root)) {
+        const nesting = nestingOf(parentId, junction.id);
+        expect(Boolean(nesting), `${parentId}/${junction.id}`).toBe(junction.nestedMembers.length > 0);
+        if (!nesting) continue;
+        nested += 1;
+        // Never both: the nesting's own moves explain it, or nothing does and the fork is dashed.
+        const mixedArms = junction.reasons.includes('arms_mixed');
+        expect(Boolean(nesting.chosen), junction.id).toBe(!mixedArms);
+        if (mixedArms) expect(junction.stroke, junction.id).toBe('dashed');
+        // Those it blames are taxa that move below the arms.
+        const below = (junction.moved ?? []).filter((entry) => entry.member && leaves(junction).includes(entry.member));
+        for (const taxon of nesting.chosen ?? [])
+          expect(
+            below.map((entry) => entry.taxon),
+            junction.id
+          ).toContain(taxon);
+      }
     }
+    expect(nested).toBeGreaterThan(10);
     // superrosidi: Open Tree keeps Vitales outside Saxifragales and the other rosids.
     expect(BRANCH_SUPPORT.parents['legacy-0158'].root.moved).toEqual([
       { taxon: 'legacy-0169', member: 'legacy-0168', synthSister: ['legacy-0159', 'legacy-0175', 'legacy-0246'] }

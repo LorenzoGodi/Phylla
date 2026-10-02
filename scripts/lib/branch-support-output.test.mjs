@@ -271,13 +271,11 @@ describe('file di runtime', () => {
     // A mixed study is cited like the others.
     expect(problemsOf(edited((file) => delete file.studies.ot_2304))).toMatch(/ot_2304 manca/);
     // F1: a nested child is explained by taxa that move below the arms (Vitales, in the rosids, beside Saxifragales),
-    // or the split is uncertain (`arms_mixed`), never both or neither.
+    // or the split is uncertain (`arms_mixed`); never neither (never both: the audit's check, which tells the nesting's
+    // moves apart).
     const superrosids = (file) => file.parents['legacy-0158'].root;
     expect(problemsOf(edited((file) => delete superrosids(file).moved))).toMatch(
-      /legacy-0158\/root: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi/
-    );
-    expect(problemsOf(edited((file) => superrosids(file).reasons.push('arms_mixed')))).toMatch(
-      /legacy-0158\/root: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi/
+      /legacy-0158\/root: figli annidati senza taxa che si spostano né arms_mixed/
     );
     expect(problemsOf(edited((file) => (superrosids(file).moved[0].member = 'legacy-0159')))).toMatch(
       /legacy-0158\/root: legacy-0169 non sta in legacy-0159, figlio dello snodo/
@@ -300,16 +298,8 @@ describe('file di runtime', () => {
     expect(problemsOf(edited((file) => (file.parents['legacy-0174'].root.stroke = 'solid')))).toMatch(
       /legacy-0174\/root: tratto errato/
     );
-    // A contradicted clade says what Open Tree groups instead or which taxa from outside sit inside it; never both
-    // absent, and never a taxon of its own context (#0180, in the COM clade).
-    expect(
-      problemsOf(
-        edited((file) => {
-          delete file.clades['legacy-0180'].mixedWith;
-          delete file.clades['legacy-0180'].synthAlternatives;
-        })
-      )
-    ).toMatch(/legacy-0180: synthAlternatives o mixedWith/);
+    // A contradicted clade's taxa from outside are never a taxon of its own context (#0180, in the COM clade). Whether
+    // it says anything at all is the audit's check (M1: its alternatives may all be dropped).
     expect(problemsOf(edited((file) => (file.clades['legacy-0180'].mixedWith = ['legacy-0179'])))).toMatch(
       /legacy-0180: mixedWith nomina taxa del contesto/
     );
@@ -397,6 +387,67 @@ describe('file di runtime', () => {
     const hash = clone();
     hash.contentSha256 = '0'.repeat(64);
     expect(problemsOf(hash)).toMatch(/contentSha256/);
+  });
+
+  it('i taxa che spiegano i taxa esterni non contano come spiegazione dell’annidamento', () => {
+    // M3: #0174 (the fabids and the malvids) has a nesting no move explains (`arms_mixed`). Were one of its own taxa
+    // to move for taxa from outside mixed into it (here Vitales' place taken by Zygophyllales, as a test), the runtime
+    // file would hold a taxon that moves below the arms beside `arms_mixed`: not both explanations of the nesting.
+    const withMixing = (file) => {
+      file.parents['legacy-0174'].root.moved = [
+        { taxon: 'legacy-0176', member: 'legacy-0175', synthSister: ['legacy-0252'] }
+      ];
+      file.uncertainPlacements = uncertainPlacementsOf(file.parents);
+    };
+    expect(problemsOf(edited(withMixing))).not.toMatch(/figli annidati/);
+    // The audit tells them apart (`moves[].kind`): only the nesting's own moves rule `arms_mixed` out.
+    const junction = (copy) => copy.parents['legacy-0174'].root;
+    const recorded = junction(audit).moves;
+    expect(recorded.map((moves) => moves.kind)).toEqual(['nesting']);
+    expect(recorded[0].chosen).toBeNull();
+    const mixing = structuredClone(audit);
+    junction(mixing).moves.push({ kind: 'mixing', size: 1, sets: [['legacy-0176']], chosen: ['legacy-0176'] });
+    junction(mixing).moved = [{ taxon: 'legacy-0176', member: 'legacy-0175', synthSister: ['legacy-0252'] }];
+    expect(validateAudit(mixing, runtime).join('\n')).not.toMatch(/figli annidati/);
+    // A nesting the moves explain, beside `arms_mixed`, or neither, is refused (the superrosids: Vitales moves).
+    const both = structuredClone(audit);
+    both.parents['legacy-0158'].root.reasons.push('arms_mixed');
+    expect(validateAudit(both, runtime).join('\n')).toMatch(
+      /legacy-0158\/root: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi/
+    );
+    const neither = structuredClone(audit);
+    junction(neither).reasons = ['members_nested'];
+    expect(validateAudit(neither, runtime).join('\n')).toMatch(
+      /legacy-0174\/root: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi/
+    );
+    const unrecorded = structuredClone(audit);
+    delete unrecorded.parents['legacy-0158'].root.moves;
+    expect(validateAudit(unrecorded, runtime).join('\n')).toMatch(
+      /legacy-0158\/root: spiegazione dell’annidamento senza figli annidati, o viceversa/
+    );
+  });
+
+  it('l’audit tiene le alternative del sintetico che non riporta, con i taxa esterni che le rompono', () => {
+    // M1: a contradicted clade with nothing left to report would have no alternative nor taxa from outside: the audit
+    // must say which it dropped.
+    const bare = edited((file) => {
+      delete file.clades['legacy-0298'].synthAlternatives;
+    });
+    expect(problemsOf(bare)).not.toMatch(/legacy-0298/);
+    const kept = structuredClone(audit);
+    delete kept.clades['legacy-0298'].synthAlternatives;
+    expect(validateAudit({ ...kept, runtimeContentSha256: bare.contentSha256 }, bare).join('\n')).toMatch(
+      /legacy-0298: contradicted senza alternative né taxa esterni/
+    );
+    const reasonless = structuredClone(audit);
+    reasonless.clades['legacy-0287'].droppedAlternatives[0].outsideContext = { mrca: 'x', anchors: [], loose: [] };
+    expect(validateAudit(reasonless, runtime).join('\n')).toMatch(
+      /legacy-0287: alternativa scartata senza taxa esterni che la rompano/
+    );
+    // Alternatives and taxa from outside belong to a contradicted clade only.
+    expect(problemsOf(edited((file) => (file.clades['legacy-0313'].mixedWith = ['legacy-0158'])))).toMatch(
+      /legacy-0313: synthAlternatives o mixedWith senza lo stato contradicted/
+    );
   });
 
   it('l’audit deve descrivere lo stesso file: piani, verdetti e copertura', () => {
@@ -581,7 +632,11 @@ describe('collocazioni incerte', () => {
   it('ogni taxon che si sposta, in ogni snodo dove si sposta, con il suo gruppo fratello nel sintetico', () => {
     const parents = {
       q: {
-        root: { id: 'root', arms: [{ childId: 'x' }, { childId: 'y' }], moved: [{ taxon: 'c1', synthSister: ['x'] }] }
+        root: {
+          id: 'root',
+          arms: [{ childId: 'x' }, { childId: 'y' }],
+          moved: [{ taxon: 'c1', synthSister: ['x'], synthMixed: true }]
+        }
       },
       p: {
         root: {
@@ -601,12 +656,13 @@ describe('collocazioni incerte', () => {
         }
       }
     };
-    // By taxon; a taxon that moves at several junctions has one placement each, parents in id order.
+    // By taxon; a taxon that moves at several junctions has one placement each, parents in id order, each saying
+    // whether the synth mixes its members with its `synthSister` (M4).
     expect(uncertainPlacementsOf(parents)).toEqual({
       a1: [{ parentId: 'p', junctionRef: 'j1', member: 'a', synthSister: ['b'] }],
       c1: [
         { parentId: 'p', junctionRef: 'root', member: 'c', synthSister: ['a', 'b'] },
-        { parentId: 'q', junctionRef: 'root', synthSister: ['x'] }
+        { parentId: 'q', junctionRef: 'root', synthSister: ['x'], synthMixed: true }
       ],
       c2: [{ parentId: 'p', junctionRef: 'root', member: 'c', synthSister: ['a'] }]
     });

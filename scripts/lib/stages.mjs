@@ -43,7 +43,7 @@ import {
   minimalMoves,
   outsideAnchors,
   properClusters,
-  sisterAnchors
+  sisterPlacement
 } from './split-analysis.mjs';
 
 export async function mapConcurrent(items, concurrency, mapper) {
@@ -536,8 +536,9 @@ export async function runPipeline({
     const labelsOf = new Map(candidates.map((candidate) => [candidate.id, candidate.labels]));
     out.placements = new Map(
       [...new Set(out.sets.flat())].map((taxon) => {
-        const sister = sisterAnchors(gIndex, context, labelsOf.get(taxon));
-        return [taxon, { synthSister: nameTaxa(rootIds, entries, new Set(sister)), sisterAnchors: sister }];
+        const { labels: sister, mixed } = sisterPlacement(gIndex, context, labelsOf.get(taxon));
+        const synthSister = nameTaxa(rootIds, entries, new Set(sister));
+        return [taxon, { synthSister, sisterAnchors: sister, ...(mixed ? { synthMixed: true } : {}) }];
       })
     );
     return out;
@@ -648,10 +649,17 @@ export async function runPipeline({
         }
       }
       if (verdict.kind === 'contradicted') {
-        entry.alternatives = verdict.alternatives.map((alternative) => ({
-          ...alternative,
-          claimId: addClaim('frontier', contextId, FQ, analysis.placed, alternative)
-        }));
+        // M1: what the synth groups instead is a clade among the context's units only; the clade's own G2 test tells
+        // whether it is one in the wider tree too. Santalales with Caryophyllales among the superasterids is not: the
+        // superrosids sit between them. One that is not stays on record (`outside`), and the clade does not report it.
+        entry.alternatives = verdict.alternatives.map((alternative) => {
+          const beyond = outsideOf(analysis, alternative.units, isOutside);
+          return {
+            ...alternative,
+            claimId: addClaim('frontier', contextId, FQ, analysis.placed, alternative),
+            ...(beyond ? { outside: beyond } : {})
+          };
+        });
       }
       cladeVerdicts.set(local.id, entry);
     }

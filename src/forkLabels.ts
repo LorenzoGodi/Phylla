@@ -6,9 +6,10 @@ import {
   type UncertainPlacement
 } from './branchSupport';
 import type { DrawnJunction, JunctionAbove } from './cladogram';
-import { namedMembers, taxonDisplayName } from './domain';
+import seedJson from './data/seed.json';
+import { namedMembers, scientificParents, taxonDisplayName } from './domain';
 import { normalizeRank, posterRankOf, type PosterRankKey } from './ranks';
-import type { Placement, ScientificNode } from './types';
+import type { Placement, ScientificNode, SeedData } from './types';
 
 /** Legend key of a solid arm: a grouping Open Tree supports, or the classification gives. */
 export const SOLID_BRANCH_LEGEND = 'Relazione sostenuta o data dalla classificazione';
@@ -259,13 +260,19 @@ export interface UncertainArm {
  * sister group there, at the outermost fork it moves at ('Posizione incerta di
  * Aquifoliales: l’albero di sintesi di Open Tree lo colloca accanto a
  * Garryales'). The forks it moves at inside that one are about smaller groups,
- * which a single sentence would blur.
+ * which a single sentence would blur. When the synthetic tree does not keep the
+ * taxon together (`synthMixed`), those are the taxa it mixes its members with
+ * ('Posizione incerta del clade COM: l’albero di sintesi di Open Tree ne mescola
+ * i membri con Sapindales, …'), not a sister group beside it.
  */
 function uncertainPlacementLine({ nodeId, placements }: UncertainArm, nameOf: NameOf): VerdictLine | null {
   const [placement] = placements;
   if (!placement?.synthSister.length) return null;
-  const beside = eachWith(to, placement.synthSister.map(nameOf.the));
-  return [`Posizione incerta ${of(nameOf.the(nodeId))}: ${SYNTH} ${nameOf.pronoun(nodeId)} colloca accanto ${beside}`];
+  const sisters = placement.synthSister.map(nameOf.the);
+  const where = placement.synthMixed
+    ? `ne mescola i membri con ${listOf(sisters)}`
+    : `${nameOf.pronoun(nodeId)} colloca accanto ${eachWith(to, sisters)}`;
+  return [`Posizione incerta ${of(nameOf.the(nodeId))}: ${SYNTH} ${where}`];
 }
 
 /**
@@ -296,11 +303,12 @@ function forkMovedLines(above: JunctionAbove, nodeId: string, nameOf: NameOf): V
 /**
  * A fork whose arms Open Tree mixes beyond a few taxa that move, or where several
  * would explain it alike (`arms_mixed`): the split itself is uncertain, while a
- * nested child is still drawn.
+ * nested child is still drawn. Read from the junction whose arms the fork draws,
+ * also when a view folds it into the one above (see prunedJunction).
  */
 function mixedArmsLine(above: JunctionAbove, nameOf: NameOf): VerdictLine | null {
-  const { junction, planned } = above;
-  if (!planned?.reasons.includes('arms_mixed') || !junction.nestedMembers.length) return null;
+  const { junction, armsPlanned } = above;
+  if (!armsPlanned?.reasons.includes('arms_mixed') || !junction.nestedMembers.length) return null;
   const arms = junction.arms.map((arm) => armName(arm, nameOf));
   return [`Incerta la divisione tra ${listOf(arms)}: ${SYNTH} ne mescola i membri`];
 }
@@ -400,6 +408,58 @@ function mixedStudiesLine(planned: Junction | null, data: VerdictData): VerdictL
 const sameUnits = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((unit) => b.includes(unit));
 
+const verifiedParentOf = scientificParents((seedJson as SeedData).placements);
+
+/**
+ * Whether a node is `ancestorId` or hangs below it in the tree the verification
+ * read (the bundled one): its placements and alternatives were computed there,
+ * so they are compared there, whatever the user has moved since.
+ */
+function isWithin(id: string, ancestorId: string): boolean {
+  for (let cursor: string | undefined = id, steps = 0; cursor && steps <= verifiedParentOf.size; steps += 1) {
+    if (cursor === ancestorId) return true;
+    cursor = verifiedParentOf.get(cursor);
+  }
+  return false;
+}
+
+/**
+ * Whether two groups of poster taxa can both be clades of one tree: they share
+ * nothing, or one holds the other (through the taxa below each, see isWithin).
+ */
+function compatible(a: readonly string[], b: readonly string[]): boolean {
+  const holds = (outer: readonly string[], id: string) => outer.some((unit) => isWithin(id, unit));
+  if (!a.some((id) => holds(b, id) || b.some((unit) => isWithin(unit, id)))) return true;
+  return a.every((id) => holds(b, id)) || b.every((id) => holds(a, id));
+}
+
+/**
+ * The outermost of a taxon's uncertain placements, where the others' parents all
+ * hang: where Open Tree puts it in the widest group it is judged in.
+ */
+function outermostPlacement(placements: readonly UncertainPlacement[]) {
+  return (
+    placements.find((placement) => placements.every((other) => isWithin(other.parentId, placement.parentId))) ??
+    placements[0]
+  );
+}
+
+/**
+ * The clades the panel's placement lines, and the verification's, say Open Tree
+ * draws: each taxon that moves with the taxa it puts it beside (or mixes it with,
+ * which its MRCA holds too). The node's own as its line says it, from the
+ * outermost fork that holds in the view; every other's from the outermost fork
+ * it moves at.
+ */
+function placedClades(data: VerdictData, uncertain: UncertainArm | null): string[][] {
+  const own = uncertain?.placements[0];
+  const recorded = Object.entries(data.uncertainPlacements ?? {}).flatMap(([taxon, placements]) => {
+    const placement = placements.length ? outermostPlacement(placements) : undefined;
+    return placement ? [[taxon, ...placement.synthSister]] : [];
+  });
+  return [...(uncertain && own ? [[uncertain.nodeId, ...own.synthSister]] : []), ...recorded];
+}
+
 /**
  * What the synthetic tree groups instead of a grouping it contradicts, in one
  * sentence: the alternatives recorded for an anonymous clade (the root of its
@@ -411,8 +471,10 @@ const sameUnits = (a: readonly string[], b: readonly string[]) =>
  * grouping's own taxa ('colloca le superrosidi tra Santalales, Caryophyllales e
  * le asteridi'), never 'in questo raggruppamento', which would read as the pair
  * just named. An alternative that the node's own placement line
- * already says (Fagales beside Fabales, for Fagales) is left out, and the line
- * too when nothing else is left to say.
+ * already says (Fagales beside Fabales, for Fagales) is left out, and so is one
+ * that a placement line would contradict (Santalales with Caryophyllales, where
+ * Santalales is beside the superrosids: see placedClades); the line too when
+ * nothing else is left to say.
  */
 function contradictedLine(
   above: JunctionAbove,
@@ -439,8 +501,11 @@ function contradictedLine(
     sister.length > 0 &&
     ((units.includes(node!) && units.every((unit) => unit === node || sister.includes(unit))) ||
       sameUnits(units, sister));
-  const groups = alternatives
-    .filter((alternative) => !said(alternative))
+  const unsaid = alternatives.filter((alternative) => !said(alternative));
+  // Never beside a placement line that contradicts it, on this panel or another.
+  const placed = placedClades(data, uncertain);
+  const groups = unsaid
+    .filter(({ units }) => placed.every((clade) => compatible(units, clade)))
     .map(({ units }) => {
       const [first, ...rest] = units.map(nameOf.the);
       return rest.length ? `${first} con ${listOf(rest)}` : first;
@@ -462,7 +527,8 @@ function contradictedLine(
   }
   if (instead) return [`${head} raggruppa invece ${instead}`];
   if (others) return [`${head} colloca in questo raggruppamento anche ${others}`];
-  if (alternatives.length) return null;
+  // The node's own placement line already says what Open Tree draws instead.
+  if (unsaid.length < alternatives.length) return null;
   return [`${head} disegna diversamente questo raggruppamento`];
 }
 
@@ -676,10 +742,10 @@ function ofThe(count: number, noun: RankNoun): string {
 const COVERAGE_CHANGED_LINE = 'Conti non aggiornati: i figli del gruppo sono cambiati dopo la verifica su Open Tree';
 
 /**
- * What the Inspector says of a parent's members (its coverage): how many of its
- * children in Open Tree's taxonomy the poster shows and some that it does not
- * ('Mancano' when the list is complete, 'Mancano, tra gli altri' when it is a
- * selection), or that it shows them all; then local children Open Tree places
+ * What the Inspector says of a parent's members (its coverage): how many of the
+ * children Open Tree's taxonomy attributes to it the poster shows, and some that
+ * it does not ('Tra i mancanti', never presented as the whole list, which is Open
+ * Tree's to give), or that it shows them all; then local children Open Tree places
  * elsewhere or does not know. Species lists hold synonyms and hybrids, so at
  * that level there are neither numbers nor examples, only whether the poster
  * shows one species or some; when nothing is counted because Open Tree files the

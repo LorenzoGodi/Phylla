@@ -21,11 +21,16 @@ const text = (lines: VerdictLine[]) => lines.map((line) => lineText(line).replac
 const nameOf = nodeNamer(seed.nodes, seed.placements);
 
 /** What the Inspector says of the grouping above a taxon, in the default view or another. */
-function placementOf(name: string, nodes: ScientificNode[] = seed.nodes, placements: Placement[] = seed.placements) {
+function placementOf(
+  name: string,
+  nodes: ScientificNode[] = seed.nodes,
+  placements: Placement[] = seed.placements,
+  data?: VerdictData
+) {
   const view = visibleTree({ nodes, placements, collapsedIds: [], rankFilter: null });
   const id = nodes.find((node) => node.canonicalName === name)!.id;
   const { above, uncertain } = describeBranches(id, view.nodes, view.placements, view);
-  return placementLines(above, nodeNamer(nodes, placements), undefined, { nodeId: id, placements: uncertain });
+  return placementLines(above, nodeNamer(nodes, placements), data, { nodeId: id, placements: uncertain });
 }
 const coverageOf = (name: string) => text(coverageLines(idOf(name), name, nameOf));
 /** Every line the Inspector says of the grouping above a taxon, for each taxon of the poster. */
@@ -227,9 +232,9 @@ describe('verdetti di Open Tree nell’inspector', () => {
       'Posizione incerta di Fagales: l’albero di sintesi di Open Tree lo colloca accanto a Fabales'
     ]);
     // The COM clade moves (F1): the fork keeps the studies of its test among the fabids, and COM's own line says
-    // where Open Tree places it.
+    // where Open Tree places it. Open Tree does not keep it together: it mixes its members with those orders (M4).
     expect(text(placementOf('clade COM'))).toEqual([
-      'Posizione incerta del clade COM: l’albero di sintesi di Open Tree lo colloca accanto a Sapindales, Huerteales, Brassicales e Malvales',
+      'Posizione incerta del clade COM: l’albero di sintesi di Open Tree ne mescola i membri con Sapindales, Huerteales, Brassicales e Malvales',
       'Raggruppamento con il clade azotofissatore sostenuto da 8 studi, contestato da 1 studio (Morris et al. 2018)'
     ]);
     expect(text(placementOf('clade azotofissatore'))).toEqual([
@@ -243,13 +248,52 @@ describe('verdetti di Open Tree nell’inspector', () => {
     expect(text(placementOf('Oxalidales'))).toEqual([
       'L’albero di sintesi di Open Tree raggruppa invece Celastrales con Malpighiales, e colloca Sapindales, Huerteales, Brassicales e Malvales tra Oxalidales e Malpighiales'
     ]);
-    // Several groups: the outside taxa after a semicolon; an anonymous clade among the grouping's arms by its taxa.
+    // An anonymous clade among the grouping's arms by its taxa. Myrtales with Picramniales, Sapindales, Huerteales,
+    // Brassicales and Malvales is a clade among the malvids only: in the wider tree it holds every fabid (Myrtales sits
+    // beside Zygophyllales), so it is not said (M1).
     expect(text(placementOf('Myrtales'))[0]).toBe(
-      'L’albero di sintesi di Open Tree raggruppa invece Geraniales con Crossosomatales, e Myrtales con Picramniales, Sapindales, Huerteales, Brassicales e Malvales; colloca le eurosidi I (fabidi) tra Myrtales, Crossosomatales e altri 5'
+      'L’albero di sintesi di Open Tree raggruppa invece Geraniales con Crossosomatales, e colloca le eurosidi I (fabidi) tra Myrtales, Crossosomatales e altri 5'
     );
-    expect(text(placementOf('Santalales'))[0]).toBe(
-      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi, e Santalales con Caryophyllales; colloca le superrosidi tra Santalales, Caryophyllales e le asteridi'
+    // Nor Santalales with Caryophyllales, a pair among the superasterids only: Open Tree puts the superrosids between
+    // them, as Santalales' own line says.
+    expect(text(placementOf('Santalales'))).toEqual([
+      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi, e colloca le superrosidi tra Santalales, Caryophyllales e le asteridi',
+      'Posizione incerta di Santalales: l’albero di sintesi di Open Tree lo colloca accanto alle superrosidi',
+      'Posizione incerta di Caryophyllales per l’albero di sintesi di Open Tree'
+    ]);
+    expect(text(placementOf('asteridi'))).toEqual([
+      'L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi, e colloca le superrosidi tra Caryophyllales e le asteridi'
+    ]);
+    // Whatever the data says, a panel never prints an alternative that a placement line contradicts: with the pair
+    // put back into #0287's alternatives, as the verification once had it, neither panel says it, since Santalales'
+    // line puts it beside the superrosids.
+    const pair = { units: [idOf('Santalales'), idOf('Caryophyllales')], status: 'contested' as const };
+    const before: VerdictData = {
+      ...BRANCH_SUPPORT,
+      clades: {
+        ...BRANCH_SUPPORT.clades,
+        'legacy-0287': {
+          ...BRANCH_SUPPORT.clades['legacy-0287'],
+          synthAlternatives: [...(BRANCH_SUPPORT.clades['legacy-0287'].synthAlternatives ?? []), pair]
+        }
+      }
+    };
+    for (const name of ['Santalales', 'asteridi', 'Caryophyllales']) {
+      const lines = text(placementOf(name, seed.nodes, seed.placements, before));
+      expect(lines.join('\n'), name).not.toMatch(/Santalales con Caryophyllales/);
+      expect(lines[0], name).toMatch(
+        /^L’albero di sintesi di Open Tree raggruppa invece Berberidopsidales con le asteridi/
+      );
+    }
+    // Open Tree's placements and alternatives are compared in the tree the verification read: with Berberidopsidales
+    // moved into the superrosids by the user, Berberidopsidales with the asterids still holds beside Santalales' place
+    // next to the superrosids, as it does in Open Tree.
+    const moved = seed.placements.map((placement) =>
+      placement.childId === idOf('Berberidopsidales') && placement.status === 'active'
+        ? { ...placement, parentId: idOf('superrosidi') }
+        : placement
     );
+    expect(text(placementOf('asteridi', seed.nodes, moved))).toEqual(text(placementOf('asteridi')));
     // Caryophyllales beside Santalales is its own line's: one line per fact. The superrosids are among Caryophyllales
     // and the asterids, not in the pair of Berberidopsidales and the asterids.
     expect(text(placementOf('Caryophyllales'))).toEqual([
@@ -742,14 +786,39 @@ describe('verdetti di Open Tree nell’inspector', () => {
       ).toEqual([
         'L’albero di sintesi di Open Tree raggruppa invece Pinales con Cupressales, e colloca Cycadopsida tra Araucariales e Cupressales'
       ]);
-      // An alternative the node's own placement line says (Pinales beside Cupressales) goes; with none left, the line.
+      // An alternative the node's own placement line says (Pinales beside Cupressales) goes, and so does one it
+      // contradicts (Pinaceae, in Pinales, with Araucariales and Gnetopsida); with none left, the line.
       const pinales = {
         nodeId: idOf('Pinales'),
         placements: [{ ...BRANCH_SUPPORT.uncertainPlacements[idOf('Pinales')][0], synthSister: [idOf('Cupressales')] }]
       };
       expect(text(placementLines(atRoot, nameOf, data, pinales))).toEqual([
+        'Posizione incerta di Pinales: l’albero di sintesi di Open Tree lo colloca accanto a Cupressales'
+      ]);
+      // One it agrees with stays: Araucariales with Gnetopsida, apart from Pinales and Cupressales.
+      const agreeing = {
+        ...data,
+        clades: {
+          [base.parentId]: {
+            status: 'contradicted' as const,
+            synthAlternatives: [units('Pinales', 'Cupressales'), units('Araucariales', 'Gnetopsida')]
+          }
+        }
+      };
+      expect(text(placementLines(atRoot, nameOf, agreeing, pinales))).toEqual([
         'Posizione incerta di Pinales: l’albero di sintesi di Open Tree lo colloca accanto a Cupressales',
-        'L’albero di sintesi di Open Tree raggruppa invece Araucariales con Gnetopsida e Pinaceae'
+        'L’albero di sintesi di Open Tree raggruppa invece Araucariales con Gnetopsida'
+      ]);
+      // With only contradicted ones and nothing said, the grouping is drawn otherwise, as without alternatives.
+      const contradicting = {
+        ...data,
+        clades: {
+          [base.parentId]: { status: 'contradicted' as const, synthAlternatives: [units('Pinaceae', 'Araucariaceae')] }
+        }
+      };
+      expect(text(placementLines(atRoot, nameOf, contradicting, pinales))).toEqual([
+        'Posizione incerta di Pinales: l’albero di sintesi di Open Tree lo colloca accanto a Cupressales',
+        'L’albero di sintesi di Open Tree disegna diversamente questo raggruppamento'
       ]);
       const alone = {
         ...data,
@@ -802,10 +871,12 @@ describe('verdetti di Open Tree nell’inspector', () => {
 
     it('dice una divisione incerta quando nessuno spostamento spiega i bracci mescolati', () => {
       const gnetopsida = describeBranches(idOf('Gnetopsida'), seed.nodes, activePlacements(seed.placements)).above!;
+      const planned: Junction = { ...gnetopsida.planned!, reasons: ['members_nested', 'arms_mixed'], moved: undefined };
       const mixed: JunctionAbove = {
         ...gnetopsida,
         junction: { ...gnetopsida.junction, stroke: 'dashed' },
-        planned: { ...gnetopsida.planned!, reasons: ['members_nested', 'arms_mixed'], moved: undefined },
+        planned,
+        armsPlanned: planned,
         moved: []
       };
       expect(linesOf(mixed)[0]).toBe(
@@ -814,6 +885,17 @@ describe('verdetti di Open Tree nell’inspector', () => {
       // With the nested child hidden by the view, the arms are no longer the ones Open Tree mixes.
       expect(linesOf({ ...mixed, junction: { ...mixed.junction, nestedMembers: [] } }).join('\n')).not.toMatch(
         /Incerta la divisione/
+      );
+      // A view that folds the mixed junction into the given one above it (see prunedJunction): the drawn fork stands
+      // for the given grouping, and still draws the mixed junction's arms, whose split the line says.
+      const folded: JunctionAbove = {
+        ...mixed,
+        junction: { ...mixed.junction, id: 'root', status: 'given' },
+        planned: { ...gnetopsida.planned!, id: 'root', status: 'given', reasons: [], evidence: undefined },
+        armsPlanned: planned
+      };
+      expect(linesOf(folded)[0]).toBe(
+        'Incerta la divisione tra Pinopsida e Gnetopsida: l’albero di sintesi di Open Tree ne mescola i membri'
       );
     });
 

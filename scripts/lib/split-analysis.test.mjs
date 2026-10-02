@@ -11,7 +11,7 @@ import {
   minimalMoves,
   outsideAnchors,
   restrict,
-  sisterAnchors
+  sisterPlacement
 } from './split-analysis.mjs';
 import { disableNetwork, fixture } from './test-support.mjs';
 
@@ -284,7 +284,7 @@ describe('quali taxa si spostano e quali taxa esterni stanno dentro un clade', (
     expect(found).toEqual({ size: 1, sets: [['Pinales']], scattered: [] });
     // Its sister group: the other conifers and the gnetophytes.
     const context = [...effective(pinopsida), ...effective(gnetopsida)];
-    expect(sisterAnchors(gIndex, context, inPinales)).toEqual(
+    expect(sisterPlacement(gIndex, context, inPinales).labels).toEqual(
       [...others, ...effective(gnetopsida)].sort(compareCodeUnits)
     );
   });
@@ -304,7 +304,11 @@ describe('quali taxa si spostano e quali taxa esterni stanno dentro un clade', (
     );
     // Removing a whole arm is no move: the arm would be empty.
     expect(found).toEqual({ size: 1, sets: [['Dilleniales']], scattered: [] });
-    expect(sisterAnchors(indexTree(parseNewick(newick)), ['g', 'd', 'p1', 'p2'], ['d'])).toEqual(['g']);
+    // Beside a sister group (M4: not taxa it is mixed with).
+    expect(sisterPlacement(indexTree(parseNewick(newick)), ['g', 'd', 'p1', 'p2'], ['d'])).toEqual({
+      labels: ['g'],
+      mixed: false
+    });
   });
 
   it('un membro che resta fuori dal fratello e dal resto (Vitales accanto a Saxifragales e alle rosidi)', () => {
@@ -320,7 +324,10 @@ describe('quali taxa si spostano e quali taxa esterni stanno dentro un clade', (
     );
     // The eurosids would leave Vitales apart too, but they are four fifths of the rosids: the group, not a taxon of it.
     expect(found).toEqual({ size: 1, sets: [['Vitales']], scattered: [] });
-    expect(sisterAnchors(indexTree(parseNewick(newick)), ['s', 'v', ...rosids], ['v'])).toEqual([...rosids, 's']);
+    expect(sisterPlacement(indexTree(parseNewick(newick)), ['s', 'v', ...rosids], ['v']).labels).toEqual([
+      ...rosids,
+      's'
+    ]);
   });
 
   it('due membri lungo il percorso (Santalales e Caryophyllales); al più due terzi di un braccio si spostano', () => {
@@ -344,7 +351,11 @@ describe('quali taxa si spostano e quali taxa esterni stanno dentro un clade', (
     });
     expect(moves(newick, groups, candidates, { maxSize: 1 })).toBeNull();
     // Caryophyllales sits beside the superrosids and Santalales.
-    expect(sisterAnchors(indexTree(parseNewick(newick)), groups.flat(), ['car'])).toEqual(['san', 'sr1', 'sr2']);
+    expect(sisterPlacement(indexTree(parseNewick(newick)), groups.flat(), ['car']).labels).toEqual([
+      'san',
+      'sr1',
+      'sr2'
+    ]);
   });
 
   it('ogni insieme minimo resta agli atti; il sintetico che tiene insieme un taxon decide, e lo si dice', () => {
@@ -427,9 +438,13 @@ describe('quali taxa si spostano e quali taxa esterni stanno dentro un clade', (
       ]
     });
     expect(found).toEqual({ size: 1, sets: [['clade COM']], scattered: ['clade COM'] });
-    // Not a clade of the synth: it is mixed with Sapindales and Malvales.
+    // Not a clade of the synth: it is mixed with Sapindales and Malvales, inside its own MRCA, so the sentence says
+    // Open Tree mixes its members with them, not that it sits beside them (M4).
     const context = ['o', 'mp', 'ce', 'n1', 'n2', 'n3', 'n4', 's', 'm', 'pi'];
-    expect(sisterAnchors(indexTree(parseNewick(newick)), context, ['o', 'mp', 'ce'])).toEqual(['m', 's']);
+    expect(sisterPlacement(indexTree(parseNewick(newick)), context, ['o', 'mp', 'ce'])).toEqual({
+      labels: ['m', 's'],
+      mixed: true
+    });
   });
 
   it('un taxon esterno al contesto che il sintetico mette dentro il clade lo contraddice', () => {

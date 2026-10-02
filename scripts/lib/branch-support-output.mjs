@@ -66,11 +66,14 @@ import { chooseMoves, junctionId } from './split-analysis.mjs';
  *   for a taxon from outside the grouping that the synth places inside it (the COM clade among the malvids)
  * @property {string[]} synthSister where the synth puts it: the poster taxa of its sister group among the junction's
  *   (and the outside taxa's) anchors, or those it is mixed with when the synth does not keep it together
+ * @property {true} [synthMixed] M4: only when the synth does not keep it together among those anchors (the COM clade):
+ *   `synthSister` are then the taxa its members are mixed with, not a sister group
  * @typedef {object} UncertainPlacement a poster taxon that moves (`moved`): its incoming arm is dashed
  * @property {string} parentId the plan whose junction it moves at
  * @property {string} junctionRef that junction's id
  * @property {string} [member] as in `moved`
  * @property {string[]} synthSister as in `moved`
+ * @property {true} [synthMixed] as in `moved`
  * @typedef {object} ParentPlan
  * @property {string} parentId
  * @property {string|null} parentName
@@ -101,7 +104,9 @@ import { chooseMoves, junctionId } from './split-analysis.mjs';
  * @typedef {object} CladeVerdict one per anonymous clade
  * @property {Exclude<JunctionStatus, 'given'>} status
  * @property {Array<{units: string[], status: JunctionStatus}>} [synthAlternatives] `contradicted`: what Open Tree
- *   groups instead (frontier units of the clade's named context)
+ *   groups instead (frontier units of the clade's named context), only where the grouping is a clade of the synth
+ *   among every poster taxon (M1: no taxon from outside the context inside its MRCA, the clade's own G2 test); the
+ *   audit keeps the others in `droppedAlternatives`, with the taxa from outside that break them
  * @property {string[]} [mixedWith] `contradicted`: poster taxa outside the clade's named context that the synth places
  *   inside the clade (the highest of them), which no move explains (when one does, the clade has the status of its
  *   test within the context, and its root junction names the taxa that move)
@@ -326,10 +331,11 @@ const movedRecords = (resolved, member) => {
   return resolved
     .flatMap((moves) => moves?.moved ?? [])
     .filter(({ taxon }) => !seen.has(taxon) && seen.add(taxon))
-    .map(({ taxon, synthSister, sisterAnchors }) => ({
+    .map(({ taxon, synthSister, synthMixed, sisterAnchors }) => ({
       taxon,
       ...(member(taxon) ? { member: member(taxon) } : {}),
       synthSister: [...synthSister],
+      ...(synthMixed ? { synthMixed } : {}),
       sisterAnchors: [...sisterAnchors]
     }));
 };
@@ -473,11 +479,26 @@ function cladeVerdictOf(branchId, entry, claims, mixing) {
     verdict.evidence = claim.evidence;
   } else if (kind === 'contradicted') {
     verdict.status = 'contradicted';
-    if (entry.alternatives.length) {
-      verdict.synthAlternatives = entry.alternatives.map((alternative) => {
-        const claim = claims.get(alternative.claimId);
-        return { units: [...alternative.units], status: claim.status, synthNodeIds: [...alternative.pathNodes] };
-      });
+    // M1: an alternative that taxa from outside the context break is not one in the wider tree (Santalales with
+    // Caryophyllales, whose MRCA holds the superrosids): the audit keeps it, the runtime file does not report it.
+    const record = (alternative) => ({
+      units: [...alternative.units],
+      status: claims.get(alternative.claimId).status,
+      synthNodeIds: [...alternative.pathNodes]
+    });
+    const holding = entry.alternatives.filter((alternative) => !alternative.outside);
+    const broken = entry.alternatives.filter((alternative) => alternative.outside);
+    if (holding.length) verdict.synthAlternatives = holding.map(record);
+    if (broken.length) {
+      verdict.droppedAlternatives = broken.map((alternative) => ({
+        ...record(alternative),
+        mixedWith: [...alternative.outside.mixedWith],
+        outsideContext: {
+          mrca: alternative.outside.mrca,
+          anchors: [...alternative.outside.anchors],
+          loose: [...alternative.outside.loose]
+        }
+      }));
     }
   } else if (kind === 'untestable') {
     verdict.status = 'untestable';
@@ -507,6 +528,7 @@ function cladeVerdictOf(branchId, entry, claims, mixing) {
     'status',
     'unplacedUnits',
     'synthAlternatives',
+    'droppedAlternatives',
     'mixedWith',
     'outsideContext',
     'withinContext',
@@ -663,10 +685,11 @@ export function slimJunction(junction) {
     unplacedMembers: [...junction.unplacedMembers]
   };
   if (junction.moved) {
-    out.moved = junction.moved.map(({ taxon, member, synthSister }) => ({
+    out.moved = junction.moved.map(({ taxon, member, synthSister, synthMixed }) => ({
       taxon,
       ...(member ? { member } : {}),
-      synthSister: [...synthSister]
+      synthSister: [...synthSister],
+      ...(synthMixed ? { synthMixed } : {})
     }));
   }
   if (junction.mixedWith) out.mixedWith = [...junction.mixedWith];
@@ -708,9 +731,15 @@ export function uncertainPlacementsOf(parents) {
   const byTaxon = new Map();
   for (const parentId of Object.keys(parents).sort(compareCodeUnits)) {
     walkJunctions(parents[parentId].root, (junction) => {
-      for (const { taxon, member, synthSister } of junction.moved ?? []) {
+      for (const { taxon, member, synthSister, synthMixed } of junction.moved ?? []) {
         const list = byTaxon.get(taxon) ?? [];
-        list.push({ parentId, junctionRef: junction.id, ...(member ? { member } : {}), synthSister: [...synthSister] });
+        list.push({
+          parentId,
+          junctionRef: junction.id,
+          ...(member ? { member } : {}),
+          synthSister: [...synthSister],
+          ...(synthMixed ? { synthMixed } : {})
+        });
         byTaxon.set(taxon, list);
       }
     });
@@ -1115,7 +1144,12 @@ const junctionSchema = z.lazy(() =>
       moved: z
         .array(
           z
-            .object({ taxon: z.string().min(1), member: z.string().min(1).optional(), synthSister: idList.min(1) })
+            .object({
+              taxon: z.string().min(1),
+              member: z.string().min(1).optional(),
+              synthSister: idList.min(1),
+              synthMixed: z.literal(true).optional()
+            })
             .strict()
         )
         .min(1)
@@ -1153,7 +1187,8 @@ const uncertainPlacementSchema = z
     parentId: z.string().min(1),
     junctionRef: z.string().regex(/^(root|j[0-9a-f]{8})$/),
     member: z.string().min(1).optional(),
-    synthSister: idList.min(1)
+    synthSister: idList.min(1),
+    synthMixed: z.literal(true).optional()
   })
   .strict();
 const count = z.number().int().nonnegative();
@@ -1376,12 +1411,14 @@ export function validateRuntime(file, tree) {
       if (junction.dissolved && junction.shape !== 'rake')
         problems.push(`${where}: assorbe raggruppamenti ma non è un pettine`);
       // F1: a nested child is explained by taxa that move below the arms, or the split is uncertain (`arms_mixed`);
-      // a taxon that moves lies in the child it names, or outside the parent when it names none.
+      // a taxon that moves lies in the child it names, or outside the parent when it names none. Taxa below the arms
+      // may also move for the taxa from outside mixed into the grouping, beside `arms_mixed`: only the audit tells the
+      // nesting's moves apart (`moves[].kind`, see validateAudit), so here a nesting needs one or the other.
       const mixedArms = junction.reasons.includes('arms_mixed');
       if (mixedArms && !junction.nestedMembers.length) problems.push(`${where}: arms_mixed senza figli annidati`);
       const movedBelow = (junction.moved ?? []).filter((entry) => entry.member);
-      if (junction.nestedMembers.length && mixedArms === movedBelow.length > 0)
-        problems.push(`${where}: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi`);
+      if (junction.nestedMembers.length && !mixedArms && !movedBelow.length)
+        problems.push(`${where}: figli annidati senza taxa che si spostano né arms_mixed`);
       for (const entry of junction.moved ?? []) {
         if (!tree.nodeById.has(entry.taxon)) problems.push(`${where}: ${entry.taxon} si sposta ma è sconosciuto`);
         else if (entry.member ? !own.has(entry.member) || !tree.isWithin(entry.taxon, entry.member) : false)
@@ -1427,10 +1464,11 @@ export function validateRuntime(file, tree) {
   for (const studyId of Object.keys(file.studies))
     if (!cited.has(studyId)) problems.push(`studies: ${studyId} non è citato`);
   // 6. clade verdicts: alternatives or taxa from outside the context only when contradicted, unplaced units only when
-  // untestable; the taxa from outside lie outside the clade's context.
+  // untestable; the taxa from outside lie outside the clade's context. A contradicted clade may have neither, when
+  // every alternative was dropped as no clade of the wider tree (M1): the audit says which (validateAudit).
   for (const [cladeId, verdict] of Object.entries(file.clades)) {
-    if ((verdict.status === 'contradicted') !== Boolean(verdict.synthAlternatives || verdict.mixedWith))
-      problems.push(`${cladeId}: synthAlternatives o mixedWith e stato contradicted non coincidono`);
+    if (verdict.status !== 'contradicted' && (verdict.synthAlternatives || verdict.mixedWith))
+      problems.push(`${cladeId}: synthAlternatives o mixedWith senza lo stato contradicted`);
     const context = tree.ctx(cladeId);
     if (
       (verdict.mixedWith ?? []).some(
@@ -1546,6 +1584,17 @@ export function validateAudit(audit, runtime) {
     walkJunctions(full.root, (junction) => {
       if (junction.stroke !== strokeOf(junction.status, junction.evidence, junction.reasons))
         problems.push(`audit: ${parentId}/${junction.id} tratto errato`);
+      // M3: a nested child is explained by the nesting's own moves (not those of the taxa from outside mixed into the
+      // grouping), or the split is uncertain (`arms_mixed`): never both, never neither.
+      const nesting = (junction.moves ?? []).find((moves) => moves.kind === 'nesting');
+      if (Boolean(nesting) !== junction.nestedMembers.length > 0)
+        problems.push(
+          `audit: ${parentId}/${junction.id}: spiegazione dell’annidamento senza figli annidati, o viceversa`
+        );
+      if (nesting && junction.reasons.includes('arms_mixed') === Boolean(nesting.chosen))
+        problems.push(
+          `audit: ${parentId}/${junction.id}: figli annidati senza taxa che si spostano né arms_mixed, o con entrambi`
+        );
       // F1: every smallest set is on record; the one blamed is one of them, by a named rule when there were several,
       // and its taxa are those that move there.
       for (const moves of junction.moves ?? []) {
@@ -1562,8 +1611,20 @@ export function validateAudit(audit, runtime) {
       problems.push(`audit: ${parentId}: evidenze della radice diverse da quelle del clade`);
   }
   for (const [cladeId, verdict] of Object.entries(runtime.clades)) {
-    if (!audit.clades?.[cladeId] || !same(slimClade(audit.clades[cladeId]), verdict))
+    const full = audit.clades?.[cladeId];
+    if (!full || !same(slimClade(full), verdict))
       problems.push(`audit: il verdetto di ${cladeId} non è quello del file di runtime`);
+    // M1: a contradicted clade says what the synth groups instead, or which taxa from outside sit inside it; an
+    // alternative it does not report is one that taxa from outside the context break.
+    const dropped = full?.droppedAlternatives ?? [];
+    if (verdict.status === 'contradicted' && !full?.synthAlternatives && !full?.mixedWith && !dropped.length)
+      problems.push(`audit: ${cladeId}: contradicted senza alternative né taxa esterni`);
+    if (
+      dropped.some(
+        (alternative) => !alternative.outsideContext.anchors.length && !alternative.outsideContext.loose.length
+      )
+    )
+      problems.push(`audit: ${cladeId}: alternativa scartata senza taxa esterni che la rompano`);
   }
   for (const [parentId, entry] of Object.entries(runtime.coverage)) {
     const { evidence, ...full } = audit.coverage?.[parentId] ?? {};

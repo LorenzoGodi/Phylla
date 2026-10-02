@@ -41,7 +41,7 @@ const APG_SUNK_FAMILIES = Object.freeze({
 });
 
 export const POLICY = Object.freeze({
-  id: 'unit-majority-7+coverage-5',
+  id: 'unit-majority-8+coverage-5',
   tnrs: { contextName: 'Land plants', synonymRanks: ['specie', 'sottospecie', 'cultivar'] },
   anchors: {
     includeInternalNamedNodes: true,
@@ -78,6 +78,11 @@ export const POLICY = Object.freeze({
   // A local clade whose synth MRCA (in Γ) holds an anchor of a poster taxon outside the clade's context, other than
   // one that holds a clade anchor itself (a wider circumscription), is contradicted.
   outsideContext: 'mrca-holds-foreign-anchor⇒contradicted',
+  // M1: what the synth groups instead of a contradicted clade is a clade among its context's units only; it is
+  // reported only when the same test finds no poster taxon from outside the context inside its MRCA, so that it holds
+  // in every enclosing context (Santalales with Caryophyllales among the superasterids does not: the superrosids sit
+  // between them). The audit keeps the others.
+  synthAlternatives: 'cluster-of-the-context and mrca-holds-no-foreign-anchor, else audit-only',
   // F1: a fork whose arms the synth nests, or a grouping it mixes with taxa from outside (when that is its only
   // problem), is explained by the fewest poster taxa that move ("rogue" taxa): removing them leaves every arm a clade,
   // or the grouping's MRCA free of outside taxa. At most two thirds of a group's anchors may move. Every smallest set is
@@ -92,7 +97,7 @@ export const POLICY = Object.freeze({
   uncertainPlacements: 'moved taxa; unexplained-nesting⇒fork-dashed; explained-mixing⇒status-of-the-inner-test',
   // Where the synth puts a moved taxon: the poster taxa of its sister group among the junction's anchors, or those it
   // is mixed with when the synth does not keep it together.
-  synthSister: 'sister-group-in-the-restriction, else-the-taxa-inside-its-mrca',
+  synthSister: 'sister-group-in-the-restriction, else-the-taxa-inside-its-mrca(synthMixed)',
   // Study labels: one author by surname, two joined by "&", more as the first one "et al.".
   studyLabel: 'surname|surname-&-surname|surname-et-al. + year',
   coverage: {
@@ -142,7 +147,7 @@ export const SPECIES_LEVEL_RANKS = new Set(['species', 'subspecies', 'varietas',
 export const TIP_RANKS = new Set(POLICY.tnrs.synonymRanks);
 export const CORE_MAX_DEPTH = POLICY.anchors.coreMaxDepth;
 
-export const ALGORITHM_VERSION = 'phylla-branch-support-8';
+export const ALGORITHM_VERSION = 'phylla-branch-support-9';
 export const GENERATOR = 'scripts/review-branch-support.mjs';
 export const SCHEMA_VERSION = 2;
 export const FILE_KIND = 'phylla-branch-support';

@@ -121,7 +121,8 @@ export function visibleTree(options: {
       (placement) => visible.has(placement.childId) && visible.has(placement.parentId)
     ),
     allActivePlacements,
-    allNodes: options.nodes
+    allNodes: options.nodes,
+    collapsedIds: options.collapsedIds
   };
 }
 

@@ -759,7 +759,11 @@ export function TreeCanvas() {
     const { children } = buildRelations(allActivePlacements);
     const collapsedIds = new Set(layoutState.collapsedIds);
     const kindById = new Map(nodes.map((node) => [node.id, node.kind]));
-    const visual = buildVisualCladogram(visibleNodes, visiblePlacements, { allActivePlacements, allNodes: nodes });
+    const visual = buildVisualCladogram(visibleNodes, visiblePlacements, {
+      allActivePlacements,
+      allNodes: nodes,
+      collapsedIds: layoutState.collapsedIds
+    });
 
     // The veil gets the time to rise before the old tree is swapped.
     const veilRisen =

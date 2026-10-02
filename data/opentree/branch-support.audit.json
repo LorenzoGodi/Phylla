@@ -2,11 +2,11 @@
   "schemaVersion": 2,
   "kind": "phylla-branch-support-audit",
   "generator": "scripts/review-branch-support.mjs",
-  "algorithmVersion": "phylla-branch-support-8",
+  "algorithmVersion": "phylla-branch-support-9",
   "policy": {
-    "id": "unit-majority-7+coverage-5",
+    "id": "unit-majority-8+coverage-5",
     "tier2": "on",
-    "sha256": "391c4378c5b6f0072e892975fc3749013456f096f4c528be940a493aaffcc83b"
+    "sha256": "bb93cef6621a7f1df500521804bd03c3e9358aac8c6181be1cfa4579164f6e9c"
   },
   "provider": {
     "name": "Open Tree of Life",
@@ -33,7 +33,7 @@
     "syntheticTreeMetadataHash": "14266aa18503c408442c7cc8cdc62b4844c69df9c7abb5dcf4d6a49a0f1d6c73",
     "taxonomyMetadataHash": "84168258f67cee6531d79421e65f9ca35f9f13963ac2d9f8c4aa8f79d290c048"
   },
-  "runtimeContentSha256": "ef8f415862dbdbbb85a77f8b1f1c53050cfdae5c9af9f5d19d05b1edf650824f",
+  "runtimeContentSha256": "e7a5b7e3f5993c45697c063f2b9203d2df727600eae76527ee24dd84e045db1a",
   "warnings": [],
   "mappings": [
     {
@@ -37139,6 +37139,7 @@
               "legacy-0264",
               "legacy-0272"
             ],
+            "synthMixed": true,
             "sisterAnchors": [
               "mrcaott21755ott56908",
               "mrcaott30220ott181666",
@@ -41908,6 +41909,7 @@
               "legacy-0264",
               "legacy-0272"
             ],
+            "synthMixed": true,
             "sisterAnchors": [
               "mrcaott21755ott56908",
               "mrcaott30220ott181666",
@@ -51660,7 +51662,9 @@
           "synthNodeIds": [
             "mrcaott607ott14140"
           ]
-        },
+        }
+      ],
+      "droppedAlternatives": [
         {
           "units": [
             "legacy-0252",
@@ -51673,7 +51677,70 @@
           "status": "contested",
           "synthNodeIds": [
             "mrcaott2ott1276"
-          ]
+          ],
+          "mixedWith": [
+            "legacy-0175"
+          ],
+          "outsideContext": {
+            "mrca": "mrcaott2ott1276",
+            "anchors": [
+              "mrcaott10421ott366133",
+              "mrcaott12006ott31954",
+              "mrcaott130746ott838850",
+              "mrcaott1448ott10421",
+              "mrcaott1448ott208011",
+              "mrcaott1448ott21713",
+              "mrcaott17280ott152624",
+              "mrcaott18466ott148077",
+              "mrcaott22991ott39118",
+              "mrcaott2511ott253321",
+              "mrcaott27769ott337509",
+              "mrcaott2ott10190",
+              "mrcaott31106ott59337",
+              "mrcaott345ott55887",
+              "mrcaott371ott34788",
+              "mrcaott39118ott472756",
+              "mrcaott46579ott66017",
+              "mrcaott65309ott534750",
+              "ott1006246",
+              "ott1036598",
+              "ott1069309",
+              "ott1072884",
+              "ott1079477",
+              "ott109494",
+              "ott138717",
+              "ott156929",
+              "ott208027",
+              "ott208031",
+              "ott259066",
+              "ott267705",
+              "ott267709",
+              "ott333885",
+              "ott359905",
+              "ott372826",
+              "ott372830",
+              "ott379272",
+              "ott379277",
+              "ott3902985",
+              "ott39536",
+              "ott39541",
+              "ott424336",
+              "ott438186",
+              "ott520955",
+              "ott554266",
+              "ott560323",
+              "ott618036",
+              "ott658505",
+              "ott7055044",
+              "ott715348",
+              "ott756493",
+              "ott827033",
+              "ott841511",
+              "ott956360",
+              "ott972654"
+            ],
+            "loose": []
+          }
         }
       ],
       "mixedWith": [
@@ -52384,7 +52451,9 @@
           "synthNodeIds": [
             "mrcaott248ott67236"
           ]
-        },
+        }
+      ],
+      "droppedAlternatives": [
         {
           "units": [
             "legacy-0286",
@@ -52393,7 +52462,105 @@
           "status": "contested",
           "synthNodeIds": [
             "mrcaott2ott557"
-          ]
+          ],
+          "mixedWith": [
+            "legacy-0158"
+          ],
+          "outsideContext": {
+            "mrca": "mrcaott2ott557",
+            "anchors": [
+              "mrcaott10421ott366133",
+              "mrcaott12006ott31954",
+              "mrcaott130746ott838850",
+              "mrcaott1448ott10421",
+              "mrcaott1448ott208011",
+              "mrcaott1448ott21713",
+              "mrcaott17280ott152624",
+              "mrcaott18466ott148077",
+              "mrcaott21755ott56908",
+              "mrcaott22991ott39118",
+              "mrcaott2511ott253321",
+              "mrcaott27769ott337509",
+              "mrcaott2ott10190",
+              "mrcaott30220ott181666",
+              "mrcaott31106ott59337",
+              "mrcaott3190ott17439",
+              "mrcaott3190ott192100",
+              "mrcaott33048ott79347",
+              "mrcaott345ott55887",
+              "mrcaott371ott34788",
+              "mrcaott389927ott915456",
+              "mrcaott39118ott472756",
+              "mrcaott46579ott66017",
+              "mrcaott5545ott682920",
+              "mrcaott607ott29127",
+              "mrcaott65309ott534750",
+              "mrcaott96ott84975",
+              "ott1006246",
+              "ott1036598",
+              "ott1069308",
+              "ott1069309",
+              "ott1072884",
+              "ott1079477",
+              "ott109494",
+              "ott138717",
+              "ott156929",
+              "ott195124",
+              "ott208027",
+              "ott208031",
+              "ott229284",
+              "ott259066",
+              "ott267705",
+              "ott267709",
+              "ott279960",
+              "ott309271",
+              "ott333885",
+              "ott359905",
+              "ott372826",
+              "ott372828",
+              "ott372830",
+              "ott379272",
+              "ott379277",
+              "ott388185",
+              "ott3902985",
+              "ott39536",
+              "ott39541",
+              "ott424336",
+              "ott429474",
+              "ott429479",
+              "ott429480",
+              "ott438186",
+              "ott509332",
+              "ott520955",
+              "ott5232368",
+              "ott554266",
+              "ott560323",
+              "ott6043074",
+              "ott618036",
+              "ott648890",
+              "ott648898",
+              "ott656864",
+              "ott658505",
+              "ott659137",
+              "ott7055044",
+              "ott708672",
+              "ott715348",
+              "ott73480",
+              "ott756493",
+              "ott756728",
+              "ott7992",
+              "ott827033",
+              "ott833632",
+              "ott833642",
+              "ott841511",
+              "ott854480",
+              "ott8844",
+              "ott956360",
+              "ott956787",
+              "ott972654"
+            ],
+            "loose": []
+          }
         }
       ],
       "mixedWith": [
